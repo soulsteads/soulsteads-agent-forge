@@ -1,18 +1,24 @@
 # Architecture
 
-Soulsteads Agent Forge is a local, native Rust service for admitting, executing, scheduling, and inspecting work. It is deliberately not a general distributed agent platform: one Forge home is bound to one DBOS/PostgreSQL execution identity, and the server listens on loopback. The service owns the durable lifecycle; interfaces are different views and callers of that same service.
+Soulsteads Agent Forge is a native Rust service for admitting, executing, scheduling, and inspecting work. The design goal is for authorized agents on different machines to use the same Forge service at the same time. A shared service does not mean shared credentials or unrestricted access to each other's work. Forge owns the durable run lifecycle; agents use its interfaces rather than accessing its databases directly.
+
+## Many agents, one execution owner
+
+**Supported topology today.** Multiple callers can submit and inspect work through the same Forge service, each under its configured actor identity and permissions. Forge listens on loopback; agents on other machines can reach it through an operator-configured [authenticating proxy](operations.md#serve-mcp-over-https). The proxy preserves the caller's bearer credential so Forge can apply its own policy. Admitted runs share the home's DBOS work queue, so simultaneous requests do not imply that every run starts immediately. For example, two agents can submit work at the same time and track their own runs while DBOS queues any work beyond the configured capacity.
+
+**What is not supported today.** Distributing the agents does not distribute Forge's executor. One active Forge service owns a home and its paired DBOS/PostgreSQL execution state. Running multiple Forge servers against that same home or execution database is not a supported way to add capacity or failover.
 
 ```mermaid
-flowchart LR
-  CLI[CLI] --> API[Authenticated service API]
-  MCP[stdio or HTTP MCP] --> API
-  UI[Local dashboard] --> API
-  API --> Core[Core: policy, definitions, admission]
-  Core --> DBOS[DBOS workflows and schedules]
+flowchart TD
+  A[Remote agent A] --> Proxy[Authenticating proxy]
+  B[Remote agent B] --> Proxy
+  Proxy --> API[Forge HTTP API or HTTP MCP on loopback]
+  Local[Local CLI, stdio MCP, or dashboard] --> API
+  API --> Core[Forge: actor policy and work admission]
+  Core --> SQLite[(SQLite admissions and receipts)]
+  Core --> DBOS[DBOS work queue and schedules]
   DBOS --> PG[(PostgreSQL execution state)]
-  Core --> SQLite[(SQLite admissions, receipts, audit)]
-  Core --> Ext[Models, harnesses, and trusted plugins]
-  UI --> Assets[Compiled dashboard assets]
+  DBOS --> Ext[Configured models, harnesses, and plugins]
 ```
 
 ## Components and ownership
