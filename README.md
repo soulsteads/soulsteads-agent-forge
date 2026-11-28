@@ -99,6 +99,7 @@ The history can be empty until the first due time. After that, follow the occurr
 
 | I want to… | Start here |
 | --- | --- |
+| Understand Forge's execution, state, and extension boundaries | [Architecture](docs/ARCHITECTURE.md) |
 | Author workflows, pass parameters, or inspect results | [Workflow guide](docs/flows.md) |
 | Configure a credential for a specific workflow step | [Workflow credentials](docs/flows.md#workflow-credentials) |
 | Configure the service, actor permissions, CLI, API, or MCP | [Operations guide](docs/operations.md) |

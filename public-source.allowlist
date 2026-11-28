@@ -18,6 +18,7 @@ assets/forge-core.js
 assets/forge-ui.css
 assets/forge-ui.js
 assets/forge-views.js
+docs/ARCHITECTURE.md
 docs/containers.md
 docs/flows.md
 docs/harness.md
