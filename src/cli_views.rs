@@ -353,14 +353,26 @@ fn render_search(result: &Value) -> String {
             ]
         })
         .collect();
+    let coverage_note = match result["coverage"].as_str() {
+        Some("unavailable") => "Recovery information is unavailable.\n",
+        Some("partial") => {
+            "Recovery information is incomplete. More runs may need reconciliation.\n"
+        }
+        _ => "",
+    };
     let mut out = if rows.is_empty() {
-        "No runs match.\n".to_owned()
+        if coverage_note.is_empty() {
+            "No runs match.\n".to_owned()
+        } else {
+            String::new()
+        }
     } else {
         table(
             &["RUN", "STATUS", "WORK", "TYPE", "CREATED", "RESULT"],
             &rows,
         )
     };
+    out.push_str(coverage_note);
     if let Some(cursor) = result["next_before"].as_str() {
         let _ = writeln!(out, "More: add --before {cursor}");
     }

@@ -48,6 +48,13 @@ An interrupted restore retains `.restore-incomplete`; initialization and service
 
 After process loss, native DBOS resumes checkpoints. Forge reconciles admissions using the original workflow IDs, avoiding a second execution engine. An external intent without a verified receipt is uncertain and cannot be resent automatically. Cancellation, timeout, and local process death do not establish provider quiescence.
 
+Use **Overview → Needs attention**, `soulsteads-forge doctor`, or
+`soulsteads-forge runs search --status RECOVERY_REQUIRED`. These views find your
+actor's outstanding recovery records independently of recent ordinary failures.
+Follow the filtered Runs link or `--before` cursor for older results. If the
+read is incomplete or unavailable, an empty list does not establish that there
+is nothing to reconcile.
+
 Inspect the run and provider independently. Once the operation has settled, an authorized operator can reconcile through the dashboard or `forge_reconcile` with a decision, evidence note, and explicit `settled: true`:
 
 - `completed` records the verified result and permanently prohibits a fresh-effect retry.

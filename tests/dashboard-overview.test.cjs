@@ -130,9 +130,11 @@ function sample(label, workCount, approvalCount) {
       health: { service: "ok", engine: "DBOS", database: label === "old" ? "failed" : "ok",
         scheduler: label + " scheduler", runners: [], plugins: [], time: label + " timestamp" },
       counts: { work: workCount, pending_approvals: approvalCount },
-      failures: [
+      recovery: { coverage: "complete", runs: [
         { run_id: label + "/recovery", work_id: label + "-recover", status: "RECOVERY_REQUIRED",
           failure: { step: "approval", reason: label + " recovery detail" } },
+      ] },
+      failures: [
         { run_id: label + "/failure", work_id: label + "-failed", status: "FAILED",
           failure: { step: "action", reason: label + " ordinary failure" } },
       ],
@@ -160,7 +162,7 @@ function expectLatest(f, expectedLinks = true) {
   assert.match(visible.failures, /step action: latest ordinary failure/);
   assert.match(visible.upcoming, /2026-11-19 14:00:00Z/);
   if (expectedLinks) assert.deepEqual(visible.links, [
-    "#/approvals?state=pending", "#/runs/latest%2Frecovery", "#/approvals",
+    "#/approvals?state=pending", "#/runs?status=RECOVERY_REQUIRED", "#/runs/latest%2Frecovery", "#/approvals",
     "#/schedules/latest%2Fscheduled", "#/runs/latest%2Ffailure",
   ]);
 }
@@ -180,6 +182,35 @@ test("newest ordinary Refresh publishes exact links, counts, diagnostics and Doc
   assert.equal(f.$("ov-doctor-run").textContent, "Run doctor");
   assert.equal(typeof f.$("ov-doctor-run").onclick, "function");
   assert.deepEqual(f.timers().map(([, delay]) => delay), [8000]);
+});
+
+test("Needs attention uses its own recovery rows, not the recent failure window", async () => {
+  const f = offlinePage(), action = f.navigate("#/overview");
+  const data = sample("probe", 2, 0);
+
+  data.overview.failures = Array.from({ length: 10 }, (_, i) => ({
+    run_id: `newer-error-${i}`, work_id: "ordinary", status: "ERROR",
+  }));
+  respond(f, 0, data);
+  await action;
+  assert.match(f.snapshot().attention, /probe-recover/);
+  assert(f.snapshot().links.includes("#/runs/probe%2Frecovery"));
+});
+
+test("an empty recovery page only reports no marked runs when coverage is complete", async () => {
+  for (const [coverage, expected] of [
+    ["complete", /No runs marked for reconciliation/],
+    ["partial", /More runs may need reconciliation/],
+    ["unavailable", /Recovery information is unavailable/],
+  ]) {
+    const f = offlinePage(), action = f.navigate("#/overview");
+    const data = sample("empty", 0, 0);
+    data.overview.recovery = { coverage, runs: [], next_before: coverage === "partial" ? "12" : null };
+    respond(f, 0, data);
+    await action;
+    assert.match(f.snapshot().attention, expected);
+    if (coverage !== "complete") assert.doesNotMatch(f.snapshot().attention, /No runs marked/);
+  }
 });
 
 test("older poll cannot replace newer attention, health, failures or rearm", async () => {
@@ -216,12 +247,13 @@ test("older poll cannot publish or rearm after a genuine newer Refresh refusal",
 
 test("latest partial evidence keeps its pending approval fallback and imperfect failure data", async () => {
   const f = await mounted(), refresh = f.refresh();
-  f.calls[2].resolve({ ...latest.overview, failures: [...latest.overview.failures, { status: "FAILED" }] });
+  f.calls[2].resolve({ ...latest.overview, recovery: { ...latest.overview.recovery, coverage: "partial" },
+    failures: [...latest.overview.failures, { status: "FAILED" }] });
   f.calls[3].reject(new Error("pending approvals unavailable"));
   await refresh;
   const visible = f.snapshot();
   assert.match(visible.attention, /Pending approvals are unavailable\./);
-  assert.match(visible.attention, /Recent run information is incomplete\./);
+  assert.match(visible.attention, /Recovery information is incomplete\./);
   assert.match(visible.attention, /latest recovery detail/);
   assert.match(visible.health, /Work3 definitionsApprovals2 pending/);
   assert.match(visible.failures, /latest ordinary failure/);

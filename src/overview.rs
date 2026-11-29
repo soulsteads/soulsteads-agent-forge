@@ -11,11 +11,7 @@ const ACTIVE: [&str; 3] = ["PENDING", "ENQUEUED", "DELAYED"];
 const AGENT_SCAN: i64 = 200;
 const AGENT_LIMIT: usize = 50;
 const STATS_WINDOW: i64 = 100;
-const FAILURE_STATUSES: [&str; 3] = [
-    "ERROR",
-    "RECOVERY_REQUIRED",
-    "MAX_RECOVERY_ATTEMPTS_EXCEEDED",
-];
+const FAILURE_STATUSES: [&str; 2] = ["ERROR", "MAX_RECOVERY_ATTEMPTS_EXCEEDED"];
 
 fn permission_counts(decisions: &Value) -> Option<(usize, usize, usize, bool)> {
     let decisions = decisions.as_array()?;
@@ -103,6 +99,7 @@ impl Core {
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         failures.truncate(10);
+        let recovery = self.recovery_attention(actor).await;
         let approvals = self.approvals(actor, Some("pending"), Some(100)).await?;
         let work = self.store.write(|c| {
             Ok(c.query_row(
@@ -124,6 +121,7 @@ impl Core {
             "counts": {"work": work, "pending_approvals": approvals["pending"], "failures": failures.len()},
             "upcoming": upcoming,
             "failures": failures,
+            "recovery": recovery,
         }))
     }
 

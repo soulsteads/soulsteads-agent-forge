@@ -46,17 +46,20 @@ function failureDetail(run) {
     : brief(run.diagnostic || "see run", 140);
 }
 
-function attentionCard(approvals, recoveries, incompleteRuns) {
+function attentionCard(approvals, recovery) {
   const pending = Array.isArray(approvals?.approvals) ? approvals.approvals : null;
   const actionable = pending?.filter((a) => a?.state === "pending" && a.actionable === true).length;
   const incompleteApprovals = pending?.some((a) => a?.state !== "pending" || typeof a.actionable !== "boolean");
   const approvalStatus = actionable === undefined ? "Pending approvals are unavailable."
     : actionable > 0 ? actionable + (actionable === 1 ? " actionable approval shown." : " actionable approvals shown.")
     : incompleteApprovals ? "" : "No actionable pending approvals in the returned list.";
-  const runStatus = recoveries === null ? "Recent run information is unavailable."
-    : incompleteRuns ? "Recent run information is incomplete."
-    : recoveries.length ? "Check the evidence in these recent runs before recording a decision."
-    : "No runs marked for reconciliation among recent runs shown.";
+  const Recovery = "RECOVERY_REQUIRED";
+  const rows = Array.isArray(recovery?.runs) ? recovery.runs : null;
+  const recoveries = rows?.filter((r) => r?.status === Recovery && typeof r.run_id === "string" && r.run_id) ?? [];
+  const runStatus = !rows || recovery.coverage === "unavailable" ? "Recovery information is unavailable."
+    : recovery.coverage !== "complete" || recoveries.length !== rows.length ? "Recovery information is incomplete. More runs may need reconciliation."
+    : recoveries.length ? "Check the evidence before recording a decision."
+    : "No runs marked for reconciliation.";
   return h("section", { class: "card", "aria-labelledby": "ov-attention-heading" },
     h("h3", { id: "ov-attention-heading", text: "Needs attention" }),
     h("ol", {},
@@ -66,8 +69,8 @@ function attentionCard(approvals, recoveries, incompleteRuns) {
           incompleteApprovals ? "Pending approval information is incomplete." : "",
           actionable > 0 ? "Record each decision with a note." : "",
         ].filter(Boolean).join(" ") })),
-      h("li", {}, h("strong", { text: "Check runs that need reconciliation" }), h("p", { text: runStatus }),
-        recoveries?.length ? h("ul", {}, recoveries.map((run) =>
+      h("li", {}, h("a", { href: "#/runs?status=" + Recovery, text: "Check runs that need reconciliation" }), h("p", { text: runStatus }),
+        rows && recovery.coverage !== "unavailable" && recoveries.length ? h("ul", {}, recoveries.map((run) =>
           h("li", {}, runLink(run.run_id, run.work_id || run.run_id), " — ", failureDetail(run)))) : "")));
 }
 
@@ -98,7 +101,6 @@ async function overview({ fromRoute = true, silent = false } = {}) {
     ? o.failures.filter((f) => typeof f?.run_id === "string" && f.run_id && typeof f.status === "string")
     : null;
   const incompleteRuns = recent !== null && recent.length !== o.failures.length;
-  const recoveries = recent?.filter((f) => f.status === "RECOVERY_REQUIRED") ?? null;
   const ordinaryFailures = recent?.filter((f) => f.status !== "RECOVERY_REQUIRED") ?? [];
   const failures = ordinaryFailures.length
     ? table(["Status", "Work", "Run", "Why"], ordinaryFailures.map((f) => h("tr", { "data-run": f.run_id },
@@ -112,7 +114,7 @@ async function overview({ fromRoute = true, silent = false } = {}) {
     : h("p", { class: "empty", id: "ov-upcoming-empty", text: "No active schedules. Create one in Schedules." });
   body.replaceChildren(
     h("div", { class: "row-actions" }, h("h2", { text: "Overview" }), refreshButton(() => guarded($("overview-alert"), () => overview({ fromRoute: false })))),
-    attentionCard(approvals, recoveries, incompleteRuns),
+    attentionCard(approvals, o.recovery),
     h("div", { class: "card", id: "ov-health" },
       h("h3", { text: "Health" }),
       table(["Component", "State"], [
