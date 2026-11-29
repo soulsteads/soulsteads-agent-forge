@@ -42,4 +42,25 @@ python3 scripts/smoke_installed.py
 
 The driver uses only the Python standard library by default. Set `FORGE_BROWSER=1` to add dashboard checks; this also requires Python Playwright, `CHROMIUM_EXECUTABLE`, and a short external `TMPDIR`. The CI workflow defines an equivalent no-model smoke with PostgreSQL 18. Local results do not establish hosted CI results.
 
+## Streamable HTTP multi-actor qualification
+
+Use a separate empty PostgreSQL database and a new state directory for the durable
+HTTP MCP network journey. It enables only the existing loopback `/mcp` endpoint in
+that disposable home, creates two synthetic scoped actors, admits echo work and
+reads it concurrently through separate bearer credentials, then restarts Forge and
+reconnects to read the retained outcomes. It does not exercise a model, Codex,
+separate hosts, remote ingress, or clustered execution.
+
+```sh
+FORGE_BINARY=/absolute/path/to/soulsteads-forge \
+FORGE_DATABASE_URL='postgresql://…/forge_network_fixture' \
+FORGE_TEST_STATE=/outside/source/forge-network \
+python3 scripts/qualify_network.py
+```
+
+The driver writes redacted `evidence.json`, `partial-evidence.json`, and the server
+log under `FORGE_TEST_STATE`; it refuses a pre-existing state directory. An operator
+must provide the dedicated database. The driver neither provisions Docker nor uses
+an incumbent Forge home or service.
+
 See [source provenance](reference.md) and the [third-party notices](../THIRD_PARTY_NOTICES.md) for source and dependency licensing.

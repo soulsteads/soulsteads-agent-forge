@@ -108,6 +108,16 @@ jobs:
           FORGE_DATABASE_URL="$(printf '%s://%s:%s@%s:%s/%s' postgresql forge "$SMOKE_DB_FIXTURE_PASSWORD" 127.0.0.1 5432 forge_ci)"
           export FORGE_DATABASE_URL
           python3 scripts/smoke_installed.py
+      - name: Installed Streamable HTTP multi-actor qualification
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          SMOKE_DB_FIXTURE_PASSWORD: fixture-only
+        run: |
+          docker exec "$POSTGRES_CONTAINER" createdb -U forge forge_network_ci
+          export FORGE_TEST_STATE="$RUNNER_TEMP/forge-network"
+          FORGE_DATABASE_URL="$(printf '%s://%s:%s@%s:%s/%s' postgresql forge "$SMOKE_DB_FIXTURE_PASSWORD" 127.0.0.1 5432 forge_network_ci)"
+          export FORGE_DATABASE_URL
+          python3 scripts/qualify_network.py
       - name: Installed PostgreSQL post-effect recovery drill
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
