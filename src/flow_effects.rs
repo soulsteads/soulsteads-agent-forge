@@ -261,6 +261,7 @@ impl Core {
         let digest = self.action_hash(e.invocation.principal(), action)?;
         let credentialed = action["type"] == crate::workflow_credentials::KIND;
         let mut credential = None;
+        let mut harness = None;
         if credentialed || action["type"] == "harness" {
             let fresh = self.store.write(|c| {
                 Ok(c.query_row(
@@ -277,7 +278,7 @@ impl Core {
                 if credentialed {
                     credential = Some(self.prepare_credential_check(e, slot, action)?);
                 } else {
-                    self.harness_preflight(&action["input"]).await?;
+                    harness = Some(self.harness_preflight(&action["input"]).await?);
                 }
             } else if credentialed {
                 self.authorize_credential_step(e, slot, action)?;
@@ -319,7 +320,14 @@ impl Core {
         );
         self.record("runtime", "flow_effect_intent", &e.dbos_id, slot)?;
         let (output, deadline) = if action["type"] == "harness" {
-            let (output, authority) = self.run_harness(e, slot, action).await?;
+            let (output, authority) = self
+                .run_harness(
+                    e,
+                    slot,
+                    action,
+                    harness.context("harness dispatch missing preflight observation")?,
+                )
+                .await?;
             if let Err(denial) = authority.wait().await {
                 self.record_harness_denial(e, slot, denial)?;
                 return Err(denial.into());

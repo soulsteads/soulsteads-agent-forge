@@ -168,8 +168,10 @@ async fn harness_startup_does_not_launch_during_an_admission_cut() {
     let runner = core.clone();
     let invocation = e.clone();
     let task = tokio::spawn(async move {
+        let action = action("slow");
+        let observed = runner.harness_preflight(&action["input"]).await.unwrap();
         runner
-            .run_harness(&invocation, "one", &action("slow"))
+            .run_harness(&invocation, "one", &action, observed)
             .await
     });
     let finished_while_held = tokio::time::timeout(Duration::from_secs(4), async {
@@ -215,8 +217,10 @@ async fn harness_does_not_start_after_durable_cancellation() {
     let (home, core) = fixture_with("scan");
     let fenced = admitted(&core, "fenced-before-harness-start");
     core.fence_flow(&fenced).unwrap();
+    let action = action("readonly");
+    let observed = core.harness_preflight(&action["input"]).await.unwrap();
     let error = core
-        .run_harness(&fenced, "one", &action("readonly"))
+        .run_harness(&fenced, "one", &action, observed)
         .await
         .err()
         .expect("a fenced harness must be refused");
@@ -227,8 +231,9 @@ async fn harness_does_not_start_after_durable_cancellation() {
     assert_eq!(launches(home.path()), "0");
 
     let allowed = admitted(&core, "harness-start-is-authorized");
+    let observed = core.harness_preflight(&action["input"]).await.unwrap();
     assert!(
-        core.run_harness(&allowed, "one", &action("readonly"))
+        core.run_harness(&allowed, "one", &action, observed)
             .await
             .is_ok()
     );
@@ -1178,6 +1183,44 @@ async fn unavailable_harness_is_refused_before_any_intent_is_recorded() {
     );
     assert!(core.harness_attempt(&e.dbos_id, "root").is_none());
     assert_eq!(launches(home.path()), "0");
+}
+
+#[tokio::test]
+async fn diagnostic_probe_cannot_replace_the_admitted_harness_observation() {
+    use std::os::unix::fs::PermissionsExt;
+    let (home, core) = fixture_with("scan");
+    let executable = home.path().join("fixture-harness");
+    std::fs::copy("/bin/sh", &executable).unwrap();
+    let mut runner = core.runner("readonly").unwrap().clone();
+    runner.executable = executable.to_str().unwrap().into();
+    let mut policy = core.policy.clone();
+    policy.runners.insert("fixture".into(), runner);
+    let config = crate::settings::Settings::for_tests(&policy)
+        .runtime_config(&policy)
+        .unwrap();
+    let core = Core::new(
+        crate::settings::Paths::defaults(home.path()),
+        policy,
+        config,
+        core.store.clone(),
+        BTreeMap::new(),
+    )
+    .unwrap();
+    let e = admitted(&core, "probe-observation");
+    let action = action("fixture");
+    let observed = core.harness_preflight(&action["input"]).await.unwrap();
+    // A failed operator probe arrives between preflight and dispatch. Restore the
+    // executable before dispatch so only the diagnostic observation differs.
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(!core.fresh_probe("fixture").await.unwrap().available);
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let (output, authority) = core
+        .run_harness(&e, "root", &action, observed)
+        .await
+        .unwrap();
+    authority.wait().await.unwrap();
+    assert_eq!(output["result"]["answer"], "42");
+    assert_eq!(launches(home.path()), "1");
 }
 
 #[tokio::test]
