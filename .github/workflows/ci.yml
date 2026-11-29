@@ -108,3 +108,14 @@ jobs:
           FORGE_DATABASE_URL="$(printf '%s://%s:%s@%s:%s/%s' postgresql forge "$SMOKE_DB_FIXTURE_PASSWORD" 127.0.0.1 5432 forge_ci)"
           export FORGE_DATABASE_URL
           python3 scripts/smoke_installed.py
+      - name: Installed PostgreSQL post-effect recovery drill
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          SMOKE_DB_FIXTURE_PASSWORD: fixture-only
+          FORGE_EFFECT_RECOVERY: '1'
+        run: |
+          docker exec "$POSTGRES_CONTAINER" createdb -U forge forge_recovery_ci
+          export FORGE_TEST_STATE="$RUNNER_TEMP/forge-recovery"
+          FORGE_DATABASE_URL="$(printf '%s://%s:%s@%s:%s/%s' postgresql forge "$SMOKE_DB_FIXTURE_PASSWORD" 127.0.0.1 5432 forge_recovery_ci)"
+          export FORGE_DATABASE_URL
+          python3 scripts/smoke_installed.py

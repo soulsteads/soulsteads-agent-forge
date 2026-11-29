@@ -9,6 +9,13 @@ pub const SEARCH_LIMIT_DEFAULT: i64 = 25;
 pub const SEARCH_LIMIT_MAX: i64 = 100;
 /// Bounded scan so a narrow status filter can never walk an unbounded history.
 pub const SEARCH_SCAN_MAX: usize = 500;
+pub(crate) const RECOVERY_STATUS: &str = "RECOVERY_REQUIRED";
+const RECOVERY_CANDIDATES: &str = "
+    AND dbos_id IN (
+        SELECT dbos_id FROM dbos_effect_receipts WHERE state='uncertain'
+        UNION ALL SELECT run_id FROM forge_flow_effects WHERE state='uncertain'
+        UNION ALL SELECT run_id FROM forge_lost_runs WHERE decision IS NULL
+    )";
 pub const STATUSES: &[&str] = &[
     "ADMITTED",
     "PENDING",
@@ -18,7 +25,7 @@ pub const STATUSES: &[&str] = &[
     "ERROR",
     "CANCELLED",
     "MAX_RECOVERY_ATTEMPTS_EXCEEDED",
-    "RECOVERY_REQUIRED",
+    RECOVERY_STATUS,
 ];
 const ACTIVE: &[&str] = &["ADMITTED", "PENDING", "ENQUEUED", "DELAYED"];
 const RETRYABLE: &[&str] = &["ERROR", "CANCELLED", "MAX_RECOVERY_ATTEMPTS_EXCEEDED"];
@@ -248,6 +255,12 @@ pub(crate) fn workflow_steps(definition: &Value, run: &Value) -> Option<Value> {
 }
 
 impl Core {
+    pub(crate) async fn recovery_attention(&self, actor: &str) -> Value {
+        self.search_runs(actor, None, Some(RECOVERY_STATUS), Some(10), None)
+            .await
+            .unwrap_or_else(|_| json!({"coverage":"unavailable","runs":[]}))
+    }
+
     /// Structured, scoped run search over canonical admissions, newest first.
     /// `before` is the opaque cursor returned as `next_before`.
     pub async fn search_runs(
@@ -278,23 +291,30 @@ impl Core {
                 ))
             })
             .transpose()?;
+        let recovery = status == Some(RECOVERY_STATUS);
         let candidates = self.store.write(|c| {
-            let mut s = c.prepare(
-                "SELECT rowid,dbos_id FROM dbos_invocations WHERE json_extract(envelope,'$.invocation.principal')=?1 AND (?2 IS NULL OR json_extract(envelope,'$.invocation.workspace')=?2) AND (?3 IS NULL OR rowid<?3) ORDER BY rowid DESC LIMIT ?4",
-            )?;
+            // Select candidates from the existing recovery records, not recent history.
+            // `inspect` still decides whether a candidate belongs to this actor and
+            // actually needs attention (an in-flight effect is also uncertain).
+            let filter = if recovery { RECOVERY_CANDIDATES } else { "" };
+            let mut s = c.prepare(&format!(
+                "SELECT rowid,dbos_id FROM dbos_invocations WHERE json_extract(envelope,'$.invocation.principal')=?1 AND (?2 IS NULL OR json_extract(envelope,'$.invocation.workspace')=?2) AND (?3 IS NULL OR rowid<?3) {filter} ORDER BY rowid DESC LIMIT ?4",
+            ))?;
             Ok(s.query_map(
-                rusqlite::params![actor, work_id, before, SEARCH_SCAN_MAX as i64],
+                rusqlite::params![actor, work_id, before, SEARCH_SCAN_MAX as i64 + 1],
                 |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
             )?
             .collect::<std::result::Result<Vec<_>, _>>()?)
         })?;
         let mut runs = Vec::new();
         let mut scanned = 0usize;
+        let mut unreadable = 0usize;
         let mut last = None;
-        for (rowid, id) in &candidates {
+        for (rowid, id) in candidates.iter().take(SEARCH_SCAN_MAX) {
             scanned += 1;
             last = Some(*rowid);
             let Ok(run) = self.inspect(actor, id).await else {
+                unreadable += 1;
                 continue;
             };
             let run_status = run["status"].as_str().unwrap_or("");
@@ -315,19 +335,29 @@ impl Core {
                 break;
             }
         }
-        let exhausted = candidates.len() < SEARCH_SCAN_MAX && scanned == candidates.len();
-        let next_before = if exhausted && (runs.len() as i64) < limit {
-            Value::Null
-        } else {
+        let next_before = if scanned < candidates.len() {
             last.map(|l| json!(l.to_string())).unwrap_or(Value::Null)
+        } else {
+            Value::Null
         };
-        Ok(json!({
+        let mut result = json!({
             "filters": {"work_id": work_id, "status": status, "limit": limit, "before": before.map(|b| b.to_string())},
             "runs": runs,
             "scanned": scanned,
             "next_before": next_before,
             "statuses": STATUSES,
-        }))
+        });
+        if recovery {
+            result["unreadable"] = json!(unreadable);
+            result["coverage"] = json!(if unreadable > 0 && unreadable == scanned {
+                "unavailable"
+            } else if unreadable > 0 || !next_before.is_null() {
+                "partial"
+            } else {
+                "complete"
+            });
+        }
+        Ok(result)
     }
     /// Validate a definition exactly as registration would, without storing it.
     pub fn validate_only(&self, actor: &str, definition: &Value) -> Result<Value> {

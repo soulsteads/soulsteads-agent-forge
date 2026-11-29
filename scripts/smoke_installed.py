@@ -5,16 +5,21 @@ Required: FORGE_BINARY, FORGE_TEST_STATE (nonexistent), FORGE_DATABASE_URL
 (empty dedicated PostgreSQL). Optional FORGE_TEST_PORT (default 18110).
 FORGE_BROWSER=1 adds Playwright/Chromium readback; requires TMPDIR and
 CHROMIUM_EXECUTABLE. FORGE_NESTED_WORKFLOW_UI=1 selects just the nested workflow
-builder journey and requires the same browser prerequisites. No retry of
-mutations; retained failure evidence is final.
+builder journey and requires the same browser prerequisites.
+FORGE_EFFECT_RECOVERY=1 selects the post-effect interruption drill (requires Node).
+Use freshly isolated state and database for each mode.
 """
 import hashlib
 import json
 import os
 from pathlib import Path
 import select
+import secrets
+import shutil
+import signal
 import subprocess
 import time
+from typing import Any
 import urllib.error
 import urllib.request
 
@@ -32,26 +37,48 @@ def main():
     subprocess.run(base + ['init'], check=True, capture_output=True, timeout=20)
     config = json.loads((home / 'config.json').read_text())
     assert not config['models'] and not config['plugins'] and not config.get('runners')
+    recovery_mode = os.environ.get('FORGE_EFFECT_RECOVERY') == '1'
+    marker, pid_file = state / 'external.jsonl', state / 'forge.pid'
+    observer_token = None
+    if recovery_mode:
+        fixture = Path(__file__).resolve().parents[1] / 'tests/fixtures/effect-plugin.cjs'
+        node = shutil.which('node')
+        assert node and fixture.is_file()
+        config['plugins']['plugin.fixture'] = {
+            'command': [node, str(fixture), str(marker), str(pid_file)], 'timeout_seconds': 20}
+        config['actors']['operator']['types'].append('plugin.fixture')
+        observer_token = secrets.token_hex(32)
+        config['actors']['observer'] = {'token': observer_token, 'capabilities': ['read'], 'types': []}
+        (home / 'config.json').write_text(json.dumps(config))
     token = config['actors']['operator']['token']
     env = {**os.environ, 'FORGE_TOKEN': token}
     commands = []
     result = {'passed': False, 'binary_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
-              'models': 0, 'plugins': 0, 'candidate': os.environ.get('FORGE_CANDIDATE_SHA')}
+              'models': 0, 'plugins': int(recovery_mode), 'candidate': os.environ.get('FORGE_CANDIDATE_SHA')}
     proc = None
     schedule = None
     log = (state / 'server.log').open('w')
 
     def save(name, value):
         raw = json.dumps(value, indent=2) + '\n'
-        assert token not in raw, 'refuse token in evidence'
+        assert token not in raw and (observer_token is None or observer_token not in raw), 'refuse token in evidence'
         (state / name).write_text(raw)
 
-    def cli(*args, data=None):
-        p = subprocess.run([str(binary), '--url', url] + list(args), env=env,
+    def cli(*args, data=None, refused=False, as_observer=False, expect_disconnect=False) -> Any:
+        assert not as_observer or observer_token is not None
+        command_env = {**env, 'FORGE_TOKEN': observer_token} if as_observer else env
+        p = subprocess.run([str(binary), '--url', url] + list(args), env=command_env,
                            input=json.dumps(data) if data is not None else None,
                            text=True, capture_output=True, timeout=30)
         assert token not in p.stdout + p.stderr
         commands.append({'args': args, 'exit': p.returncode, 'stdout': p.stdout, 'stderr': p.stderr})
+        if refused:
+            assert p.returncode != 0 and p.stderr, ('expected command refusal', args)
+            return p.stderr
+        if expect_disconnect and p.returncode != 0:
+            # The work may have reached DBOS before the server died. Only the
+            # crash drill may accept this, and only with its independent receipt.
+            return None
         assert p.returncode == 0, (args, p.returncode, p.stderr)
         return json.loads(p.stdout)
 
@@ -63,6 +90,8 @@ def main():
     def start():
         nonlocal proc
         proc = subprocess.Popen(base + ['serve', '--port', port], env=env, stdout=log, stderr=log)
+        if recovery_mode:
+            pid_file.write_text(str(proc.pid))
         for _ in range(120):
             assert proc.poll() is None, 'service exited; inspect retained server.log'
             try:
@@ -74,11 +103,11 @@ def main():
             time.sleep(.25)
         raise AssertionError('startup deadline')
 
-    def wait(run_id):
+    def wait(run_id, status='SUCCESS'):
         for _ in range(120):
             row = cli('runs', 'inspect', run_id)
             if row['status'] not in ('ADMITTED', 'PENDING', 'ENQUEUED'):
-                assert row['status'] == 'SUCCESS', row['status']
+                assert row['status'] == status, (row['status'], status)
                 return row
             time.sleep(.25)
         raise AssertionError('run deadline')
@@ -132,6 +161,80 @@ def main():
 
     def mcp_read(run_id):
         return mcp_calls(('forge_inspect', {'run_id': run_id}))[0]
+
+    def effect_recovery():
+        cli('work', 'register', 'interrupted', '--definition', '-', data={
+            'type': 'plugin.fixture', 'input': {'mode': 'crash', 'tag': 'post-effect'}})
+        submitted = cli('work', 'run', 'interrupted', '--key', 'interrupt-once', expect_disconnect=True)
+        assert proc is not None and proc.wait(timeout=25) == -signal.SIGKILL, 'expected the fixture to kill only this Forge process'
+        effect = marker.read_bytes()
+        rows = [json.loads(row) for row in effect.splitlines()]
+        assert len(rows) == 1 and rows[0]['tag'] == 'post-effect'
+        admitted = rows[0]['run_id']
+        if submitted is not None:
+            assert submitted['run_id'] == admitted
+        start()
+        before = wait(admitted, 'RECOVERY_REQUIRED')
+        assert before['work_id'] == 'interrupted' and before['effect']['state'] == 'uncertain'
+
+        cli('work', 'register', 'ordinary-error', '--definition', '-', data={'type': 'fail', 'input': {}})
+        for i in range(10):
+            failed = cli('work', 'run', 'ordinary-error', '--key', f'ordinary-{i}')['run_id']
+            wait(failed, 'ERROR')
+
+        params = {'status': 'RECOVERY_REQUIRED', 'limit': 10}
+        find = ('runs', 'search', '--status', params['status'], '--limit', str(params['limit']), '--json')
+        recovery = cli(*find)
+        assert recovery['coverage'] == 'complete' and recovery['scanned'] == 1
+        assert [row['run_id'] for row in recovery['runs']] == [admitted]
+        overview, mcp_recovery = mcp_calls(('forge_overview', {}), ('forge_runs', params))
+        assert overview['recovery'] == mcp_recovery == recovery
+        assert len(overview['failures']) == 10 and all(row['status'] == 'ERROR' for row in overview['failures'])
+        assert mcp_read(admitted) == before
+        doctor = next(check for check in cli('doctor', '--json')['checks'] if check['id'] == 'recovery_required')
+        assert doctor['status'] == 'warn' and doctor['recovery'] == recovery
+        observer = cli(*find, as_observer=True)
+        assert observer['coverage'] == 'complete' and observer['runs'] == [] and observer['scanned'] == 0
+        browser_version = None
+        if os.environ.get('FORGE_BROWSER') == '1':
+            from playwright.sync_api import expect, sync_playwright
+
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(headless=True, executable_path=os.environ['CHROMIUM_EXECUTABLE'])
+                try:
+                    browser_version = browser.version
+                    page = browser.new_page()
+                    page.goto(url)
+                    page.locator('#token').fill(token)
+                    page.get_by_role('button', name='Connect', exact=True).click()
+                    expect(page.locator('#status')).to_contain_text('Current as of')
+                    expect(page.locator('#token')).to_have_value('')
+                    attention = page.get_by_role('region', name='Needs attention')
+                    expect(attention).to_contain_text('interrupted')
+                    attention.get_by_role('link', name='Check runs that need reconciliation').click()
+                    page.locator('#runs-results').get_by_role('link', name=admitted, exact=True).click()
+                    expect(page.locator('.run-head')).to_contain_text('RECOVERY_REQUIRED')
+                finally:
+                    browser.close()
+
+        assert 'only definite terminal failures permit explicit retry' in cli(
+            'runs', 'retry', admitted, '--key', 'unsafe', refused=True)
+        assert marker.read_bytes() == effect, 'effect repeated across restart or rejected retry'
+        cli('runs', 'reconcile', admitted, '--decision', 'completed', '--settled',
+            '--note', 'Owned fixture stopped after the one durable append; inspected its exact receipt.',
+            '--output', '-', data={'receipt': admitted, 'tag': 'post-effect'})
+        after = cli('runs', 'inspect', admitted)
+        assert after['effect']['state'] == 'completed' and after['status'] != 'RECOVERY_REQUIRED'
+        assert after == mcp_read(admitted)
+        empty = cli(*find)
+        assert empty['coverage'] == 'complete' and not empty['runs']
+        assert marker.read_bytes() == effect, 'effect repeated during reconciliation'
+        stop()
+        start()
+        assert cli('runs', 'inspect', admitted) == after and marker.read_bytes() == effect
+        save('recovery.json', {'before': before, 'after': after, 'recovery': recovery, 'doctor': doctor})
+        return {'passed': True, 'recovery_run': admitted, 'newer_errors': 10,
+                'external_effects': 1, 'mcp_readback': True, 'browser': browser_version}
 
     def nested_workflow_ui():
         from playwright.sync_api import expect, sync_playwright
@@ -324,6 +427,9 @@ def main():
             assert denied.code == 403
         if os.environ.get('FORGE_NESTED_WORKFLOW_UI') == '1':
             result.update(nested_workflow_ui())
+            return
+        if recovery_mode:
+            result.update(effect_recovery())
             return
         definition = {'type': 'workflow', 'input': {'params': {'task': 'release checklist ready'},
             'steps': [

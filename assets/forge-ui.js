@@ -701,10 +701,17 @@ async function runList(query) {
   if (work.value) params.work_id = work.value;
   if (status.value) params.status = status.value;
   const all = [];
+  let unreadableRecovery = false;
   const page = async (before) => guarded($("runs-alert"), async () => {
     const r = await F.call("runs", before ? { ...params, before } : params);
     all.push(...r.runs);
-    results.replaceChildren(h("p", { class: "hint", text: `${all.length} run(s) shown · scanned ${r.scanned} admissions in this page` }), runTable(all));
+    const recovery = params.status === "RECOVERY_REQUIRED";
+    unreadableRecovery ||= recovery && r.unreadable > 0;
+    const note = recovery && (r.coverage !== "complete" || unreadableRecovery)
+      ? r.coverage === "unavailable" ? "This recovery page is unavailable." : "Recovery information is incomplete. More runs may need reconciliation."
+      : "";
+    results.replaceChildren(h("p", { class: "hint", text: `${all.length} run(s) shown · checked ${r.scanned} ${recovery ? "recovery candidates" : "admissions"} in this page` }),
+      note ? h("p", { class: "hint", text: note }) : "", all.length || !note ? runTable(all) : "");
     more.replaceChildren(r.next_before ? h("button", { type: "button", id: "runs-more", text: "Older runs", onclick: () => page(r.next_before) }) : "");
   });
   await page();

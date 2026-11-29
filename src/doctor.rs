@@ -523,16 +523,39 @@ impl Core {
         } else {
             check("orphans", "warn", format!("{} native workflow(s) have no Forge admission (reported, never run by Forge): {}", orphans.len(), list(&orphans)), None)
         });
-        let recovery: i64 = self
-            .search_runs(actor, None, Some("RECOVERY_REQUIRED"), Some(100), None)
-            .await?["runs"]
-            .as_array()
-            .map_or(0, |r| r.len() as i64);
-        checks.push(if recovery == 0 {
-            check("recovery_required", "ok", "no run is waiting for reconciliation", None)
-        } else {
-            check("recovery_required", "warn", format!("{recovery} run(s) are RECOVERY_REQUIRED: reconcile each with settled provider evidence"), Some("`soulsteads-forge runs search --status RECOVERY_REQUIRED`".into()))
-        });
+        let recovery = self.recovery_attention(actor).await;
+        let found = recovery["runs"].as_array().map_or(0, Vec::len);
+        let search = || Some("`soulsteads-forge runs search --status RECOVERY_REQUIRED`".into());
+        let mut finding = match recovery["coverage"].as_str() {
+            Some("complete") if found == 0 => check(
+                "recovery_required",
+                "ok",
+                "no run is waiting for reconciliation",
+                None,
+            ),
+            Some("complete") => check(
+                "recovery_required",
+                "warn",
+                format!(
+                    "{found} run(s) are RECOVERY_REQUIRED: reconcile each with settled provider evidence"
+                ),
+                search(),
+            ),
+            Some("partial") => check(
+                "recovery_required",
+                "warn",
+                format!("{found} run(s) shown; recovery information is incomplete"),
+                search(),
+            ),
+            _ => check(
+                "recovery_required",
+                "warn",
+                "recovery information is unavailable",
+                search(),
+            ),
+        };
+        finding["recovery"] = recovery;
+        checks.push(finding);
         // Recent definite failures (informational): where to start diagnosing.
         let failed = self
             .search_runs(actor, None, Some("ERROR"), Some(5), None)
