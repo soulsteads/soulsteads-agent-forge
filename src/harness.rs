@@ -410,7 +410,13 @@ fn broadens(adapter: &str, arg: &str) -> bool {
         _ => &[],
     };
     let flag = arg.split('=').next().unwrap_or(arg);
-    arg.contains("danger-full-access") || denied.contains(&flag)
+    arg.contains("danger-full-access")
+        || denied.contains(&flag)
+        || (adapter == "opencode"
+            && (matches!(
+                flag,
+                "--directory" | "--server" | "--worktree" | "-w" | "--no-standalone"
+            ) || arg.starts_with("--standalone=")))
 }
 
 impl RunnerProfile {
@@ -599,11 +605,33 @@ impl RunnerProfile {
     }
 }
 
+/// Operator-visible executable probe result.
+///
+/// ```
+/// use agent_forge::harness::Probe;
+/// let probe = Probe { available: true, version: None, reason: None };
+/// assert!(probe.available);
+/// ```
 #[derive(Clone, Debug)]
 pub struct Probe {
     pub available: bool,
     pub version: Option<String>,
     pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ProbeObservation {
+    probe: Probe,
+    standalone_opencode: bool,
+}
+
+impl From<Probe> for ProbeObservation {
+    fn from(probe: Probe) -> Self {
+        Self {
+            probe,
+            standalone_opencode: false,
+        }
+    }
 }
 
 pub fn scrub(text: &str, secrets: &[String]) -> String {
@@ -771,7 +799,29 @@ async fn sandbox_is_bubblewrap(executable: &str) -> std::result::Result<(), Stri
     }
 }
 
+// OpenCode 2 takes the workspace from the child's cwd and defaults to a shared server.
+fn opencode_standalone(version: &str) -> Option<bool> {
+    let version = version.strip_prefix("opencode ").unwrap_or(version);
+    let release = version.trim_start_matches('v').split(['-', '+']).next()?;
+    let mut parts = release.split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    parts.next()?.parse::<u32>().ok()?;
+    parts.next()?.parse::<u32>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    match major {
+        0 | 1 => Some(false),
+        2 => Some(true),
+        _ => None,
+    }
+}
+
 pub async fn probe(profile: &RunnerProfile) -> Probe {
+    probe_observation(profile).await.probe
+}
+
+async fn probe_observation(profile: &RunnerProfile) -> ProbeObservation {
     let path = Path::new(&profile.executable);
     let executable = std::fs::metadata(path)
         .map(|m| {
@@ -783,7 +833,8 @@ pub async fn probe(profile: &RunnerProfile) -> Probe {
             available: false,
             version: None,
             reason: Some("harness executable missing or not executable".into()),
-        };
+        }
+        .into();
     }
     if let Some(sandbox) = &profile.sandbox
         && let Err(reason) = sandbox_is_bubblewrap(&sandbox.executable).await
@@ -792,14 +843,16 @@ pub async fn probe(profile: &RunnerProfile) -> Probe {
             available: false,
             version: None,
             reason: Some(reason),
-        };
+        }
+        .into();
     }
     if profile.adapter == "stdio" {
         return Probe {
             available: true,
             version: Some("stdio-contract".into()),
             reason: None,
-        };
+        }
+        .into();
     }
     if profile.adapter == "acp" {
         // An arbitrary ACP agent has no portable version flag; its version is reported by
@@ -808,7 +861,8 @@ pub async fn probe(profile: &RunnerProfile) -> Probe {
             available: true,
             version: Some("acp-agent (version reported at initialize)".into()),
             reason: None,
-        };
+        }
+        .into();
     }
     let mut command = Command::new(&profile.executable);
     command
@@ -824,20 +878,28 @@ pub async fn probe(profile: &RunnerProfile) -> Probe {
     match tokio::time::timeout(Duration::from_secs(15), command.output()).await {
         Ok(Ok(out)) if out.status.success() => {
             let text = String::from_utf8_lossy(&out.stdout);
-            Probe {
-                available: true,
-                version: Some(scrub(
-                    &clipped(text.lines().next().unwrap_or("").trim(), 200),
-                    &secrets,
-                )),
-                reason: None,
+            let version = text.lines().next().unwrap_or("").trim();
+            let launch_mode = if profile.adapter == "opencode" {
+                opencode_standalone(version)
+            } else {
+                Some(false)
+            };
+            let available = launch_mode.is_some();
+            ProbeObservation {
+                probe: Probe {
+                available,
+                version: Some(scrub(&clipped(version, 200), &secrets)),
+                reason: (!available).then(|| "unrecognized OpenCode one-shot version; use a supported CLI or the opencode-acp adapter".into()),
+                },
+                standalone_opencode: launch_mode.unwrap_or(false),
             }
         }
         _ => Probe {
             available: false,
             version: None,
             reason: Some("harness version probe failed".into()),
-        },
+        }
+        .into(),
     }
 }
 
@@ -872,6 +934,7 @@ fn build(
     workspace: &Path,
     result_file: &Path,
     prompt: &str,
+    standalone_opencode: bool,
 ) -> Plan {
     let mut env = profile.environment();
     let model = profile.model.clone();
@@ -1050,8 +1113,12 @@ fn build(
             }
         }
         "opencode" => {
-            argv.extend(["run", "--format", "json", "--dir"].map(String::from));
-            argv.push(workspace.to_string_lossy().into_owned());
+            argv.extend(["run", "--format", "json"].map(String::from));
+            if standalone_opencode {
+                argv.push("--standalone".into());
+            } else {
+                argv.extend(["--dir".into(), workspace.to_string_lossy().into_owned()]);
+            }
             if let Some(m) = model {
                 argv.extend([
                     "--model".into(),
@@ -1061,7 +1128,13 @@ fn build(
                     },
                 ]);
             }
-            argv.extend(profile.args.clone());
+            argv.extend(
+                profile
+                    .args
+                    .iter()
+                    .filter(|arg| !standalone_opencode || arg.as_str() != "--standalone")
+                    .cloned(),
+            );
             argv.push("--".into());
             argv.push(prompt.to_owned());
             let edit = if mode == "workspace-write" {
@@ -1540,17 +1613,17 @@ impl Core {
     }
 
     /// Everything that can be refused before a process exists, checked before any intent row.
-    pub(crate) async fn harness_preflight(&self, input: &Value) -> Result<()> {
+    pub(crate) async fn harness_preflight(&self, input: &Value) -> Result<ProbeObservation> {
         let profile = self.validate_harness(input)?.clone();
         let name = input["profile"].as_str().unwrap_or("");
         // A UI/listing observation is not dispatch authority: the executable may
         // have disappeared or stopped working during the listing cache lifetime.
-        let observed = probe(&profile).await;
+        let observed = probe_observation(&profile).await;
         self.probes
             .lock()
             .expect("probe cache")
-            .insert(name.to_owned(), (Instant::now(), observed.clone()));
-        if !observed.available {
+            .insert(name.to_owned(), (Instant::now(), observed.probe.clone()));
+        if !observed.probe.available {
             bail!("harness executable unavailable; refused before dispatch");
         }
         let mut probe = Contained::create(
@@ -1563,7 +1636,7 @@ impl Core {
         .map_err(|_| anyhow::anyhow!("harness containment unavailable; refused before dispatch"))?;
         probe.disarm();
         probe.cleanup()?;
-        Ok(())
+        Ok(observed)
     }
 
     pub(crate) async fn run_harness(
@@ -1571,14 +1644,15 @@ impl Core {
         e: &Envelope,
         slot: &str,
         action: &Value,
+        observation: ProbeObservation,
     ) -> Result<(Value, HarnessAuthority)> {
         let input = &action["input"];
         let profile = self.validate_harness(input)?.clone();
         let name = input["profile"].as_str().unwrap_or("").to_owned();
-        let probe = self.probe_runner(&name).await?;
-        if !probe.available {
-            bail!("harness executable unavailable; refused before dispatch");
-        }
+        let ProbeObservation {
+            probe,
+            standalone_opencode,
+        } = observation;
         let mode = input["permissions"]
             .as_str()
             .unwrap_or("read-only")
@@ -1616,7 +1690,14 @@ impl Core {
             // Keep output private, including when Forge dies before collecting it.
             write_private(&result_file, b"")?;
         }
-        let plan = build(&profile, &mode, &workspace, &result_file, &prompt);
+        let plan = build(
+            &profile,
+            &mode,
+            &workspace,
+            &result_file,
+            &prompt,
+            standalone_opencode,
+        );
         if profile.adapter == "pi" {
             safety::private_mkdir(&dir.join(PI_HOME))?;
         }
@@ -2241,6 +2322,101 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opencode_one_shot_uses_native_workspace_and_private_server_on_v2() {
+        let profile: RunnerProfile = serde_json::from_value(json!({
+            "adapter": "opencode", "executable": "/bin/true",
+            "provider": "fixture", "model": "test-model"
+        }))
+        .unwrap();
+        let workspace = Path::new("/fixture/workspace");
+        let plan = build(
+            &profile,
+            "workspace-write",
+            workspace,
+            Path::new("/fixture/result"),
+            "prompt",
+            opencode_standalone("opencode v2.4.2").unwrap(),
+        );
+        assert_eq!(
+            plan.argv,
+            [
+                "run",
+                "--format",
+                "json",
+                "--standalone",
+                "--model",
+                "fixture/test-model",
+                "--",
+                "prompt"
+            ]
+        );
+        let legacy = build(
+            &profile,
+            "read-only",
+            workspace,
+            Path::new("/fixture/result"),
+            "prompt",
+            opencode_standalone("1.19.3").unwrap(),
+        );
+        assert_eq!(
+            &legacy.argv[..5],
+            ["run", "--format", "json", "--dir", "/fixture/workspace"]
+        );
+        assert_eq!(opencode_standalone("opencode v3.0.0"), None);
+        assert_eq!(opencode_standalone("opencode v2.x"), None);
+    }
+
+    #[tokio::test]
+    async fn opencode_version_redaction_does_not_change_availability() {
+        use std::os::unix::fs::PermissionsExt;
+        let fixture = tempfile::tempdir().unwrap();
+        let executable = fixture.path().join("fixture-opencode");
+        std::fs::write(&executable, "#!/bin/sh\nprintf 'opencode v2.4.2\\n'\n").unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // Feed the probe a synthetic scrub value without changing process env.
+        let profile: RunnerProfile = serde_json::from_value(json!({
+            "adapter": "opencode", "executable": executable,
+            "env": {"FIXTURE_PASSWORD": "opencode"}, "env_passthrough": []
+        }))
+        .unwrap();
+        let observed = probe_observation(&profile).await;
+        assert_eq!(observed.probe.version.as_deref(), Some("[redacted] v2.4.2"));
+        assert!(observed.probe.available);
+        assert!(observed.standalone_opencode);
+    }
+
+    #[test]
+    fn opencode_acp_retains_profile_argument_compatibility() {
+        for arg in ["--directory", "--server", "--worktree", "-w"] {
+            let profile: RunnerProfile = serde_json::from_value(json!({
+                "adapter": "opencode-acp", "executable": "/bin/true", "args": [arg]
+            }))
+            .unwrap();
+            assert!(
+                profile.validate("test").is_ok(),
+                "unexpected rejection: {arg}"
+            );
+        }
+    }
+
+    #[test]
+    fn opencode_one_shot_refuses_server_and_workspace_overrides() {
+        for arg in [
+            "--server=https://example.invalid",
+            "--worktree",
+            "-w",
+            "--standalone=false",
+            "--no-standalone",
+        ] {
+            let profile: RunnerProfile = serde_json::from_value(json!({
+                "adapter": "opencode", "executable": "/bin/true", "args": [arg]
+            }))
+            .unwrap();
+            assert!(profile.validate("test").is_err());
+        }
+    }
 
     fn fixture_deadline() -> Instant {
         Instant::now() + Duration::from_secs(2)
