@@ -135,6 +135,7 @@ tests/dashboard-overview.test.cjs
 tests/dashboard-plugins.test.cjs
 tests/dashboard-schedules.test.cjs
 tests/dashboard-skills.test.cjs
+tests/dashboard-visual.test.cjs
 tests/dashboard-workflows.test.cjs
 tests/fixtures/demo-plugin/bin/demo-plugin
 tests/fixtures/demo-plugin/flows/pipeline.json
