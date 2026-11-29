@@ -61,6 +61,7 @@ scripts/qualify_harness_denial.py
 scripts/qualify_home_native_forge.py
 scripts/qualify_m3.py
 scripts/qualify_mcp.py
+scripts/qualify_network.py
 scripts/qualify_native_harness.py
 scripts/qualify_plugins.py
 scripts/qualify_recovery.py
@@ -152,6 +153,7 @@ tests/safety.rs
 tests/test_acp_qualification.py
 tests/test_debian_package.py
 tests/test_export_source.py
+tests/test_network_qualification.py
 tests/test_publication_checks.py
 tests/test_release_assets.py
 tests/test_workflow_examples.py
