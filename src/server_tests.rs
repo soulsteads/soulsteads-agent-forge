@@ -63,6 +63,7 @@ async fn every_core_response_carries_the_restrictive_security_headers() {
         ("/assets/forge-core.js", false),
         ("/assets/forge-ui.css", false),
         ("/assets/forge-base.css", false),
+        ("/assets/favicon.svg", false),
         ("/assets/missing.js", false),
         ("/api", true),
     ] {
@@ -83,6 +84,17 @@ async fn every_core_response_carries_the_restrictive_security_headers() {
             h["cache-control"].to_str().unwrap().contains("no-store"),
             "{path}"
         );
+        if path == "/assets/favicon.svg" {
+            assert_eq!(response.status(), reqwest::StatusCode::OK);
+            assert_eq!(h["content-type"], "image/svg+xml");
+            assert!(
+                response
+                    .text()
+                    .await
+                    .unwrap()
+                    .contains("<title>Agent Forge</title>")
+            );
+        }
     }
     let csp = crate::server::CSP;
     for needed in [
@@ -101,6 +113,7 @@ async fn every_core_response_carries_the_restrictive_security_headers() {
 #[test]
 fn the_dashboard_is_compatible_with_the_policy_and_renders_data_safely() {
     let page = include_str!("../assets/dashboard.html");
+    assert!(page.contains(r#"rel="icon" type="image/svg+xml" href="/assets/favicon.svg""#));
     // No inline script or style, and no inline event handler or style attribute.
     assert!(!page.contains("<style"));
     for script in page.split("<script").skip(1) {
