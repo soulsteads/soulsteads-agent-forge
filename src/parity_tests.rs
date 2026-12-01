@@ -328,6 +328,14 @@ async fn native_schedule_error_keeps_pending_revision_for_restart() {
     assert_eq!(active["pending_edit"]["revision"], 1);
     assert_eq!(active["actions"]["pause"], true);
     assert_eq!(active["actions"]["delete"], false);
+    let rows = reopened.schedules("operator").await.unwrap();
+    let row = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["schedule_name"] == name)
+        .unwrap();
+    assert_eq!(row["actions"], active["actions"]);
     assert!(active["upcoming"].as_array().unwrap().iter().all(|tick| {
         chrono::DateTime::parse_from_rfc3339(tick["utc"].as_str().unwrap())
             .unwrap()
@@ -378,6 +386,15 @@ async fn native_schedule_error_keeps_pending_revision_for_restart() {
     );
     assert_eq!(reopened.schedule_expectations(sibling).unwrap().len(), 1);
     assert_eq!(primary.schedule(), "0 0 * * * *");
+    let rows = reopened.schedules("operator").await.unwrap();
+    let row = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["schedule_name"] == name)
+        .unwrap();
+    assert_eq!(row["status"], "PAUSED");
+    assert_eq!(row["actions"]["resume"], false);
     for action in ["resume", "delete"] {
         assert!(
             reopened
@@ -418,6 +435,14 @@ async fn native_schedule_error_keeps_pending_revision_for_restart() {
     assert_eq!(settled["schedule"], "0 17 * * * *");
     assert!(settled["pending_edit"].is_null());
     assert_eq!(settled["actions"]["resume"], true);
+    let rows = reopened.schedules("operator").await.unwrap();
+    let row = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["schedule_name"] == name)
+        .unwrap();
+    assert_eq!(row["actions"], settled["actions"]);
 
     assert_eq!(
         reopened.schedule_revision_contexts(name).unwrap(),

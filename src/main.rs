@@ -1,3 +1,6 @@
+// The CLI dispatch future includes the native server and scheduler futures.
+#![recursion_limit = "256"]
+
 use agent_forge::operations::{
     Approvals, Backups, Definitions, Operation, Plugins, Providers, Queues, Runners, Runs,
     Schedules, Service, Settings, Skills, Subagents, Work,

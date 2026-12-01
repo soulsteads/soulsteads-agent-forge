@@ -52,12 +52,36 @@ pub(crate) fn migrate(c: &Connection) -> Result<(), crate::dbos::admission::Erro
 /// What an edit may change; `None` leaves a field as it is.
 #[derive(Default, Debug, Clone)]
 pub struct ScheduleEdit {
+    /// Optional precondition for an editor working from a previously read view.
+    pub expected_snapshot: Option<String>,
     pub cron: Option<String>,
     pub tz: Option<String>,
     pub enabled: Option<bool>,
     /// `Some(None)` clears the params; `Some(Some(v))` replaces them.
     pub params: Option<Option<Value>>,
     pub tags: Option<Vec<String>>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "Schedule changed since you opened it. Copy any draft values you need, then refresh before saving."
+)]
+pub(crate) struct ScheduleEditConflict;
+
+/// Bind exactly the editable values and retained timing revision, not run history.
+pub(crate) fn edit_snapshot(view: &Value) -> String {
+    let fields = [
+        "schedule_name",
+        "context",
+        "schedule",
+        "cron_timezone",
+        "status",
+        "revision",
+        "params",
+        "tags",
+    ];
+    let values = fields.map(|field| &view[field]);
+    crate::core::hash(serde_json::to_vec(&values).expect("JSON values serialize"))
 }
 
 /// Validated, sorted, de-duplicated tags.
@@ -205,16 +229,21 @@ impl Core {
             .unwrap_or_default())
     }
 
-    pub(crate) fn schedule_revision(&self, name: &str) -> Result<i64> {
+    pub(crate) fn schedule_revision_state(&self, name: &str) -> Result<(i64, bool)> {
         Ok(self.store.write(|c| {
             Ok(c.query_row(
-                "SELECT rev FROM forge_schedules WHERE name=?1",
+                "SELECT rev, pending FROM forge_schedules WHERE name=?1",
                 [name],
-                |r| r.get::<_, i64>(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?
-            .unwrap_or(0))
+            .unwrap_or((0, false)))
         })?)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn schedule_revision(&self, name: &str) -> Result<i64> {
+        Ok(self.schedule_revision_state(name)?.0)
     }
 
     /// Set tags on a schedule being created (before its first native tick).
@@ -381,6 +410,13 @@ impl Core {
         })?;
         if plugin_owned {
             return Err(Invalid("plugin-owned schedules are managed by their plugin").into());
+        }
+        if let Some(expected) = &edit.expected_snapshot {
+            let mut view = self.schedule_view(&native, &old_ctx)?;
+            view["params"] = json!(old_ctx.params);
+            if edit_snapshot(&view) != *expected {
+                return Err(ScheduleEditConflict.into());
+            }
         }
         if let Some(pending) = self.pending_schedule_edit(name)? {
             // An explicit timing resubmission may settle only the exact existing

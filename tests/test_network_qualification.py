@@ -36,7 +36,8 @@ class NetworkQualificationContractTests(unittest.TestCase):
     def test_ci_fixture_database_urls_use_the_declared_password_and_database(self):
         workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
         assignments = re.findall(r'^\s*(FORGE_DATABASE_URL=.*)$', workflow, re.MULTILINE)
-        databases = ("forge_ci", "forge_network_ci", "forge_recovery_ci")
+        databases = ("forge_ci", "forge_browser_ci", "forge_network_ci", "forge_recovery_ci")
+        self.assertIn("createdb -U forge forge_browser_ci", workflow)
         self.assertEqual(len(assignments), len(databases))
         for assignment, database in zip(assignments, databases):
             with self.subTest(database=database):
