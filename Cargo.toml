@@ -7,7 +7,7 @@ license = "Apache-2.0"
 description = "Standalone native Rust DBOS execution with dashboard and authenticated MCP"
 include = [
     "src/*.rs", "src/dbos/*.rs", "src/dbos/*.sql",
-    "assets/*.html", "assets/*.js", "assets/*.css", "skills/*/SKILL.md", "docs/**",
+    "assets/*.html", "assets/*.js", "assets/*.css", "assets/favicon.svg", "skills/*/SKILL.md", "docs/**",
     "examples/README.md",
     "examples/release-readiness/import.json",
     "examples/release-readiness-report/README.md",

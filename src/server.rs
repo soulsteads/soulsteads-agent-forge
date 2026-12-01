@@ -662,6 +662,11 @@ async fn api(
 /// The dashboard's static assets, compiled in: no build step and no filesystem access.
 const ASSETS: &[(&str, &str, &str)] = &[
     (
+        "favicon.svg",
+        "image/svg+xml",
+        include_str!("../assets/favicon.svg"),
+    ),
+    (
         "forge-core.js",
         "text/javascript; charset=utf-8",
         include_str!("../assets/forge-core.js"),
