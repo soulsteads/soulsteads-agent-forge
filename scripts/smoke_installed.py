@@ -13,8 +13,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import select
+import re
 import secrets
+import select
 import shutil
 import signal
 import subprocess
@@ -38,6 +39,7 @@ def main():
     config = json.loads((home / 'config.json').read_text())
     assert not config['models'] and not config['plugins'] and not config.get('runners')
     recovery_mode = os.environ.get('FORGE_EFFECT_RECOVERY') == '1'
+    studio_mode = os.environ.get('FORGE_NESTED_WORKFLOW_UI') == '1'
     marker, pid_file = state / 'external.jsonl', state / 'forge.pid'
     observer_token = None
     if recovery_mode:
@@ -47,6 +49,12 @@ def main():
         config['plugins']['plugin.fixture'] = {
             'command': [node, str(fixture), str(marker), str(pid_file)], 'timeout_seconds': 20}
         config['actors']['operator']['types'].append('plugin.fixture')
+    plugin_source = state / 'demo-plugin'
+    if studio_mode:
+        fixture = Path(__file__).resolve().parents[1] / 'tests/fixtures/demo-plugin'
+        shutil.copytree(fixture, plugin_source)
+        config['actors']['operator']['types'].append('plugin.demo-fixture')
+    if recovery_mode or studio_mode:
         observer_token = secrets.token_hex(32)
         config['actors']['observer'] = {'token': observer_token, 'capabilities': ['read'], 'types': []}
         (home / 'config.json').write_text(json.dumps(config))
@@ -267,10 +275,10 @@ def main():
                 page = browser.new_page()
                 page.set_default_timeout(15000)
 
-                def connect():
-                    page.locator('#token').fill(token)
-                    page.get_by_role('button', name='Connect', exact=True).click()
-                    expect(page.locator('#status')).to_contain_text('Current as of')
+                def connect(tab=page, actor_token=token):
+                    tab.locator('#token').fill(actor_token)
+                    tab.get_by_role('button', name='Connect', exact=True).click()
+                    expect(tab.locator('#status')).to_contain_text('Current as of')
 
                 page.goto(url)
                 connect()
@@ -333,6 +341,59 @@ def main():
                 page.wait_for_url('**/#/schedules/operator.studio-annual')
                 item = cli('schedules', 'show', 'operator.studio-annual', '--json')
                 assert item['context']['work_id'] == work_id
+                # The active schedule refreshes in the background. A draft belongs
+                # to the operator, not to the next occurrence/history response.
+                tags = page.locator('#sc-edit-tags')
+                with page.expect_response(lambda response: response.url == url + '/api'
+                                          and response.request.post_data_json.get('method') == 'schedule_show',
+                                          timeout=12000):
+                    tags.fill('unsaved-tag')
+                    tags.press('Tab')
+                expect(page.locator('#sc-alert')).to_contain_text('Unsaved schedule edits')
+                expect(tags).to_have_value('unsaved-tag')
+                page.locator('#sc-pause').click()
+                expect(page.locator('#sc-alert')).to_contain_text('Save or discard your schedule edits first')
+                assert cli('schedules', 'show', 'operator.studio-annual', '--json')['status'] == 'ACTIVE'
+                # Another signed-in tab can change the schedule while this draft is open.
+                peer = browser.new_page()
+                peer.goto(url + '/#/schedules/operator.studio-annual')
+                connect(peer)
+                peer.locator('#sc-pause').click()
+                expect(peer.locator('#sc-resume')).to_be_visible()
+                page.locator('#sc-edit-save').click()
+                expect(page.locator('#sc-diag')).to_contain_text('Schedule changed since you opened it')
+                expect(tags).to_have_value('unsaved-tag')
+                current = cli('schedules', 'show', 'operator.studio-annual', '--json')
+                assert current['status'] == 'PAUSED' and 'unsaved-tag' not in current['tags']
+                page.once('dialog', lambda dialog: dialog.accept())
+                page.locator('#sc-body').get_by_role('button', name='Refresh', exact=True).click()
+                expect(page.locator('#sc-resume')).to_be_visible()
+                page.locator('#sc-resume').click()
+                expect(page.locator('#sc-pause')).to_be_visible()
+                peer.close()
+                page.locator('#sc-edit-tags').fill('browser-fixture')
+                page.locator('#sc-edit-save').click()
+                expect(page.locator('#sc-facts')).to_contain_text('browser-fixture')
+                assert cli('schedules', 'show', 'operator.studio-annual', '--json')['tags'] == ['browser-fixture']
+                page.get_by_role('link', name='← All schedules', exact=True).click()
+                page.set_viewport_size({'width': 375, 'height': 850})
+                search = page.get_by_role('searchbox', name='Search schedules')
+                search.fill('no-match')
+                expect(page.locator('#sc-empty')).to_be_visible()
+                search.fill('BROWSER-FIXTURE')
+                row = page.get_by_role('row').filter(has_text='operator.studio-annual')
+                expect(row).to_be_visible()
+                assert page.evaluate('document.documentElement.scrollWidth === innerWidth'), 'schedule results overflow on mobile'
+                page.locator('#sc-name').fill('unsaved-schedule')
+                row.get_by_role('button', name='Pause schedule operator.studio-annual').press('Enter')
+                expect(row.get_by_role('button', name='Resume schedule operator.studio-annual')).to_be_enabled()
+                assert cli('schedules', 'show', 'operator.studio-annual', '--json')['status'] == 'PAUSED'
+                expect(search).to_have_value('BROWSER-FIXTURE')
+                expect(page.locator('#sc-name')).to_have_value('unsaved-schedule')
+                row.get_by_role('button', name='Resume schedule operator.studio-annual').click()
+                expect(row.get_by_role('button', name='Pause schedule operator.studio-annual')).to_be_enabled()
+                assert cli('schedules', 'show', 'operator.studio-annual', '--json')['status'] == 'ACTIVE'
+                page.set_viewport_size({'width': 1280, 'height': 720})
                 page.get_by_role('link', name='Workflows', exact=True).click()
                 page.locator('#wf-search').fill('no-match')
                 expect(page.locator('#wf-empty')).to_have_text('No workflows match these filters.')
@@ -346,6 +407,12 @@ def main():
                 page.screenshot(path=str(state / 'workflow-library.png'), full_page=True)
                 page.get_by_role('link', name=work_id, exact=True).click()
                 expect(page.locator('#wf-schedules')).to_contain_text('operator.studio-annual')
+                page.locator('#wf-toggle').click()
+                expect(page.locator('#wf-run')).to_be_disabled()
+                assert cli('workflows', 'show', work_id, '--json')['enabled'] is False
+                page.locator('#wf-toggle').click()
+                expect(page.locator('#wf-run')).to_be_enabled()
+                assert cli('workflows', 'show', work_id, '--json')['enabled'] is True
                 nested_step = page.locator('.wf-step').filter(has_text='Reads from seed')
                 nested_step.locator('summary').click()
                 expect(nested_step.locator('pre')).to_be_visible()
@@ -373,6 +440,7 @@ def main():
                 nested = run['output']['steps']['nested']['output']
                 assert nested['steps']['review']['output']['text'] == 'Reviewed: checklist ready'
                 assert any('nested/step:review' in step['function_name'] for step in run['steps'])
+                expect(page.locator('#run-logs').get_by_label('Source')).to_be_visible()
                 validated, mcp_work, mcp_run = mcp_calls(
                     ('forge_validate', {'definition': definition}),
                     ('forge_work', {'work_id': work_id}),
@@ -408,11 +476,143 @@ def main():
                 assert cli('workflows', 'show', work_id, '--json') == work
                 assert cli('runs', 'show', run_id, '--json') == mcp_read(run_id) == run
                 save('nested-after-restart.json', {'run_ids': [run_id], 'run': run, 'browser': browser.version})
+
+                slow_work = 'browser-slow-run'
+                cli('work', 'register', slow_work, '--definition', '-', data={
+                    'type': 'echo', 'input': {'text': 'Slow fixture', 'delay': 20}})
+                slow_run = cli('work', 'run', slow_work, '--key', 'browser-cancel')['run_id']
+                page.get_by_role('link', name='Queues', exact=True).click()
+                queued = page.locator(f'#q-work tr[data-run="{slow_run}"]').get_by_role('link')
+                expect(queued).to_be_visible(timeout=10000)
+                queued.click()
+                page.get_by_role('button', name='Cancel run', exact=True).click()
+                expect(page.locator('.run-head')).to_contain_text('CANCELLED')
+                assert wait(slow_run, 'CANCELLED')['work_id'] == slow_work
+                expect(page.locator('#log-entries')).to_contain_text('cancel')
+                page.get_by_role('button', name='Retry as new linked run', exact=True).click()
+                expect(page.locator('.run-head')).to_contain_text('Retry of')
+                child = page.url.rsplit('/', 1)[-1]
+                assert child != slow_run and cli('runs', 'inspect', child)['parent'] == slow_run
+                page.get_by_role('button', name='Cancel run', exact=True).click()
+                assert wait(child, 'CANCELLED')['parent'] == slow_run
+                page.get_by_role('link', name='Agents', exact=True).click()
+                expect(page.locator('#agents-active-empty')).to_have_text('No agent runs are active.')
+
+                page.get_by_role('link', name='Transfer', exact=True).click()
+                page.locator('#tr-defs-export').click()
+                box = page.locator('#tr-defs')
+                expect(box).to_have_value(re.compile('nested-ui-report'))
+                transfer = json.loads(box.input_value())
+                exported, = [item for item in transfer['work'] if item['id'] == 'nested-ui-report']
+                assert exported['definition'] == definition
+                assert any(item['name'] == 'studio-annual' for item in transfer['schedules'])
+                gate_id = 'browser-review-fixture'
+                gate = {'type': 'workflow', 'input': {'steps': [
+                    {'id': 'decision', 'action': {'type': 'approval', 'input': {
+                        'title': 'Review the fixture output', 'timeout_seconds': 180}}},
+                    {'id': 'finish', 'needs': ['decision'], 'action': {'type': 'echo', 'input': {'text': 'Reviewed'}}},
+                ]}}
+                transfer['work'] = [{'id': gate_id, 'definition': gate, 'enabled': True}]
+                transfer['schedules'] = []
+                box.fill(json.dumps(transfer))
+                expect(page.locator('#tr-defs-import')).to_be_disabled()
+                page.locator('#tr-defs-dry').click()
+                expect(page.locator('#tr-defs-status')).to_have_text('Dry run: nothing was written.')
+                cli('workflows', 'show', gate_id, '--json', refused=True)
+                page.locator('#tr-defs-import').click()
+                expect(page.locator('#tr-defs-status')).to_have_text('Imported.')
+                assert cli('workflows', 'show', gate_id, '--json')['definition'] == gate
+
+                gate_run = cli('work', 'run', gate_id, '--key', 'browser-decision')['run_id']
+                for _ in range(60):
+                    rows = cli('approvals', 'list', '--state', 'pending')['approvals']
+                    if any(row['run_id'] == gate_run for row in rows):
+                        break
+                    time.sleep(.25)
+                else:
+                    raise AssertionError('approval did not reach the durable list')
+                page.get_by_role('link', name='Approvals', exact=True).click()
+                approval = page.get_by_role('row').filter(has_text='Review the fixture output')
+                expect(approval).to_contain_text('PENDING')
+                page.locator('#ap-state').select_option('pending')
+                note = 'Verified in the browser fixture.'
+                approval.get_by_role('button', name='Approve', exact=True).click()
+                expect(page.locator('#approvals-alert')).to_contain_text('A decision note is required')
+                approval.get_by_label('Decision note').fill(note)
+                approval.get_by_role('button', name='Approve', exact=True).click()
+                expect(page.locator('#ap-empty')).to_have_text('No approvals in this state.')
+                decided, = cli('approvals', 'list', '--state', 'approved')['approvals']
+                assert decided['note'] == note and decided['run_id'] == gate_run
+                assert wait(gate_run)['status'] == 'SUCCESS'
+
+                page.get_by_role('link', name='Settings', exact=True).click()
+                setting = page.locator('tr[data-key="dbos.work_concurrency"]')
+                before_setting, = [item for item in cli('settings', 'show')['settings']
+                                   if item['key'] == 'dbos.work_concurrency']
+                candidate_setting = before_setting['value'] + 1
+                setting.get_by_role('textbox').fill(str(candidate_setting))
+                setting.get_by_role('button', name='Save', exact=True).click()
+                expect(page.locator('#settings-alert')).to_contain_text('Restart required')
+                current, = [item for item in cli('settings', 'show')['settings']
+                            if item['key'] == 'dbos.work_concurrency']
+                assert current['saved'] == candidate_setting and current['value'] == before_setting['value']
+
+                page.get_by_role('link', name='Providers', exact=True).click()
+                page.locator('#pv-model-name').fill('browser-model')
+                page.locator('#pv-model-url').fill('https://models.example.invalid/v1')
+                page.locator('#pv-model-id').fill('synthetic-model')
+                page.locator('#pv-model-save').click()
+                expect(page.locator('tr[data-model="browser-model"]')).to_contain_text('Saved, pending addition')
+                page.locator('#pv-runner-name').fill('browser-runner')
+                page.locator('#pv-runner-json').fill(json.dumps({
+                    'adapter': 'acp', 'executable': shutil.which('true'), 'args': ['acp']}))
+                page.locator('#pv-runner-save').click()
+                expect(page.locator('tr[data-runner="browser-runner"]')).to_contain_text('Not loaded')
+                saved = json.loads((home / 'config.json').read_text())
+                assert saved['models']['browser-model']['model'] == 'synthetic-model'
+                assert saved['runners']['browser-runner']['adapter'] == 'acp'
+
+                page.get_by_role('link', name='Plugins', exact=True).click()
+                expect(page.locator('#pl-body')).not_to_contain_text('Package installation, lifecycle management')
+                page.locator('#pl-source').fill(str(plugin_source))
+                page.locator('#pl-check').click()
+                expect(page.locator('#pl-install-result')).to_contain_text('Valid:')
+                expect(page.locator('#pl-installed-empty')).to_be_visible()
+                page.locator('#pl-install-go').click()
+                plugin = page.locator('tr[data-plugin="demo-fixture"]')
+                expect(plugin).to_contain_text('disabled')
+                plugin.get_by_role('button', name='Enable', exact=True).click()
+                expect(plugin.get_by_role('button', name='Disable', exact=True)).to_be_visible()
+                plugins = cli('plugins', 'installed', '--json')
+                assert any(p['id'] == 'demo-fixture' and p['enabled'] for p in plugins)
+                plugin.get_by_role('button', name='Disable', exact=True).click()
+                expect(plugin.get_by_role('button', name='Enable', exact=True)).to_be_visible()
+                plugin.get_by_role('button', name='Uninstall', exact=True).click()
+                expect(page.locator('#pl-installed-empty')).to_be_visible()
+                assert not cli('plugins', 'installed', '--json')
+
+                observer = browser.new_page(viewport={'width': 390, 'height': 850})
+                observer.goto(url)
+                connect(observer, observer_token)
+                observer.evaluate("location.hash = '#/settings'")
+                blocked = observer.locator('tr[data-key="dbos.work_concurrency"]')
+                blocked.get_by_role('textbox').fill(str(candidate_setting + 1))
+                blocked.get_by_role('button', name='Save', exact=True).click()
+                expect(observer.locator('#settings-alert')).to_contain_text('lacks capability `configure`')
+                assert json.loads((home / 'config.json').read_text())['dbos']['work_concurrency'] == candidate_setting
+                observer.evaluate("location.hash = '#/schedules'")
+                expect(observer.locator('#sc-body')).to_contain_text('No schedules yet')
+                expect(observer.locator('#sc-table')).to_have_count(0)
+                observer.evaluate("location.hash = '#/schedules/operator.studio-annual'")
+                expect(observer.locator('#sc-alert')).to_contain_text('outside scope')
+                observer.close()
                 return {'passed': True, 'work_id': work_id, 'manual_run': run_id,
                         'output': expected, 'browser': browser.version,
                         'mcp_tools': ['forge_validate', 'forge_work', 'forge_inspect'],
                         'restart_no_redispatch': True, 'external_effects': 0,
-                        'studio_schedule': 'operator.studio-annual', 'mobile_layout_checked': True}
+                        'studio_schedule': 'operator.studio-annual', 'mobile_layout_checked': True,
+                        'definition_transfer': True, 'approval_readback': True, 'settings_authority': True,
+                        'run_cancel_retry': True, 'provider_runner_readback': True, 'plugin_lifecycle': True}
             finally:
                 browser.close()
 
@@ -425,7 +625,7 @@ def main():
             raise AssertionError('unauthenticated request accepted')
         except urllib.error.HTTPError as denied:
             assert denied.code == 403
-        if os.environ.get('FORGE_NESTED_WORKFLOW_UI') == '1':
+        if studio_mode:
             result.update(nested_workflow_ui())
             return
         if recovery_mode:

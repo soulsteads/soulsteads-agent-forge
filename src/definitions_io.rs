@@ -352,6 +352,7 @@ impl Core {
                             s,
                             "edit",
                             Some(ScheduleEdit {
+                                expected_snapshot: None,
                                 cron: Some(s.cron.clone()),
                                 tz: Some(s.tz.clone()),
                                 enabled: Some(s.enabled),

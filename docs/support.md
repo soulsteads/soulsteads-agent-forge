@@ -40,7 +40,7 @@ Use an empty, dedicated PostgreSQL database. Set `FORGE_DATABASE_URL` privately.
 python3 scripts/smoke_installed.py
 ```
 
-The driver uses only the Python standard library by default. Set `FORGE_BROWSER=1` to add dashboard checks; this also requires Python Playwright, `CHROMIUM_EXECUTABLE`, and a short external `TMPDIR`. The CI workflow defines an equivalent no-model smoke with PostgreSQL 18. Local results do not establish hosted CI results.
+The driver uses only the Python standard library by default. Set `FORGE_BROWSER=1` to add dashboard checks; this also requires Python Playwright, `CHROMIUM_EXECUTABLE`, and a short external `TMPDIR`. Use `FORGE_NESTED_WORKFLOW_UI=1` with a separate empty database and fresh state directory to run the browser operator journey instead. It uses synthetic work and a trusted test plugin from this checkout. It does not call a model or change a real service. Local results do not establish hosted CI results.
 
 ## Streamable HTTP multi-actor qualification
 

@@ -108,6 +108,26 @@ jobs:
           FORGE_DATABASE_URL="$(printf '%s://%s:%s@%s:%s/%s' postgresql forge "$SMOKE_DB_FIXTURE_PASSWORD" 127.0.0.1 5432 forge_ci)"
           export FORGE_DATABASE_URL
           python3 scripts/smoke_installed.py
+      - name: Installed browser operator journeys
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          SMOKE_DB_FIXTURE_PASSWORD: fixture-only
+          FORGE_NESTED_WORKFLOW_UI: '1'
+        run: |
+          docker exec "$POSTGRES_CONTAINER" createdb -U forge forge_browser_ci
+          sudo apt-get install -y python3-venv
+          python3 -m venv "$RUNNER_TEMP/forge-browser-venv"
+          python="$RUNNER_TEMP/forge-browser-venv/bin/python"
+          "$python" -m pip install 'playwright==1.63.0'
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/forge-browsers"
+          "$python" -m playwright install --with-deps chromium
+          export CHROMIUM_EXECUTABLE
+          CHROMIUM_EXECUTABLE=$("$python" -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); print(p.chromium.executable_path); p.stop()')
+          test -x "$CHROMIUM_EXECUTABLE"
+          export FORGE_TEST_STATE="$RUNNER_TEMP/forge-browser"
+          export FORGE_DATABASE_URL
+          FORGE_DATABASE_URL="$(printf '%s://%s:%s@%s:%s/%s' postgresql forge "$SMOKE_DB_FIXTURE_PASSWORD" 127.0.0.1 5432 forge_browser_ci)"
+          "$python" scripts/smoke_installed.py
       - name: Installed Streamable HTTP multi-actor qualification
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}

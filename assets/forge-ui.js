@@ -270,7 +270,7 @@ async function pluginView(kind) {
             h("td", { text: entry.description })))))
           : h("p", { class: "empty", text: "No executable plugins configured. Ask your operator to configure a trusted executable and grant its type before authoring plugin work." }),
         h("p", {}, h("a", { href: "#/workflows", text: "Workflows" }), " · ", h("a", { href: "#/runs", text: "Runs and outcomes" })),
-        h("p", { class: "hint", text: "No plugins are bundled. Package installation, lifecycle management, settings editing and visibility controls are not available here." }));
+        h("p", { class: "hint", text: "No plugins are bundled. Manage installed plugins under Installed plugins. Prepare trusted plugin packages on the service host; this page does not edit their files or grant actor permissions." }));
       return;
     }
     const metadata = types.find(([name]) => name === kind)?.[1];
@@ -804,11 +804,12 @@ const outcomeChip = (o) => h("span", { class: "chip st-" + String(OUTCOME_CLASS[
 const iso = (t) => (t ? String(t).replace("T", " ") : "-");
 
 let scheduleListRead = 0, scheduleDetailRead = 0, displayedScheduleQuery;
+const scheduleWrites = new Set(), scheduleNeedsReadback = new Map();
 function retireScheduleForm(body) {
   const form = $("sc-create");
   if (form) body.replaceChildren(...[...body.children].filter((node) => node !== form));
 }
-async function scheduleList(query) {
+async function scheduleList(query, preserveDraft = false) {
   const requestedQuery = query.toString();
   const onList = () => {
     const route = parseHash();
@@ -818,7 +819,9 @@ async function scheduleList(query) {
   const read = ++scheduleListRead, generation = routeGeneration;
   const isCurrent = () => generation === routeGeneration && read === scheduleListRead && onList();
   const body = $("sc-body");
-  if (displayedScheduleQuery !== requestedQuery) retireScheduleForm(body);
+  const sameQuery = displayedScheduleQuery === requestedQuery;
+  const priorReadback = new Map(scheduleNeedsReadback);
+  if (!sameQuery) retireScheduleForm(body);
   const tagFilter = query.get("tag") || "";
   const requestedWork = query.get("work");
   let nextSnapshot, list, stats, exactWork;
@@ -837,12 +840,66 @@ async function scheduleList(query) {
   } catch (error) {
     if (isCurrent()) {
       const message = error.message || String(error);
-      alertBox($("sc-alert"), message);
+      const outcomes = [...scheduleNeedsReadback.values()].map((op) => op.uncertain
+        ? `${op.label} not confirmed for ${op.name}.` : `Forge acknowledged ${op.label.toLowerCase()} for ${op.name}.`);
+      alertBox($("sc-alert"), outcomes.length
+        ? `${outcomes.join(" ")} The list could not refresh. Refresh before trying again; no retry was sent. ${message}`
+        : message);
       F.status("Failed / state may be stale: " + message);
     }
     return;
   }
   if (!isCurrent()) return;
+  const keepDraft = preserveDraft && sameQuery ? $("sc-create") : null;
+  const searchValue = sameQuery ? $("sc-search")?.value || "" : "";
+  const statusValue = sameQuery ? $("sc-status-filter")?.value || "" : "";
+  const confirmations = [];
+  let allVerified = true;
+  for (const [name, op] of priorReadback) {
+    if (scheduleNeedsReadback.get(name) !== op) continue;
+    scheduleNeedsReadback.delete(name);
+    const observed = nextSnapshot.schedules.find((s) => s.schedule_name === name);
+    if (op.uncertain) {
+      allVerified = false;
+      confirmations.push(`${op.label} not confirmed for ${name}. ${observed ? `Current state: ${observed.status}.` : "Not present in the current snapshot."} No retry was sent.`);
+      continue;
+    }
+    const confirmed = observed?.status === op.expected;
+    allVerified &&= confirmed;
+    confirmations.push(confirmed ? `${op.label} verified for ${name}.`
+      : `Could not verify the change to ${name}. The list shows the latest state from Forge.`);
+  }
+  if (confirmations.length) alertBox($("sc-alert"), confirmations.join(" "), allVerified ? "ok" : "error");
+  const rowAction = (s) => {
+    const action = s.status === "ACTIVE" && s.actions?.pause === true ? "pause"
+      : s.status === "PAUSED" && s.actions?.resume === true ? "resume" : null;
+    if (!action) return "—";
+    const name = s.schedule_name, label = action === "pause" ? "Pause" : "Resume";
+    const button = h("button", { type: "button", text: label, "aria-label": `${label} schedule ${name}`,
+      disabled: scheduleWrites.has(name) || scheduleNeedsReadback.has(name), onclick: async () => {
+        if (!isCurrent() || scheduleWrites.has(name) || scheduleNeedsReadback.has(name)) return;
+        const operation = { name, label, expected: action === "pause" ? "PAUSED" : "ACTIVE" };
+        scheduleWrites.add(name);
+        button.disabled = true;
+        alertBox($("sc-alert"), `${label} requested for ${name}.`, "info");
+        try {
+          await F.call("schedule_action", { name, action });
+        } catch (_) {
+          operation.uncertain = true;
+        } finally {
+          scheduleNeedsReadback.set(name, operation);
+          scheduleWrites.delete(name);
+        }
+        // A newer read may have started before this write settled. Only a read
+        // started after settlement can confirm it, even when other rows changed.
+        const route = parseHash();
+        if (F.connected() && route.view === "schedules" && !route.id) {
+          if (operation.uncertain) alertBox($("sc-alert"), `${label} not confirmed for ${name}. Reading current state; no retry was sent.`, "warn");
+          await scheduleList(route.query, true);
+        }
+      } });
+    return button;
+  };
   const allTags = [...new Set(nextSnapshot.schedules.flatMap((s) => s.tags || []))].sort();
   const rows = list.map((s) => h("tr", { "data-schedule": s.schedule_name },
     h("td", {}, h("a", { href: "#/schedules/" + encodeURIComponent(s.schedule_name), text: s.schedule_name })),
@@ -855,18 +912,42 @@ async function scheduleList(query) {
     h("td", { class: "stat-ok", text: String(stats[s.schedule_name]?.succeeded ?? 0) }),
     h("td", { class: "stat-bad", text: String(stats[s.schedule_name]?.failed ?? 0) }),
     h("td", { text: String((stats[s.schedule_name]?.cancelled ?? 0) + (stats[s.schedule_name]?.running ?? 0)) }),
-    h("td", {}, stats[s.schedule_name]?.last_run_id ? h("a", { href: "#/runs/" + encodeURIComponent(stats[s.schedule_name].last_run_id), text: stats[s.schedule_name].last_outcome || "run" }) : "-")));
+    h("td", {}, stats[s.schedule_name]?.last_run_id ? h("a", { href: "#/runs/" + encodeURIComponent(stats[s.schedule_name].last_run_id), text: stats[s.schedule_name].last_outcome || "run" }) : "-"),
+    h("td", {}, rowAction(s))));
+  const search = h("input", { id: "sc-search", type: "search", maxlength: 160, "aria-label": "Search schedules", placeholder: "Name, work or tag" });
+  search.value = searchValue;
+  const statuses = [...new Set(["ACTIVE", "PAUSED", ...list.map((s) => s.status)])].filter(Boolean).sort();
+  const status = h("select", { id: "sc-status-filter", "aria-label": "Filter schedules by status" },
+    h("option", { value: "", text: "All statuses" }), statuses.map((state) => h("option", { value: state, text: state })));
+  status.value = statuses.includes(statusValue) ? statusValue : "";
+  const count = h("span", { class: "hint", role: "status" });
+  const empty = h("p", { id: "sc-empty", class: "empty", text: "No schedules match these filters." });
+  const applyFilters = () => {
+    const term = search.value.slice(0, 160).trim().toLowerCase();
+    let visible = 0;
+    rows.forEach((row, i) => {
+      const s = list[i];
+      row.hidden = (status.value !== "" && s.status !== status.value) ||
+        ![s.schedule_name, s.context.work_id, ...(s.tags || [])].some((value) => String(value).toLowerCase().includes(term));
+      if (!row.hidden) visible++;
+    });
+    count.textContent = `Showing ${visible} of ${list.length} schedules`;
+    empty.hidden = visible > 0 || !list.length;
+  };
+  search.addEventListener("input", applyFilters);
+  status.addEventListener("change", applyFilters);
+  applyFilters();
   snapshot = nextSnapshot;
   body.replaceChildren(
     h("h2", { text: "Schedules" }),
     h("p", { text: "DBOS fires each due tick on the schedule's IANA wall clock and Forge admits one run per tick. Missed ticks (while paused or while no service runs) are skipped, not caught up." }),
-    h("div", { class: "row-actions", id: "sc-filter" }, h("label", {}, "Filter by tag ", h("select", { id: "sc-tag-filter", onchange: (e) => go("#/schedules" + (e.target.value ? "?tag=" + encodeURIComponent(e.target.value) : "")) },
-      [h("option", { value: "", text: "all schedules" }), ...allTags.map((t) => h("option", { value: t, text: t, selected: t === tagFilter }))])),
-      tagFilter ? h("span", { class: "hint", text: list.length + " schedule(s) tagged " + tagFilter }) : ""),
+    h("div", { class: "row-actions", id: "sc-filter" }, h("label", {}, "Search schedules", search),
+      h("label", {}, "Status", status), h("label", {}, "Filter by tag ", h("select", { id: "sc-tag-filter", onchange: (e) => go("#/schedules" + (e.target.value ? "?tag=" + encodeURIComponent(e.target.value) : "")) },
+      [h("option", { value: "", text: "all schedules" }), ...allTags.map((t) => h("option", { value: t, text: t, selected: t === tagFilter }))])), count),
     list.length ? h("p", { class: "hint", text: "Succeeded, failed and other counts cover each schedule's most recent occurrences (up to 100)." }) : "",
-    list.length ? h("table", { id: "sc-table" }, h("thead", {}, h("tr", {}, ["Schedule", "Status", "Work", "Cron · zone", "Last fired", "Next due", "Tags", "Succeeded", "Failed", "Other", "Last run"].map((t) => h("th", { text: t })))), h("tbody", {}, rows))
+    list.length ? scrollTable("Schedule results", h("table", { id: "sc-table" }, h("thead", {}, h("tr", {}, ["Schedule", "Status", "Work", "Cron · zone", "Last fired", "Next due", "Tags", "Succeeded", "Failed", "Other", "Last run", "Actions"].map((t) => h("th", { text: t })))), h("tbody", {}, rows)))
       : h("p", { class: "empty", text: "No schedules yet. Create one below." }),
-    scheduleForm(query, exactWork, onList));
+    empty, keepDraft || scheduleForm(query, exactWork, onList));
   displayedScheduleQuery = requestedQuery;
 }
 
@@ -922,37 +1003,88 @@ function scheduleForm(query, exactWork, onList) {
     previewBox, diag);
 }
 
+const dirtyScheduleForms = new WeakSet();
+const savingScheduleForms = new WeakSet();
+const scheduleFormsNeedRefresh = new WeakSet();
 function scheduleEditCard(s, name, diag, reload) {
-  if (!s.actions.edit) return "";
+  if (!s.actions.edit || typeof s.edit_snapshot !== "string") return "";
   const cron = h("input", { id: "sc-edit-cron", size: 22, value: s.schedule });
   const tz = h("input", { id: "sc-edit-tz", size: 22, value: s.cron_timezone || "UTC" });
   const params = h("textarea", { id: "sc-edit-params", rows: 3, text: s.params ? JSON.stringify(s.params, null, 1) : "{}" });
   const tags = h("input", { id: "sc-edit-tags", size: 30, value: (s.tags || []).join(", ") });
   const enabled = h("input", { id: "sc-edit-enabled", type: "checkbox" });
   enabled.checked = s.status === "ACTIVE";
+  const initial = { cron: cron.value, tz: tz.value, params: params.value, enabled: enabled.checked, tags: tags.value };
   const preview = h("div", { id: "sc-edit-preview" });
   const check = () => guarded(diag, async () => {
     const p = await F.call("schedule_preview", { cron: cron.value, tz: tz.value, count: 6 });
     preview.replaceChildren(h("div", { class: "alert ok", role: "status" }, h("strong", { text: "Valid: " }), h("code", { text: p.schedule }), " in " + p.cron_timezone + ". Next ticks:",
       h("ul", {}, p.upcoming.map((t) => h("li", { text: t.local + "  (" + t.utc + " UTC)" })))));
   });
-  const save = () => guarded(diag, async () => {
-    let parsed;
-    try { parsed = JSON.parse(params.value || "{}"); } catch (e) { throw Error("Parameters must be valid JSON: " + e.message); }
-    const r = await F.call("schedule_update", { name, cron: cron.value, tz: tz.value, params: parsed, enabled: enabled.checked, tags: tags.value.split(",").map((t) => t.trim()).filter(Boolean) });
+  const save = () => {
+    if (savingScheduleForms.has(form) || scheduleFormsNeedRefresh.has(form) || $("sc-edit") !== form) return;
+    return guarded(diag, saveEdit);
+  };
+  async function saveEdit() {
+    const request = { name, expected_snapshot: s.edit_snapshot };
+    if (cron.value !== initial.cron) request.cron = cron.value;
+    if (tz.value !== initial.tz) request.tz = tz.value;
+    if (enabled.checked !== initial.enabled) request.enabled = enabled.checked;
+    if (tags.value !== initial.tags) request.tags = tags.value.split(",").map((t) => t.trim()).filter(Boolean);
+    if (params.value !== initial.params) {
+      try { request.params = JSON.parse(params.value || "null"); } catch (e) { throw Error("Parameters must be valid JSON: " + e.message); }
+    }
+    if (Object.keys(request).length === 2) {
+      alertBox(diag, "Nothing changed.", "info");
+      return;
+    }
+    savingScheduleForms.add(form);
+    // Keep an armed poll from superseding the authoritative save readback.
     clearTimeout(pollTimer);
-    await reload(name, r.changed.length ? "Saved (" + r.changed.join(", ") + "). History kept; no tick fires twice." : "Nothing changed.");
-  });
-  return h("section", { class: "card", id: "sc-edit" }, h("h3", { text: "Edit in place" }),
+    for (const control of controls) control.disabled = true;
+    try {
+      let r;
+      try {
+        r = await F.call("schedule_update", request);
+      } catch (error) {
+        if ($("sc-edit") !== form) return;
+        // These are explicit service refusals. An interrupted or server-error
+        // response does not establish whether the write took effect.
+        if ([400, 401, 403, 409].includes(error.status)) throw error;
+        scheduleFormsNeedRefresh.add(form);
+        alertBox(diag, "Save not confirmed. Your draft is still here. Refresh the schedule before trying again; no retry was sent.", "warn");
+        return;
+      }
+      if ($("sc-edit") !== form) return;
+      scheduleFormsNeedRefresh.add(form);
+      dirtyScheduleForms.delete(form);
+      const notice = r.changed.length ? "Saved (" + r.changed.join(", ") + "). History kept; no tick fires twice." : "Nothing changed.";
+      try {
+        if (await reload(name, notice, { replaceDraft: true })) return;
+      } catch (_) {
+        // The write succeeded independently of this read.
+      }
+      if ($("sc-edit") === form) alertBox(diag, notice + " Could not refresh the schedule. Refresh before making another change.", "warn");
+    } finally {
+      savingScheduleForms.delete(form);
+      if (!scheduleFormsNeedRefresh.has(form)) for (const control of controls) control.disabled = false;
+    }
+  }
+  const checkButton = h("button", { type: "button", id: "sc-edit-check", text: "Check timing", onclick: check });
+  const saveButton = h("button", { type: "button", id: "sc-edit-save", class: "primary", text: "Save changes", onclick: save });
+  const controls = [cron, tz, params, tags, enabled, checkButton, saveButton];
+  const form = h("section", { class: "card", id: "sc-edit" }, h("h3", { text: "Edit in place" }),
     h("p", { class: "hint", text: "Changes cron, zone, parameters, enabled state and tags without a new name. The work is fixed. Previous revisions and the occurrence history are kept; a tick that already fired never fires again." }),
     h("div", { class: "row-actions" }, h("label", {}, "Cron", cron), h("label", {}, "IANA time zone", tz), h("label", {}, enabled, " Enabled")),
     h("label", { class: "wide" }, "Parameters JSON", params),
     h("div", { class: "row-actions" }, h("label", {}, "Tags", tags)),
-    h("div", { class: "row-actions" }, h("button", { type: "button", id: "sc-edit-check", text: "Check timing", onclick: check }), h("button", { type: "button", id: "sc-edit-save", class: "primary", text: "Save changes", onclick: save })),
+    h("div", { class: "row-actions" }, checkButton, saveButton),
     preview);
+  form.addEventListener("input", () => dirtyScheduleForms.add(form));
+  return form;
 }
 
-async function scheduleDetail(name, notice) {
+async function scheduleDetail(name, notice, { replaceDraft = false } = {}) {
   const onDetail = () => {
     const route = parseHash();
     return route.view === "schedules" && route.id === name;
@@ -968,7 +1100,34 @@ async function scheduleDetail(name, notice) {
   try { s = await F.call("schedule_show", { name, limit: 20 }); }
   catch (error) { if (isCurrent()) throw error; return; }
   if (!isCurrent()) return;
+  // The form can become dirty while the background request is in flight.
+  // Do not replace it or mix freshly fetched facts with an older draft.
+  const currentForm = $("sc-edit");
+  if (!replaceDraft && $("sc-head")?.dataset.name === name &&
+      (dirtyScheduleForms.has(currentForm) || savingScheduleForms.has(currentForm))) {
+    clearTimeout(pollTimer);
+    alertBox($("sc-alert"), "Unsaved schedule edits. Automatic refresh is paused until you save or refresh the page.", "info");
+    return;
+  }
+  clearTimeout(pollTimer);
+  alertBox($("sc-alert"), "");
+  const canAct = () => {
+    // A read that preserved the draft still advanced the read counter. Only
+    // a replaced panel or navigation invalidates the displayed controls.
+    if (!onDetail() || $("sc-diag") !== diag) return false;
+    const form = $("sc-edit");
+    if (scheduleFormsNeedRefresh.has(form) && !savingScheduleForms.has(form)) {
+      alertBox($("sc-alert"), "Refresh the schedule before making another change.", "info");
+      return false;
+    }
+    if (savingScheduleForms.has(form) || dirtyScheduleForms.has(form)) {
+      alertBox($("sc-alert"), "Save or discard your schedule edits first.", "info");
+      return false;
+    }
+    return true;
+  };
   const act = (action) => guarded(diag, async () => {
+    if (!canAct()) return;
     if (action === "delete" && !confirm("Delete schedule " + name + "? Admitted runs continue; history stays readable.")) return;
     await F.call("schedule_action", { name, action });
     clearTimeout(pollTimer);
@@ -984,7 +1143,7 @@ async function scheduleDetail(name, notice) {
   const runOnce = h("button", { type: "button", id: "sc-run-once", class: "primary", text: "Run once now",
     title: "Start a new manual run of this schedule's frozen work and params now. Not a due tick; the schedule's status, cron and last-fired tick do not change." });
   runOnce.onclick = async () => {
-    if (runOnce.disabled) return;
+    if (runOnce.disabled || !canAct()) return;
     runOnce.disabled = true; runOnce.textContent = "Starting…";
     clearTimeout(pollTimer);
     let r;
@@ -1012,7 +1171,7 @@ async function scheduleDetail(name, notice) {
     : h("p", { class: "empty", id: "sc-no-occurrences", text: s.status === "ACTIVE" ? "No due occurrences yet. This page refreshes while the schedule is active." : "No due occurrences." });
   body.replaceChildren(
     h("p", {}, h("a", { href: "#/schedules", text: "← All schedules" })),
-    h("div", { class: "card", id: "sc-head" },
+    h("div", { class: "card", id: "sc-head", "data-name": name },
       h("h2", {}, "Schedule ", h("code", { text: s.schedule_name })),
       h("p", {}, chip(s.status), " runs ", h("a", { href: "#/workflows/" + encodeURIComponent(s.context.work_id), text: s.context.work_id }), " · ", h("code", { text: s.schedule }), " in " + (s.cron_timezone || "UTC")),
       h("table", { id: "sc-facts" }, h("tbody", {},
@@ -1029,8 +1188,15 @@ async function scheduleDetail(name, notice) {
       s.actions.resume ? h("button", { type: "button", id: "sc-resume", class: "primary", text: "Resume", onclick: () => act("resume") }) : "",
       s.actions.delete ? h("button", { type: "button", id: "sc-delete", class: "danger", text: "Delete", onclick: () => act("delete") }) : "",
       s.status !== "DELETED" && !s.pending_edit ? runOnce : "",
-      h("a", { href: "#/schedules?" + replaceQuery, id: "sc-replace", text: "Create replacement…" }),
-      h("button", { type: "button", text: "Refresh", onclick: () => scheduleDetail(name) })),
+      s.actions.replace ? h("a", { href: "#/schedules?" + replaceQuery, id: "sc-replace", text: "Create replacement…" }) : "",
+      h("button", { type: "button", text: "Refresh", onclick: () => {
+        const form = $("sc-edit");
+        if (savingScheduleForms.has(form)) return;
+        if (dirtyScheduleForms.has(form) && !confirm("Discard unsaved schedule edits and refresh?")) return;
+        // Only discard the acknowledged draft; input typed during readback is new.
+        dirtyScheduleForms.delete(form);
+        scheduleDetail(name).catch((e) => alertBox(diag, e.message));
+      } })),
     h("p", { class: "hint", text: s.replacement }),
     s.pending_edit ? h("div", { class: "alert warn", id: "sc-pending-edit", role: "status" },
       s.pending_edit.native_present
@@ -1047,7 +1213,10 @@ async function scheduleDetail(name, notice) {
   // Refresh while the schedule can fire, or while any occurrence (e.g. a manual run
   // of a paused schedule) has not finished. A refresh only reads; it never triggers.
   const unfinished = s.occurrences.some((o) => ["running", "handoff_pending"].includes(o.outcome));
-  if (s.status === "ACTIVE" || unfinished) pollTimer = setTimeout(() => { if (parseHash().id === name) scheduleDetail(name, notice).catch((e) => alertBox(diag, e.message)); }, unfinished ? 1500 : 5000);
+  if (s.status === "ACTIVE" || unfinished) pollTimer = setTimeout(() => {
+    if (onDetail()) scheduleDetail(name, notice).catch((e) => alertBox(diag, e.message));
+  }, unfinished ? 1500 : 5000);
+  return true;
 }
 
 // ------------------------------------------------------------------ queues

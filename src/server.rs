@@ -65,7 +65,15 @@ async fn dispatch(core: &Arc<Core>, actor: &str, request: Request) -> Result<Val
             "effect_id",
         ],
         "schedule" => &["name", "work_id", "cron", "tz", "params", "tags"],
-        "schedule_update" => &["name", "cron", "tz", "enabled", "params", "tags"],
+        "schedule_update" => &[
+            "name",
+            "cron",
+            "tz",
+            "enabled",
+            "params",
+            "tags",
+            "expected_snapshot",
+        ],
         "schedules" => &["tag"],
         "schedule_action" => &["name", "action"],
         "schedule_occurrences" => &["name", "limit"],
@@ -208,6 +216,20 @@ async fn dispatch(core: &Arc<Core>, actor: &str, request: Request) -> Result<Val
                 actor,
                 text(p, "name")?,
                 crate::schedule_edit::ScheduleEdit {
+                    expected_snapshot: p
+                        .get("expected_snapshot")
+                        .map(|_| {
+                            let snapshot = text(p, "expected_snapshot")?;
+                            if snapshot.len() != 64
+                                || !snapshot.bytes().all(|b| b.is_ascii_hexdigit())
+                            {
+                                return Err(
+                                    Invalid("expected_snapshot must be a SHA-256 digest").into()
+                                );
+                            }
+                            Ok::<_, anyhow::Error>(snapshot.to_owned())
+                        })
+                        .transpose()?,
                     cron: p
                         .get("cron")
                         .map(|_| text(p, "cron").map(str::to_owned))
@@ -422,6 +444,8 @@ fn failure(error: &anyhow::Error) -> (StatusCode, String) {
             let _ = e;
             error.to_string()
         })
+    } else if error.is::<crate::schedule_edit::ScheduleEditConflict>() {
+        (StatusCode::CONFLICT, error.to_string())
     } else if let Some(e) = error.downcast_ref::<Invalid>() {
         (StatusCode::BAD_REQUEST, e.0.to_owned())
     } else if error.is::<crate::work_input::InvalidWorkInput>()

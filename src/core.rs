@@ -1267,9 +1267,20 @@ impl Core {
         }
         self.validate_scheduled_context(c)
     }
+    fn schedule_actions(&self, actor: &str, status: &str, pending: bool) -> Value {
+        let can_schedule = self.permit(actor, "schedule", None).is_ok();
+        let native = matches!(status, "ACTIVE" | "PAUSED");
+        json!({
+            "pause": can_schedule && status == "ACTIVE",
+            "resume": can_schedule && !pending && status == "PAUSED",
+            "delete": can_schedule && !pending && native,
+            "replace": can_schedule,
+            "edit": can_schedule && !pending && native,
+        })
+    }
     /// The canonical operator projection of one native schedule. Timing, catch-up and
     /// firing are DBOS-native: Forge only previews upcoming ticks for display.
-    fn schedule_view(&self, s: &dbos::Schedule, c: &ScheduleContext) -> Result<Value> {
+    pub(crate) fn schedule_view(&self, s: &dbos::Schedule, c: &ScheduleContext) -> Result<Value> {
         let next = if s.status().as_str() == "ACTIVE" {
             DbosCron::parse(s.schedule(), s.cron_timezone().unwrap_or("UTC"))?
                 .upcoming(1)
@@ -1283,7 +1294,9 @@ impl Core {
             .map(|t| chrono::DateTime::<Utc>::from(t).to_rfc3339());
         let mut view = json!({"schedule_name":s.schedule_name(),"schedule":s.schedule(),"cron_timezone":s.cron_timezone(),"status":s.status().as_str(),"next_run":next,"last_fired_at":last,"automatic_backfill":s.automatic_backfill(),"catchup":CATCHUP,"context":{"actor":c.actor,"work_id":c.work_id,"params":crate::inspection::preview(&json!(c.params))}});
         view["tags"] = json!(self.schedule_tags(s.schedule_name())?);
-        view["revision"] = json!(self.schedule_revision(s.schedule_name())?);
+        let (revision, pending) = self.schedule_revision_state(s.schedule_name())?;
+        view["revision"] = json!(revision);
+        view["actions"] = self.schedule_actions(&c.actor, s.status().as_str(), pending);
         Ok(view)
     }
     pub async fn schedules(&self, actor: &str) -> Result<Value> {
@@ -1400,7 +1413,10 @@ impl Core {
         } else {
             Value::Null
         };
-        view["actions"] = json!({"pause":status=="ACTIVE","resume":!pending && status=="PAUSED","delete":!pending && status!="DELETED","replace":true,"edit":!pending && status!="DELETED"});
+        view["actions"] = self.schedule_actions(actor, &status, pending);
+        if view["actions"]["edit"] == true {
+            view["edit_snapshot"] = json!(crate::schedule_edit::edit_snapshot(&view));
+        }
         view["replacement"] = json!(REPLACEMENT);
         view["occurrences"] = history["occurrences"].clone();
         view["outcome_counts"] = Value::Object(counts);

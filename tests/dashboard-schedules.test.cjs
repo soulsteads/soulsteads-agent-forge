@@ -15,6 +15,7 @@ const core = fs.readFileSync(root + "/assets/forge-core.js", "utf8");
 const source = [
   section(ui, "function h(", "const when = "),
   section(ui, "const chip = ", "function newKey("),
+  section(ui, "function scrollTable(", "function newKey("),
   section(ui, "function alertBox(", "// ------------------------------------------------------------------ routing"),
   section(ui, "const ALERT_IDS = ", 'registerView("workflows"'),
   section(ui, "const OUTCOME_CLASS", "// ------------------------------------------------------------------ queues"),
@@ -35,6 +36,7 @@ class Element {
     this.listeners = {};
   }
   setAttribute(key, value) { this.attributes[key] = String(value); }
+  get dataset() { return { name: this.attributes["data-name"] }; }
   addEventListener(event, listener) { this.listeners[event] = listener; }
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; }
@@ -56,16 +58,18 @@ class Element {
 }
 const text = (node) => node.textContent + node.children.map(text).join("");
 
-function offlinePage() {
+function offlinePage({ schedulePolling = false } = {}) {
   const roots = new Map(["sc-body", "sc-alert", "refresh", "status", "type-schemas", "runners",
     "runner-matrix", "works", "schedule-list", "run-list"].map(id => [id, new Element("div")]));
   const body = roots.get("sc-body"), diag = roots.get("sc-alert"), status = roots.get("status");
   const globals = [], calls = [], views = new Map(), typeSelect = new Element("select");
   const location = { hash: "#/schedules" };
+  const timers = new Map();
+  let nextTimer = 0;
   const $ = id => roots.get(id) ?? body.findAll(node => node.attributes.id === id)[0];
   const read = (method, params) => {
-    assert(["snapshot", "schedules", "schedule_stats", "schedule_show"].includes(method),
-      "only inert schedule reads are permitted");
+    assert(["snapshot", "schedules", "schedule_stats", "schedule_show", "schedule_action", "schedule_update"].includes(method),
+      "only fixture schedule calls are permitted");
     return new ContextPromise((resolve, reject) => calls.push({
       method, params: params === undefined ? undefined : JSON.parse(JSON.stringify(params)), resolve, reject,
     }));
@@ -80,7 +84,8 @@ function offlinePage() {
     },
     Node: Element, URLSearchParams, location, views, $, F, window: { forge: F },
     call: read, selected: null, snapshot: null, pollTimer: null, show() {}, cleanupPlugin() {}, renderPluginNav() {},
-    clearTimeout() {}, setTimeout() { assert.fail("the inert detail is paused; no timer is expected"); },
+    clearTimeout(id) { timers.delete(id); },
+    setTimeout(fn) { assert(schedulePolling, "the inert detail is paused; no timer is expected"); timers.set(++nextTimer, fn); return nextTimer; },
     fetch() { assert.fail("network access is unavailable"); },
     registerView: (view, loader) => views.set(view, loader),
   });
@@ -88,7 +93,12 @@ function offlinePage() {
   vm.runInContext(source, context);
   const links = node => node.findAll(n => n.localName === "a").map(n => n.attributes.href);
   return {
-    calls, globals,
+    calls, globals, node: $,
+    tick() {
+      for (const [id, fn] of [...timers]) {
+        if (timers.delete(id)) fn();
+      }
+    },
     navigate(hash) { location.hash = hash; return context.route(); },
     refresh: () => $("refresh").onclick(),
     diagnostic: () => diag.children[0]?.textContent || "",
@@ -97,7 +107,7 @@ function offlinePage() {
     list() {
       const row = $("sc-table").findAll(n => Object.hasOwn(n.attributes, "data-schedule"))[0];
       return { filter: $("sc-tag-filter").value, identity: row.attributes["data-schedule"],
-        cells: row.children.map(text), links: links(row), form: $("sc-name") ? {
+        cells: row.children.map(text), links: links(row), actions: row.findAll(n => n.localName === "button").map(node => ({ text: text(node), node })), search: $("sc-search"), statusFilter: $("sc-status-filter"), empty: $("sc-empty"), rows: $("sc-table") ? $("sc-table").findAll(n => Object.hasOwn(n.attributes, "data-schedule")) : [], form: $("sc-name") ? {
           name: $("sc-name").value, work: $("sc-work").value,
           choices: $("sc-work").children.map(n => n.value),
           cron: $("sc-cron").value, timezone: $("sc-tz").value, params: $("sc-params").textContent,
@@ -112,7 +122,8 @@ const afterReads = () => new Promise(resolve => setImmediate(resolve));
 function sample(label, count) {
   const work = label + ".echo", name = "operator.team." + label;
   const schedule = { schedule_name: name, status: "PAUSED", schedule: "0 30 12 * * *",
-    cron_timezone: "America/Chicago", tags: [label], context: { actor: "operator.team", work_id: work } };
+    cron_timezone: "America/Chicago", tags: [label], actions: { resume: true },
+    context: { actor: "operator.team", work_id: work } };
   return {
     snapshot: { types: {}, runners: { profiles: [], matrix: [] }, health: { time: label },
       runs: [], schedules: [schedule], work: [{ id: work, enabled: true, definition: { type: "echo" } }] },
@@ -152,7 +163,7 @@ function expectLatest(f, tag = "", form = { name: "", work: "latest.echo" }) {
   const values = f.list();
   assert.equal(values.filter, tag);
   assert.equal(values.identity, "operator.team.latest");
-  assert.deepEqual(values.cells.slice(-4), ["11", "2", "7", "succeeded"]);
+  assert.deepEqual(values.cells.slice(7, 11), ["11", "2", "7", "succeeded"]);
   assert.deepEqual(values.links, ["#/schedules/operator.team.latest", "#/workflows/latest.echo",
     "#/schedules?tag=latest", "#/runs/latest%2Ffinal"]);
   assert.deepEqual(values.form, { ...form, choices: ["latest.echo"], cron: "0 * * * *",
@@ -292,4 +303,204 @@ test("a retired list rejection cannot replace the latest detail refusal", async 
   await older;
   assert.equal(f.diagnostic(), "current detail refused");
   assert.deepEqual(f.globals, ["Failed / state may be stale: current detail refused"]);
+});
+
+test("schedule list has labelled local filters and state-safe direct actions", async () => {
+  const f = await mounted(), view = f.list();
+  assert.ok(view.search, "provide a search input for schedule names and work");
+  assert.equal(view.search.attributes.type, "search");
+  assert.equal(view.search.attributes["aria-label"], "Search schedules");
+  assert.equal(view.statusFilter.attributes["aria-label"], "Filter schedules by status");
+  assert.deepEqual(view.actions.map(action => action.text), ["Resume"]);
+  assert.equal(view.actions[0].node.attributes["aria-label"], `Resume schedule ${view.identity}`);
+  view.search.value = "not-a-match";
+  view.search.listeners.input();
+  assert.equal(view.rows[0].hidden, true);
+  assert.equal(view.empty.hidden, false);
+  view.search.value = "INITIAL.ECHO";
+  view.search.listeners.input();
+  assert.equal(view.rows[0].hidden, false);
+  view.statusFilter.value = "ACTIVE";
+  view.statusFilter.listeners.change();
+  assert.equal(view.rows[0].hidden, true);
+});
+
+test("schedule row action is single-flight and verified against refreshed state", async () => {
+  const f = await mounted(), action = f.list().actions[0];
+  assert.ok(action, "use the server's resume offer");
+  const start = f.calls.length, pending = action.node.listeners.click();
+  assert.equal(action.node.disabled, true);
+  assert.equal(f.calls[start].method, "schedule_action");
+  assert.deepEqual(f.calls[start].params, { name: "operator.team.initial", action: "resume" });
+  action.node.listeners.click();
+  assert.equal(f.calls.filter(call => call.method === "schedule_action").length, 1);
+  assert.equal(f.list().cells[1], "PAUSED");
+
+  const updated = sample("initial", 1);
+  updated.snapshot.schedules[0].status = "ACTIVE";
+  updated.snapshot.schedules[0].actions = { pause: true };
+  answer(f, start, "schedule_action", { status: "unknown" }, { name: "operator.team.initial", action: "resume" });
+  await afterReads();
+  answer(f, start + 1, "snapshot", updated.snapshot);
+  await afterReads();
+  answer(f, start + 2, "schedule_stats", updated.stats);
+  await pending;
+  assert.equal(f.list().cells[1], "ACTIVE");
+  assert.deepEqual(f.list().actions.map(x => x.text), ["Pause"]);
+});
+
+test("each concurrent row write is confirmed by a read started after it settles", async () => {
+  const f = offlinePage(), start = f.navigate("#/schedules");
+  const two = sample("initial", 1);
+  const first = two.snapshot.schedules[0];
+  const second = { ...first, schedule_name: "operator.team.second" };
+  two.snapshot.schedules.push(second);
+  await completeList(f, 0, two);
+  await start;
+  const rowButtons = () => f.list().rows.map(row => row.findAll(n => n.localName === "button")[0]);
+  const [a, b] = rowButtons();
+  const firstWrite = a.listeners.click(), secondWrite = b.listeners.click();
+  const active = s => ({ ...s, status: "ACTIVE", actions: { pause: true } });
+  const snapshot = (...schedules) => ({ ...two.snapshot, schedules });
+  answer(f, 2, "schedule_action", {}, { name: first.schedule_name, action: "resume" });
+  await afterReads();
+  answer(f, 4, "snapshot", snapshot(active(first), second));
+  await afterReads();
+  assert.equal(f.calls[5].method, "schedule_stats");
+  answer(f, 3, "schedule_action", {}, { name: second.schedule_name, action: "resume" });
+  await afterReads();
+  assert.equal(f.calls[6]?.method, "snapshot", "the second acknowledgment must trigger a new read");
+  answer(f, 6, "snapshot", snapshot(active(first), active(second)));
+  await afterReads();
+  answer(f, 7, "schedule_stats", two.stats);
+  await secondWrite;
+  answer(f, 5, "schedule_stats", two.stats);
+  await firstWrite;
+  assert.deepEqual(rowButtons().map(button => [text(button), Boolean(button.disabled)]), [["Pause", false], ["Pause", false]]);
+  for (const s of [first, second]) assert.ok(f.diagnostic().includes(`Resume verified for ${s.schedule_name}.`));
+});
+
+test("schedule row without a server action offer stays read-only", async () => {
+  const data = sample("reader", 1);
+  data.snapshot.schedules[0].actions = { pause: false, resume: false };
+  const f = offlinePage(), navigation = f.navigate("#/schedules");
+  await completeList(f, 0, data);
+  await navigation;
+  assert.deepEqual(f.list().actions, []);
+});
+
+test("an interrupted action reads the current state without resending the write", async () => {
+  const f = await mounted(), action = f.list().actions[0];
+  assert.ok(action, "use the server's resume offer");
+  const start = f.calls.length;
+  const pending = action.node.listeners.click();
+  f.calls[start].reject(new Error("request interrupted"));
+  await afterReads();
+  assert.equal(f.calls[start + 1]?.method, "snapshot", "an interrupted write needs a fresh read too");
+  assert.match(f.diagnostic(), /not confirmed/i);
+  const updated = sample("initial", 1);
+  updated.snapshot.schedules[0] = { ...updated.snapshot.schedules[0], status: "ACTIVE", actions: { pause: true } };
+  await completeList(f, start + 1, updated);
+  await pending;
+  assert.equal(f.list().cells[1], "ACTIVE");
+  assert.match(f.diagnostic(), /current state.*ACTIVE.*no retry was sent/i);
+  await action.node.listeners.click();
+  assert.equal(f.calls.filter(call => call.method === "schedule_action").length, 1);
+});
+
+test("an interrupted row write is reconciled on the new query, not by an older list read", async () => {
+  const f = await mounted(), action = f.list().actions[0];
+  const pending = action.node.listeners.click();
+  const browse = f.navigate("#/schedules?tag=initial");
+  answer(f, 3, "snapshot", initial.snapshot);
+  await afterReads();
+  answer(f, 4, "schedules", initial.list, { tag: "initial" });
+  await afterReads();
+  assert.equal(f.calls[5].method, "schedule_stats");
+  f.calls[2].reject(new Error("request interrupted"));
+  await afterReads();
+  assert.match(f.diagnostic(), /not confirmed.*reading current state/i);
+  answer(f, 5, "schedule_stats", initial.stats);
+  await browse;
+  assert.match(f.diagnostic(), /not confirmed/i);
+  await completeList(f, 6, initial, "initial");
+  await pending;
+  assert.equal(f.list().filter, "initial");
+  assert.match(f.diagnostic(), /not confirmed.*current state: PAUSED.*no retry was sent/i);
+  assert.equal(Boolean(f.list().actions[0].node.disabled), false);
+  assert.equal(f.calls.filter(call => call.method === "schedule_action").length, 1);
+});
+
+test("unknown schedule states do not expose pause or resume controls", async () => {
+  const data = sample("unknown", 1);
+  data.snapshot.schedules[0].status = "UNKNOWN";
+  const f = offlinePage(), navigation = f.navigate("#/schedules");
+  await completeList(f, 0, data);
+  await navigation;
+  assert.deepEqual(f.list().actions, []);
+});
+
+test("an acknowledged edit keeps priority over the scheduled poll until readback", async () => {
+  const f = offlinePage({ schedulePolling: true });
+  const name = "operator.team.initial", read = { name, limit: 20 };
+  const detail = { ...initial.detail, status: "ACTIVE", actions: { edit: true }, edit_snapshot: "initial" };
+  const opened = f.navigate("#/schedules/" + name);
+  answer(f, 0, "schedule_show", detail, read);
+  await opened;
+  f.node("sc-edit-tags").value = "changed";
+  f.node("sc-edit").listeners.input();
+  const saved = f.node("sc-edit-save").listeners.click();
+  answer(f, 1, "schedule_update", { changed: ["tags"] }, { name, expected_snapshot: "initial", tags: ["changed"] });
+  await afterReads();
+  assert.equal(f.calls[2].method, "schedule_show", "save started its readback");
+  f.tick();
+  assert.equal(f.calls.length, 3, "a poll must not supersede the pending save readback");
+  answer(f, 2, "schedule_show", { ...detail, tags: ["changed"], edit_snapshot: "current" }, read);
+  await saved;
+  assert.match(text(f.node("sc-diag")), /Saved \(tags\)/);
+  assert.equal(f.node("sc-edit-tags").value, "changed");
+  f.tick();
+  answer(f, 3, "schedule_show", { ...detail, tags: ["changed"], edit_snapshot: "current" }, read);
+  await afterReads();
+});
+
+test("a failed readback after an acknowledged edit reports the save without allowing a resend", async () => {
+  const f = offlinePage();
+  const name = "operator.team.initial", read = { name, limit: 20 };
+  const detail = { ...initial.detail, actions: { edit: true }, edit_snapshot: "initial" };
+  const opened = f.navigate("#/schedules/" + name);
+  answer(f, 0, "schedule_show", detail, read);
+  await opened;
+  f.node("sc-edit-tags").value = "changed";
+  f.node("sc-edit").listeners.input();
+  const save = f.node("sc-edit-save");
+  const saved = save.listeners.click();
+  answer(f, 1, "schedule_update", { changed: ["tags"] }, { name, expected_snapshot: "initial", tags: ["changed"] });
+  await afterReads();
+  f.calls[2].reject(new Error("read interrupted"));
+  await saved;
+  assert.match(text(f.node("sc-diag")), /Saved \(tags\).*could not refresh/i);
+  assert.equal(save.disabled, true);
+  await save.listeners.click();
+  assert.equal(f.calls.length, 3);
+});
+
+test("an interrupted edit retains the draft and requires a read before another save", async () => {
+  const f = offlinePage();
+  const name = "operator.team.initial", read = { name, limit: 20 };
+  const detail = { ...initial.detail, actions: { edit: true }, edit_snapshot: "initial" };
+  const opened = f.navigate("#/schedules/" + name);
+  answer(f, 0, "schedule_show", detail, read);
+  await opened;
+  f.node("sc-edit-tags").value = "changed";
+  f.node("sc-edit").listeners.input();
+  const save = f.node("sc-edit-save");
+  const saved = save.listeners.click();
+  f.calls[1].reject(new Error("request interrupted"));
+  await saved;
+  assert.match(text(f.node("sc-diag")), /not confirmed.*refresh/i);
+  assert.equal(f.node("sc-edit-tags").value, "changed");
+  assert.equal(save.disabled, true);
+  await save.listeners.click();
+  assert.equal(f.calls.filter(call => call.method === "schedule_update").length, 1);
 });
