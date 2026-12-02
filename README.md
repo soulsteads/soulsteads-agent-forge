@@ -3,7 +3,7 @@
 </h1>
 
 <p align="center">
-  <strong>Run recurring workflows on your own machine. See exactly what happened.</strong>
+  <strong>Schedule recurring work and inspect what happened at each step.</strong>
 </p>
 
 <p align="center">
@@ -18,6 +18,12 @@
   <a href="docs/operations.md">Operations</a> ·
   <a href="docs/recovery.md">Backup and recovery</a>
 </p>
+
+[![CI](https://github.com/soulsteads/soulsteads-agent-forge/actions/workflows/ci.yml/badge.svg)](https://github.com/soulsteads/soulsteads-agent-forge/actions/workflows/ci.yml) · [Release v0.2.0](https://github.com/soulsteads/soulsteads-agent-forge/releases/tag/v0.2.0)
+
+[Architecture](docs/ARCHITECTURE.md) · [Ecosystem](https://soulsteads.github.io/soulsteads/#agent-forge)
+
+**[See a real schedule run the release-readiness workflow](https://github.com/soulsteads/soulsteads/blob/main/examples/adoption/README.md#agent-forge-check-a-real-scheduled-workflow)**. The demo uses an isolated PostgreSQL instance and deterministic steps; it needs no provider or model.
 
 ## Why Agent Forge?
 
@@ -123,6 +129,13 @@ from the checkout. Installation does not create or start a service. A build
 reflects the build host’s library ABI; use one of the stated distributions for
 portable artifacts. The release workflow also builds a downloadable test `.deb`
 on pull requests or manual runs, without attaching it to a GitHub Release.
+
+## Ecosystem and contributions
+
+Use Forge on its own. If the team also needs a shared task queue, [Agent Workboard](https://github.com/soulsteads/soulsteads-agent-workboard) handles claims and independent review. Forge executes and schedules workflows, not issue claims.
+See the [Soulsteads lineup](https://soulsteads.github.io/soulsteads/) for other components.
+
+For planned or in-review changes, see the [issue tracker](https://github.com/soulsteads/soulsteads-agent-forge/issues) and [open pull requests](https://github.com/soulsteads/soulsteads-agent-forge/pulls). Test changes with disposable state and include the version, platform, and a minimal reproduction. Do not include private logs, credentials, or agent files.
 
 ## License
 
