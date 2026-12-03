@@ -19,7 +19,7 @@ struct FileIdentity {
     dev: libc::dev_t,
     ino: libc::ino_t,
     mode: libc::mode_t,
-    nlink: libc::nlink_t,
+    nlink: u64,
     size: libc::off_t,
     mtime_sec: libc::time_t,
     mtime_nsec: libc::c_long,
@@ -64,7 +64,9 @@ fn entry_identity(parent: &File, name: &std::ffi::OsStr) -> io::Result<FileIdent
         dev: stat.st_dev,
         ino: stat.st_ino,
         mode: stat.st_mode,
-        nlink: stat.st_nlink,
+        // Match MetadataExt::nlink without narrowing on either Linux ABI.
+        #[allow(clippy::useless_conversion)]
+        nlink: u64::from(stat.st_nlink),
         size: stat.st_size,
         mtime_sec: stat.st_mtime,
         mtime_nsec: stat.st_mtime_nsec,
@@ -265,6 +267,21 @@ pub fn read_private(path: &Path) -> io::Result<Vec<u8>> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn file_identity_preserves_link_count() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("receipt");
+        let file = File::create(&path).unwrap();
+        let parent = File::open(temp.path()).unwrap();
+        let name = path.file_name().unwrap();
+        assert_eq!(identity(&file.metadata().unwrap()).nlink, 1);
+        assert_eq!(entry_identity(&parent, name).unwrap().nlink, 1);
+        fs::hard_link(&path, temp.path().join("second-name")).unwrap();
+        assert_eq!(identity(&file.metadata().unwrap()).nlink, 2);
+        assert_eq!(entry_identity(&parent, name).unwrap().nlink, 2);
+        rebind_entry(&parent, &file, name).unwrap();
+    }
 
     #[test]
     fn read_private_rejects_growth_after_initial_metadata() {
