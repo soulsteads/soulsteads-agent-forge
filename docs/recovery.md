@@ -59,6 +59,7 @@ Inspect the run and provider independently. Once the operation has settled, an a
 
 - `completed` records the verified result and permanently prohibits a fresh-effect retry.
 - `not_applied` records evidence that the action did not occur and permits an explicit linked retry with its own key.
+- This linked-retry exception does not apply to workflows: a workflow with any external-effect history remains ineligible for retry, even after an effect is reconciled as `not_applied`. Inspect its retained receipts; see [Durability and effect evidence](flows.md#durability-and-effect-evidence).
 
 Neither decision reopens the original invocation for dispatch. A locally active effect lock blocks reconciliation. Preserve receipts and history; do not edit databases, resume/fork workflows directly, or evade uncertainty by submitting a new manual key.
 
