@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / '.github/workflows/release.yml'
 BUILD_SCRIPT = ROOT / 'scripts/build-linux-bundle.sh'
 ARCHIVE = 'soulsteads-agent-forge-linux-x86_64.tar.gz'
+DEB = 'soulsteads-agent-forge_0.3.0-1_amd64.deb'
 
 
 @unittest.skipUnless(WORKFLOW.is_file(), 'requires the source checkout release workflow')
@@ -25,21 +26,24 @@ class ReleaseAssetsTests(unittest.TestCase):
         self.dist.mkdir()
         self.archive = self.dist / ARCHIVE
         self.archive.write_bytes(b'fixture archive')
+        self.deb = self.dist / DEB
+        self.deb.write_bytes(b'fixture deb')
         self.manifest = self.dist / 'SHA256SUMS'
-        self.record = f'{hashlib.sha256(self.archive.read_bytes()).hexdigest()}  {ARCHIVE}\n'
+        self.record = ''.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n'
+                              for p in (self.archive, self.deb))
         self.manifest.write_text(self.record)
         self.calls = self.root / 'calls'
         self.calls.touch()
         stubs = self.root / 'bin'
         stubs.mkdir()
         self.env = {'PATH': f'{stubs}{os.pathsep}{os.defpath}', 'HOME': str(self.root),
-                    'RELEASE_ID': '1', 'RELEASE_TAG': 'fixture', 'CALLS': str(self.calls),
+                    'RELEASE_ID': '1', 'RELEASE_TAG': 'v0.3.0', 'CALLS': str(self.calls),
                     'GITHUB_REPOSITORY': 'example/forge', 'GITHUB_SHA': 'a' * 40}
         for name, script in {
             'gh': '''
                 printf 'api\\n' >> "$CALLS"
                 case "$*" in
-                  'api repos/example/forge/releases/1') printf '%s\\n' '{"tag_name":"fixture","draft":false}' ;;
+                  'api repos/example/forge/releases/1') jq -n --arg tag "$RELEASE_TAG" '{tag_name:$tag,draft:false}' ;;
                   'api --paginate --slurp repos/example/forge/releases/1/assets?per_page=100') printf '%s\\n' '[[]]' ;;
                   *) exit 2 ;;
                 esac
@@ -50,7 +54,9 @@ class ReleaseAssetsTests(unittest.TestCase):
             ''',
             'curl': '''
                 url=${!#}
-                name=${url##*?name=}
+                while [[ "$1" != --data-binary ]]; do shift; done
+                name=${2#@}
+                [[ "${url##*?name=}" == "$(jq -rn --arg name "$name" '$name | @uri')" ]]
                 printf '%s\\n' "$name" >> "$CALLS"
                 digest=$(sha256sum -- "$name" | cut -d ' ' -f 1)
                 jq -n --arg name "$name" --arg digest "sha256:$digest" \\
@@ -72,10 +78,35 @@ class ReleaseAssetsTests(unittest.TestCase):
         self.assertEqual(self.calls.read_text(), '', result.stderr)
         self.assertNotEqual(result.returncode, 0)
 
-    def test_valid_handoff_uploads_only_the_two_expected_names(self):
+    def test_valid_handoff_uploads_the_archive_deb_and_manifest(self):
         result = self.publish()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.calls.read_text().splitlines(), ['api', 'api', ARCHIVE, 'SHA256SUMS'])
+        self.assertEqual(self.calls.read_text().splitlines(), ['api', 'api', ARCHIVE, DEB, 'SHA256SUMS'])
+
+    def test_missing_deb_rejected(self):
+        self.deb.unlink()
+        self.assert_rejected()
+
+    def test_second_deb_rejected(self):
+        (self.dist / DEB.replace('0.3.0', '0.3.1')).write_bytes(b'extra deb')
+        self.assert_rejected()
+
+    def test_changed_deb_rejected(self):
+        self.deb.write_bytes(b'different deb')
+        self.assert_rejected()
+
+    def test_deb_from_a_different_tag_rejected(self):
+        self.env['RELEASE_TAG'] = 'v0.3.1'
+        self.assert_rejected()
+
+    def test_prerelease_with_build_metadata_uploads_the_debian_name(self):
+        self.env['RELEASE_TAG'] = 'v0.3.0-rc.1+build-2'
+        name = 'soulsteads-agent-forge_0.3.0~rc.1+build-2-1_amd64.deb'
+        self.deb.rename(self.dist / name)
+        self.manifest.write_text(self.record.replace(DEB, name))
+        result = self.publish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls.read_text().splitlines(), ['api', 'api', ARCHIVE, name, 'SHA256SUMS'])
 
     def test_unlisted_file_rejected(self):
         (self.dist / 'unlisted').touch()
@@ -105,6 +136,15 @@ class ReleaseAssetsTests(unittest.TestCase):
 
 @unittest.skipUnless(WORKFLOW.is_file(), 'requires the source checkout release workflow')
 class ReleasePackagingTests(unittest.TestCase):
+    def test_debian_build_is_not_skipped_on_release(self):
+        workflow = WORKFLOW.read_text()
+        step = workflow.split('      - name: Build and verify Debian package\n', 1)[1]
+        step = step.split('      - name:', 1)[0]
+        self.assertNotIn('if:', step)
+        self.assertIn('scripts/package-deb.py', step)
+        handoff = workflow.split('      - name: Pass assets to the publishing job\n', 1)[1]
+        self.assertIn('dist/soulsteads-agent-forge_*_amd64.deb', handoff.split('\n  publish:', 1)[0])
+
     def test_build_and_smoke_use_the_renamed_executable(self):
         self.assertIn('scripts/build-linux-bundle.sh', WORKFLOW.read_text())
         workflow = BUILD_SCRIPT.read_text()
