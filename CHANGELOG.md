@@ -1,8 +1,38 @@
 # Changelog
 
-## 0.2.0 (proposed)
+## 0.3.0
 
-First tagged-release candidate: the earlier `v0.1.1` draft was not tagged. The list below covers the full public `main` history before this release preparation.
+Changes since [`v0.2.0`](https://github.com/soulsteads/soulsteads-agent-forge/releases/tag/v0.2.0).
+
+### Highlights
+
+- Refresh the operator dashboard and expand browser-based workflow and schedule operations.
+- Keep runs that require recovery visible and clarify when workflow retries are restricted.
+- Support OpenCode 2.x one-shot runs.
+- Document concurrent agent access and exercise concurrent Streamable HTTP MCP actors in installed CI.
+- Build and test Debian packages in CI. GitHub Releases continue to ship the Linux x86-64 tarball and checksums; the `.deb` remains a CI test artifact.
+
+### Included commits
+
+- [`5da40d5`](https://github.com/soulsteads/soulsteads-agent-forge/commit/5da40d55827d073bfb733ea03ba1c329ed1f7ffa) test: construct the synthetic database URL at runtime
+- [`efb9fff`](https://github.com/soulsteads/soulsteads-agent-forge/commit/efb9fff9f5c7c40c11b28bfc373c69ebc4613530) Fix Runs link locator in browser smoke
+- [`0510923`](https://github.com/soulsteads/soulsteads-agent-forge/commit/0510923a9a768fcbd00929e9a5d280cea43562a7) Clarify workflow retry restriction in recovery guide
+- [`9478a2f`](https://github.com/soulsteads/soulsteads-agent-forge/commit/9478a2f12dff8afb562ca33c51dfe2be84e3ff4d) Constrain schedule tags field on mobile
+- [`d6c0bf8`](https://github.com/soulsteads/soulsteads-agent-forge/commit/d6c0bf8169aee7d87862f75f7ed4db288fad5460) fix(forge): use the Agent Forge favicon
+- [`56a7623`](https://github.com/soulsteads/soulsteads-agent-forge/commit/56a7623dc81d705f249c3fe7ea000527e1103fa9) feat(web): expand Forge browser operations
+- [`76664ee`](https://github.com/soulsteads/soulsteads-agent-forge/commit/76664ee3df64f1b9e9ec2c960beb5cd377b2b4a8) test: qualify concurrent Forge MCP actors in CI
+- [`48ce9cc`](https://github.com/soulsteads/soulsteads-agent-forge/commit/48ce9cc0fee50876b93712c783ec7d9d3e501112) fix(ci): classify the dashboard visual regression test
+- [`c454b34`](https://github.com/soulsteads/soulsteads-agent-forge/commit/c454b34bb92eb3ffda39b7935f5afe022b07bfe2) feat(ui): refresh the Forge dashboard
+- [`b5f6640`](https://github.com/soulsteads/soulsteads-agent-forge/commit/b5f6640da4817dfb3fe3ccd4d3d47869cfde168a) fix: support OpenCode 2.x one-shot runs
+- [`707b22e`](https://github.com/soulsteads/soulsteads-agent-forge/commit/707b22e5d42e5640160e67674d7794860ba87b5a) fix: keep recovery-required runs visible
+- [`e23aa90`](https://github.com/soulsteads/soulsteads-agent-forge/commit/e23aa900a47086fc3dbbbb21a32a2f015903205e) docs: explain concurrent agent access to Forge
+- [`586744b`](https://github.com/soulsteads/soulsteads-agent-forge/commit/586744b08fb6ab6d1728708307490d29ca565351) docs: add a high-level architecture guide
+- [`2e11813`](https://github.com/soulsteads/soulsteads-agent-forge/commit/2e1181327a8e8020116379398a4da7ca32514edb) test: verify Debian prerelease version ordering
+- [`873d913`](https://github.com/soulsteads/soulsteads-agent-forge/commit/873d913063bbbce7f459e43b841a5cfaf38b7590) build: add Debian binary packaging
+
+## 0.2.0 — 2026-11-24
+
+First tagged release: the earlier `v0.1.1` draft was not tagged. The list below covers the public `main` history before the release preparation.
 
 ### Highlights
 
