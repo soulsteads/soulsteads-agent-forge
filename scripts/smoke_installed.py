@@ -692,7 +692,7 @@ def main():
                     page.locator('#token').fill('')
                     # Follow the same Runs list and detail links as an operator.
                     page.get_by_role('link', name='Runs', exact=True).click()
-                    page.locator(f'#runs-results a[title="{due["run_id"]}"]').click()
+                    page.locator('#runs-results').get_by_role('link', name=due['run_id'], exact=True).click()
                     detail = page.locator('#runs-body')
                     expect(detail.locator('.run-head')).to_contain_text(due['run_id'])
                     expect(detail.locator('.run-head')).to_contain_text('SUCCESS')
