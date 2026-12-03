@@ -10,7 +10,7 @@ Changes since [`v0.2.0`](https://github.com/soulsteads/soulsteads-agent-forge/re
 - Keep runs that require recovery visible and clarify when workflow retries are restricted.
 - Support OpenCode 2.x one-shot runs.
 - Document concurrent agent access and exercise concurrent Streamable HTTP MCP actors in installed CI.
-- Build and test Debian packages in CI, and publish the amd64 `.deb` alongside the Linux x86-64 tarball. `SHA256SUMS` covers both packages.
+- Build and test native amd64 and arm64 Debian packages and Linux tarballs in CI. Tagged releases include all four downloads under one `SHA256SUMS` manifest.
 
 ### Included commits
 

@@ -109,7 +109,7 @@ The history can be empty until the first due time. After that, follow the occurr
 
 ## Debian package
 
-Build an amd64 `.deb` from a Git checkout on Debian 13 or Ubuntu 24.04. Install
+Build a native amd64 or arm64 `.deb` from a Git checkout on Debian 13 or Ubuntu 24.04. Install
 `build-essential`, `binutils`, `pkg-config`, `cmake`, `libssl-dev`, `dpkg`,
 `python3` (3.11 or newer), and Rust 1.100.0 via `rustup`.
 
@@ -121,9 +121,11 @@ The package installs `soulsteads-forge` under `/usr/bin` and preserves the relea
 license and dependency notices. Install it with `sudo apt install ./dist/debian/*.deb`
 from the checkout. Installation does not create or start a service. A build
 reflects the build host’s library ABI; use one of the stated distributions for
-portable artifacts. The release workflow builds an amd64 `.deb` on pull requests
-and manual runs for testing, and attaches it alongside the tarball and
-`SHA256SUMS` when publishing a tagged GitHub Release.
+portable artifacts. The release workflow builds native packages on amd64 and
+arm64 runners. On pull requests and manual runs, each runner retains its `.deb`
+and `.tar.gz` as CI artifacts. A tagged GitHub Release includes both Debian
+packages, the `linux-x86_64` and `linux-aarch64` tarballs, and one `SHA256SUMS`
+file covering all four downloads.
 
 ## License
 
