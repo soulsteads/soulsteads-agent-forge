@@ -7,18 +7,23 @@ if (( $# != 1 )); then
 fi
 RUNNER_TEMP=$(realpath -- "$1")
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
-bundle='soulsteads-agent-forge-linux-x86_64'
+machine=$(uname -m)
+case "$machine" in
+  x86_64|aarch64) target="$machine-unknown-linux-gnu" ;;
+  *) printf 'Unsupported release architecture: %s\n' "$machine" >&2; exit 1 ;;
+esac
+bundle="soulsteads-agent-forge-linux-$machine"
 mkdir "$RUNNER_TEMP/$bundle"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$RUNNER_TEMP/release-target}"
 export CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_STRIP=debuginfo
 # Ubuntu 24.04 GNU/Linux build; do not include dev/test executables.
-cargo +1.100.0 build --release --locked --target x86_64-unknown-linux-gnu --bin soulsteads-forge
-install -m 0755 "$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/release/soulsteads-forge" "$RUNNER_TEMP/$bundle/soulsteads-forge"
+cargo +1.100.0 build --release --locked --target "$target" --bin soulsteads-forge >&2
+install -m 0755 "$CARGO_TARGET_DIR/$target/release/soulsteads-forge" "$RUNNER_TEMP/$bundle/soulsteads-forge"
 install -m 0644 LICENSE NOTICE "$RUNNER_TEMP/$bundle/"
 install -m 0644 THIRD_PARTY_NOTICES.md "$RUNNER_TEMP/$bundle/"
 "$RUNNER_TEMP/$bundle/soulsteads-forge" --help > /dev/null
-cargo +1.100.0 metadata --format-version 1 --locked --filter-platform x86_64-unknown-linux-gnu > "$RUNNER_TEMP/cargo-metadata.json"
-cargo +1.100.0 tree --color never --locked --target x86_64-unknown-linux-gnu \
+cargo +1.100.0 metadata --format-version 1 --locked --filter-platform "$target" > "$RUNNER_TEMP/cargo-metadata.json"
+cargo +1.100.0 tree --color never --locked --target "$target" \
   -e normal,build --prefix none --format '{p}' > "$RUNNER_TEMP/cargo-tree.txt"
 python3 - "$RUNNER_TEMP/cargo-metadata.json" "$RUNNER_TEMP/$bundle" "$RUNNER_TEMP/cargo-tree.txt" <<'PY'
 import hashlib
@@ -97,3 +102,4 @@ for package in sorted(selected):
     rows.append(f"{target.name}\t{pkg['license'] or 'See packaged license file'}\t{', '.join(copied)}\n")
 (notices / 'INDEX.tsv').write_text('Crate\tDeclared license\tBundled notice files\n' + ''.join(rows))
 PY
+printf '%s\n' "$RUNNER_TEMP/$bundle"

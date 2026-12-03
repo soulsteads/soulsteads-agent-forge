@@ -16,21 +16,29 @@ WORKFLOW = ROOT / '.github/workflows/release.yml'
 BUILD_SCRIPT = ROOT / 'scripts/build-linux-bundle.sh'
 ARCHIVE = 'soulsteads-agent-forge-linux-x86_64.tar.gz'
 DEB = 'soulsteads-agent-forge_0.3.0-1_amd64.deb'
+ARM_ARCHIVE = 'soulsteads-agent-forge-linux-aarch64.tar.gz'
+ARM_DEB = 'soulsteads-agent-forge_0.3.0-1_arm64.deb'
 
 
 @unittest.skipUnless(WORKFLOW.is_file(), 'requires the source checkout release workflow')
 class ReleaseAssetsTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.dist = self.root / 'dist'
-        self.dist.mkdir()
+        inputs = self.root / 'release-inputs'
+        self.dist = inputs / 'release-assets-amd64'
+        self.dist.mkdir(parents=True)
+        self.arm = inputs / 'release-assets-arm64'
+        self.arm.mkdir()
+        for name in (ARM_ARCHIVE, ARM_DEB):
+            (self.arm / name).write_bytes(f'fixture {name}'.encode())
+        self.arm_record = self.records(self.arm, ARM_ARCHIVE, ARM_DEB)
+        (self.arm / 'SHA256SUMS').write_text(self.arm_record)
         self.archive = self.dist / ARCHIVE
         self.archive.write_bytes(b'fixture archive')
         self.deb = self.dist / DEB
         self.deb.write_bytes(b'fixture deb')
         self.manifest = self.dist / 'SHA256SUMS'
-        self.record = ''.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n'
-                              for p in (self.archive, self.deb))
+        self.record = self.records(self.dist, ARCHIVE, DEB)
         self.manifest.write_text(self.record)
         self.calls = self.root / 'calls'
         self.calls.touch()
@@ -67,21 +75,40 @@ class ReleaseAssetsTests(unittest.TestCase):
             command.write_text('#!/bin/bash\nset -euo pipefail\n' + textwrap.dedent(script))
             command.chmod(0o700)
 
+    @staticmethod
+    def records(directory, *names):
+        return ''.join(f'{hashlib.sha256((directory / name).read_bytes()).hexdigest()}  {name}\n'
+                       for name in names)
+
     def publish(self):
         step = WORKFLOW.read_text().split('      - name: Verify and upload assets without replacing existing files\n', 1)[1]
         script = textwrap.dedent(step.split('        run: |\n', 1)[1])
         return subprocess.run(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', script],
-                              cwd=self.dist, env=self.env, capture_output=True, text=True, timeout=10)
+                              cwd=self.root, env=self.env, capture_output=True, text=True, timeout=10)
 
     def assert_rejected(self):
         result = self.publish()
         self.assertEqual(self.calls.read_text(), '', result.stderr)
         self.assertNotEqual(result.returncode, 0)
 
-    def test_valid_handoff_uploads_the_archive_deb_and_manifest(self):
+    def test_valid_handoff_uploads_both_architectures_and_one_manifest(self):
         result = self.publish()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.calls.read_text().splitlines(), ['api', 'api', ARCHIVE, DEB, 'SHA256SUMS'])
+        self.assertEqual(self.calls.read_text().splitlines(),
+                         ['api', 'api', ARCHIVE, DEB, ARM_ARCHIVE, ARM_DEB, 'SHA256SUMS'])
+        self.assertEqual((self.root / 'dist/SHA256SUMS').read_text(), self.record + self.arm_record)
+
+    def test_missing_arm_handoff_rejected(self):
+        self.arm.rename(self.root / 'missing-arm')
+        self.assert_rejected()
+
+    def test_changed_arm_archive_rejected(self):
+        (self.arm / ARM_ARCHIVE).write_bytes(b'wrong archive')
+        self.assert_rejected()
+
+    def test_unexpected_architecture_handoff_rejected(self):
+        (self.arm.parent / 'release-assets-riscv64').mkdir()
+        self.assert_rejected()
 
     def test_missing_deb_rejected(self):
         self.deb.unlink()
@@ -104,9 +131,13 @@ class ReleaseAssetsTests(unittest.TestCase):
         name = 'soulsteads-agent-forge_0.3.0~rc.1+build-2-1_amd64.deb'
         self.deb.rename(self.dist / name)
         self.manifest.write_text(self.record.replace(DEB, name))
+        arm_name = name.replace('_amd64.deb', '_arm64.deb')
+        (self.arm / ARM_DEB).rename(self.arm / arm_name)
+        (self.arm / 'SHA256SUMS').write_text(self.arm_record.replace(ARM_DEB, arm_name))
         result = self.publish()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.calls.read_text().splitlines(), ['api', 'api', ARCHIVE, name, 'SHA256SUMS'])
+        self.assertEqual(self.calls.read_text().splitlines(),
+                         ['api', 'api', ARCHIVE, name, ARM_ARCHIVE, arm_name, 'SHA256SUMS'])
 
     def test_unlisted_file_rejected(self):
         (self.dist / 'unlisted').touch()
@@ -142,13 +173,14 @@ class ReleasePackagingTests(unittest.TestCase):
         step = step.split('      - name:', 1)[0]
         self.assertNotIn('if:', step)
         self.assertIn('scripts/package-deb.py', step)
-        handoff = workflow.split('      - name: Pass assets to the publishing job\n', 1)[1]
-        self.assertIn('dist/soulsteads-agent-forge_*_amd64.deb', handoff.split('\n  publish:', 1)[0])
+        self.assertIn('runner: ubuntu-24.04-arm', workflow)
+        self.assertIn('target: aarch64-unknown-linux-gnu', workflow)
+        self.assertIn('name: release-assets-${{ matrix.arch }}', workflow)
 
     def test_build_and_smoke_use_the_renamed_executable(self):
         self.assertIn('scripts/build-linux-bundle.sh', WORKFLOW.read_text())
         workflow = BUILD_SCRIPT.read_text()
-        self.assertIn('--bin soulsteads-forge\n', workflow)
+        self.assertIn('--bin soulsteads-forge >&2\n', workflow)
         self.assertIn('/release/soulsteads-forge" "$RUNNER_TEMP/$bundle/soulsteads-forge"', workflow)
         self.assertIn('"$RUNNER_TEMP/$bundle/soulsteads-forge" --help', workflow)
 

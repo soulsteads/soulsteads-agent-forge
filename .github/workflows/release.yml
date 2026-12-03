@@ -12,8 +12,18 @@ permissions:
 
 jobs:
   build:
-    name: Build and verify release assets
-    runs-on: ubuntu-24.04
+    name: Build and verify release assets (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -23,44 +33,49 @@ jobs:
       - name: Test release asset validation offline
         run: python3 -B -m unittest discover -s tests -p 'test_release_assets.py' -v
       - name: Prepare Rust build environment
+        env:
+          DEB_ARCH: ${{ matrix.arch }}
+          RUST_TARGET: ${{ matrix.target }}
         run: |
+          test "$(dpkg --print-architecture)" = "$DEB_ARCH"
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config cmake libssl-dev dpkg
-          rustup toolchain install 1.100.0 --profile minimal --target x86_64-unknown-linux-gnu
+          sudo apt-get install -y --no-install-recommends build-essential binutils pkg-config cmake libssl-dev dpkg
+          rustup toolchain install 1.100.0 --profile minimal --target "$RUST_TARGET"
       - name: Build and package the production executable
         shell: bash
         run: |
-          scripts/build-linux-bundle.sh "$RUNNER_TEMP"
+          bundle=$(scripts/build-linux-bundle.sh "$RUNNER_TEMP")
+          bundle_name=$(basename -- "$bundle")
           mkdir -p dist
-          tar -czf "dist/soulsteads-agent-forge-linux-x86_64.tar.gz" -C "$RUNNER_TEMP" "soulsteads-agent-forge-linux-x86_64"
+          tar -czf "dist/$bundle_name.tar.gz" -C "$RUNNER_TEMP" "$bundle_name"
+          printf 'BUNDLE=%s\n' "$bundle" >> "$GITHUB_ENV"
       - name: Build and verify Debian package
+        env:
+          DEB_ARCH: ${{ matrix.arch }}
         run: |
           python3 -B tests/test_debian_package.py
-          python3 -B scripts/package-deb.py "$RUNNER_TEMP/soulsteads-agent-forge-linux-x86_64" dist
+          deb=$(python3 -B scripts/package-deb.py "$BUNDLE" dist)
+          test "$(dpkg-deb -f "$deb" Architecture)" = "$DEB_ARCH"
+          extracted=$(mktemp -d "$RUNNER_TEMP/deb-extracted.XXXXXXXX")
+          dpkg-deb -x "$deb" "$extracted"
+          cmp -- "$extracted/usr/bin/soulsteads-forge" "$BUNDLE/soulsteads-forge"
+          "$extracted/usr/bin/soulsteads-forge" --help > /dev/null
       - name: Generate and verify asset checksums
         working-directory: dist
         run: |
           shopt -s nullglob
-          debs=(soulsteads-agent-forge_*_amd64.deb)
-          [[ ${#debs[@]} -eq 1 ]]
-          sha256sum -- soulsteads-agent-forge-linux-x86_64.tar.gz "${debs[0]}" > SHA256SUMS
+          archives=(soulsteads-agent-forge-linux-*.tar.gz)
+          debs=(soulsteads-agent-forge_*.deb)
+          [[ ${#archives[@]} -eq 1 && ${#debs[@]} -eq 1 ]]
+          sha256sum -- "${archives[0]}" "${debs[0]}" > SHA256SUMS
           sha256sum --strict --check SHA256SUMS
-      - name: Save Debian package for testing
-        if: github.event_name != 'release'
+      - name: Save packages for testing or release handoff
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: soulsteads-agent-forge-deb-amd64
-          path: dist/soulsteads-agent-forge_*_amd64.deb
-          if-no-files-found: error
-          retention-days: 7
-      - name: Pass assets to the publishing job
-        if: github.event_name == 'release'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: release-assets
+          name: release-assets-${{ matrix.arch }}
           path: |
-            dist/soulsteads-agent-forge-linux-x86_64.tar.gz
-            dist/soulsteads-agent-forge_*_amd64.deb
+            dist/soulsteads-agent-forge-linux-*.tar.gz
+            dist/soulsteads-agent-forge_*.deb
             dist/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
@@ -79,40 +94,49 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: release-assets
-          path: dist
+          pattern: release-assets-*
+          path: release-inputs
       - name: Verify and upload assets without replacing existing files
-        working-directory: dist
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ github.event.release.id }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-          archive=soulsteads-agent-forge-linux-x86_64.tar.gz
+
           # Cargo SemVer prereleases sort before the final Debian version.
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]
           version=${RELEASE_TAG#v}
           upstream=${version%%+*}
-          deb="soulsteads-agent-forge_${upstream/-/\~}${version#"$upstream"}-1_amd64.deb"
-          files=("$archive" "$deb" SHA256SUMS)
+          deb_version="${upstream/-/\~}${version#"$upstream"}-1"
           shopt -s dotglob nullglob
-          entries=(*)
-          if [[ ${#entries[@]} -ne ${#files[@]} ]]; then
-            echo 'Expected exactly the release archive, Debian package, and SHA256SUMS.' >&2
-            exit 1
-          fi
-          for file in "${files[@]}"; do
-            if [[ ! -f "$file" || -L "$file" ]]; then
-              printf 'Expected a regular, non-symlink release asset: %s\n' "$file" >&2
-              exit 1
-            fi
+          inputs=(release-inputs/*)
+          [[ ${#inputs[@]} -eq 2 ]]
+          mkdir dist
+          payload=()
+          for pair in amd64:x86_64 arm64:aarch64; do
+            arch=${pair%:*}
+            machine=${pair#*:}
+            input="release-inputs/release-assets-$arch"
+            archive="soulsteads-agent-forge-linux-$machine.tar.gz"
+            deb="soulsteads-agent-forge_${deb_version}_${arch}.deb"
+            [[ -d "$input" && ! -L "$input" ]]
+            (
+              cd "$input"
+              entries=(*)
+              [[ ${#entries[@]} -eq 3 ]]
+              for file in "$archive" "$deb" SHA256SUMS; do
+                [[ -s "$file" && -f "$file" && ! -L "$file" ]]
+              done
+              # Compare exact records; never read paths from the supplied manifest.
+              sha256sum -- "$archive" "$deb" | cmp -- SHA256SUMS -
+              cp -- "$archive" "$deb" ../../dist/
+            )
+            payload+=("$archive" "$deb")
           done
-          # Compare exact records; never read paths from the supplied manifest.
-          if ! sha256sum -- "$archive" "$deb" | cmp -s -- SHA256SUMS -; then
-            echo 'SHA256SUMS must contain exactly the matching checksums for the archive and Debian package.' >&2
-            exit 1
-          fi
+          cd dist
+          sha256sum -- "${payload[@]}" > SHA256SUMS
+          files=("${payload[@]}" SHA256SUMS)
           [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]
           release=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID")
           jq -e --arg tag "$RELEASE_TAG" '.tag_name == $tag and .draft == false' <<< "$release" > /dev/null
