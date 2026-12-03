@@ -122,6 +122,19 @@ pre.transcript{max-height:260px;min-height:48px;overflow:auto;white-space:pre-wr
   .dashboard main { padding: 12px; }
   .app-sidebar nav { grid-template-columns: minmax(0, 1fr); }
   .connection-bar form > button { flex-basis: 100%; }
+  label:has(> #sc-tags) {
+    display: flex;
+    flex: 1 1 100%;
+    flex-direction: column;
+    min-width: 0;
+    max-width: 100%;
+  }
+  #sc-tags {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
 }
 @media (forced-colors: active) {
   .app-sidebar :focus-visible { outline-color: Highlight; }
