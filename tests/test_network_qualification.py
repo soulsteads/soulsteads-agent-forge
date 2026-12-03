@@ -39,13 +39,15 @@ class NetworkQualificationContractTests(unittest.TestCase):
         databases = ("forge_ci", "forge_browser_ci", "forge_network_ci", "forge_recovery_ci")
         self.assertIn("createdb -U forge forge_browser_ci", workflow)
         self.assertEqual(len(assignments), len(databases))
+        password = "synthetic-probe"
+        authority = f"forge:{password}@127.0.0.1:5432"
         for assignment, database in zip(assignments, databases):
             with self.subTest(database=database):
                 result = subprocess.run(
                     ["bash", "-ec", assignment + '\n[[ "$FORGE_DATABASE_URL" == "$EXPECTED" ]]'],
                     env={
-                        "SMOKE_DB_FIXTURE_PASSWORD": "synthetic-probe",
-                        "EXPECTED": f"postgresql://forge:synthetic-probe@127.0.0.1:5432/{database}",
+                        "SMOKE_DB_FIXTURE_PASSWORD": password,
+                        "EXPECTED": f"postgresql://{authority}/{database}",
                     },
                     capture_output=True,
                     timeout=5,
