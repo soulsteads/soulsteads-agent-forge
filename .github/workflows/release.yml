@@ -25,7 +25,7 @@ jobs:
       - name: Prepare Rust build environment
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config cmake libssl-dev
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config cmake libssl-dev dpkg
           rustup toolchain install 1.100.0 --profile minimal --target x86_64-unknown-linux-gnu
       - name: Build and package the production executable
         shell: bash
@@ -33,22 +33,24 @@ jobs:
           scripts/build-linux-bundle.sh "$RUNNER_TEMP"
           mkdir -p dist
           tar -czf "dist/soulsteads-agent-forge-linux-x86_64.tar.gz" -C "$RUNNER_TEMP" "soulsteads-agent-forge-linux-x86_64"
+      - name: Build and verify Debian package
+        run: |
+          python3 -B tests/test_debian_package.py
+          python3 -B scripts/package-deb.py "$RUNNER_TEMP/soulsteads-agent-forge-linux-x86_64" dist
       - name: Generate and verify asset checksums
         working-directory: dist
         run: |
-          sha256sum -- soulsteads-agent-forge-linux-x86_64.tar.gz > SHA256SUMS
+          shopt -s nullglob
+          debs=(soulsteads-agent-forge_*_amd64.deb)
+          [[ ${#debs[@]} -eq 1 ]]
+          sha256sum -- soulsteads-agent-forge-linux-x86_64.tar.gz "${debs[0]}" > SHA256SUMS
           sha256sum --strict --check SHA256SUMS
-      - name: Build and verify Debian package
-        if: github.event_name != 'release'
-        run: |
-          python3 -B tests/test_debian_package.py
-          python3 -B scripts/package-deb.py "$RUNNER_TEMP/soulsteads-agent-forge-linux-x86_64" "$RUNNER_TEMP/debian"
       - name: Save Debian package for testing
         if: github.event_name != 'release'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: soulsteads-agent-forge-deb-amd64
-          path: ${{ runner.temp }}/debian/*.deb
+          path: dist/soulsteads-agent-forge_*_amd64.deb
           if-no-files-found: error
           retention-days: 7
       - name: Pass assets to the publishing job
@@ -58,6 +60,7 @@ jobs:
           name: release-assets
           path: |
             dist/soulsteads-agent-forge-linux-x86_64.tar.gz
+            dist/soulsteads-agent-forge_*_amd64.deb
             dist/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
@@ -87,11 +90,16 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           archive=soulsteads-agent-forge-linux-x86_64.tar.gz
-          files=("$archive" SHA256SUMS)
+          # Cargo SemVer prereleases sort before the final Debian version.
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]
+          version=${RELEASE_TAG#v}
+          upstream=${version%%+*}
+          deb="soulsteads-agent-forge_${upstream/-/\~}${version#"$upstream"}-1_amd64.deb"
+          files=("$archive" "$deb" SHA256SUMS)
           shopt -s dotglob nullglob
           entries=(*)
           if [[ ${#entries[@]} -ne ${#files[@]} ]]; then
-            echo 'Expected exactly the release archive and SHA256SUMS.' >&2
+            echo 'Expected exactly the release archive, Debian package, and SHA256SUMS.' >&2
             exit 1
           fi
           for file in "${files[@]}"; do
@@ -100,9 +108,9 @@ jobs:
               exit 1
             fi
           done
-          # Compare the exact single-record bytes; never read paths from the manifest.
-          if ! sha256sum -- "$archive" | cmp -s -- SHA256SUMS -; then
-            echo 'SHA256SUMS must contain exactly the matching checksum for the release archive.' >&2
+          # Compare exact records; never read paths from the supplied manifest.
+          if ! sha256sum -- "$archive" "$deb" | cmp -s -- SHA256SUMS -; then
+            echo 'SHA256SUMS must contain exactly the matching checksums for the archive and Debian package.' >&2
             exit 1
           fi
           [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]

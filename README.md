@@ -121,8 +121,9 @@ The package installs `soulsteads-forge` under `/usr/bin` and preserves the relea
 license and dependency notices. Install it with `sudo apt install ./dist/debian/*.deb`
 from the checkout. Installation does not create or start a service. A build
 reflects the build host’s library ABI; use one of the stated distributions for
-portable artifacts. The release workflow also builds a downloadable test `.deb`
-on pull requests or manual runs, without attaching it to a GitHub Release.
+portable artifacts. The release workflow builds an amd64 `.deb` on pull requests
+and manual runs for testing, and attaches it alongside the tarball and
+`SHA256SUMS` when publishing a tagged GitHub Release.
 
 ## License
 
