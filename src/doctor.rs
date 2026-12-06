@@ -481,11 +481,12 @@ impl Core {
         });
         // Lost runs and orphan workflows (read-only: nothing is recorded or replayed).
         let lost_now = match self.native() {
-            Ok(client) => crate::lost_runs::missing_natives(client, self.store.submitted_ids()?)
-                .await
-                .unwrap_or_default(),
-            Err(_) => Vec::new(),
+            Ok(client) => {
+                crate::lost_runs::missing_natives(client, self.store.submitted_ids()?).await
+            }
+            Err(error) => Err(error),
         };
+        let lost_history_unavailable = lost_now.is_err() || db.is_err();
         let (marked, decided): (Vec<String>, Vec<String>) = self.store.write(|c| {
             let mut q = c.prepare("SELECT run_id,decision IS NULL FROM forge_lost_runs")?;
             let rows = q
@@ -504,6 +505,7 @@ impl Core {
         })?;
         // A lost run already settled by reconciliation is no longer a finding.
         let mut lost: Vec<String> = lost_now
+            .unwrap_or_default()
             .into_iter()
             .filter(|id| !decided.contains(id))
             .collect();
@@ -513,15 +515,18 @@ impl Core {
             }
         }
         checks.push(if lost.is_empty() {
-            check("lost_runs", "ok", "no admitted run is missing its native workflow", None)
+            if lost_history_unavailable {
+                check("lost_runs", "skip", "could not verify lost runs: DBOS workflow history is unavailable", None)
+            } else {
+                check("lost_runs", "ok", "no admitted run is missing its native workflow", None)
+            }
         } else {
             check("lost_runs", "fail", format!("{} lost run(s) await reconciliation: {}", lost.len(), list(&lost)), Some("Inspect the evidence, then `soulsteads-forge runs reconcile RUN --decision not-applied|completed --note EVIDENCE --settled`".into()))
         });
-        let orphans = self.orphan_workflows().await.unwrap_or_default();
-        checks.push(if orphans.is_empty() {
-            check("orphans", "ok", "no native workflow lacks a Forge admission", None)
-        } else {
-            check("orphans", "warn", format!("{} native workflow(s) have no Forge admission (reported, never run by Forge): {}", orphans.len(), list(&orphans)), None)
+        checks.push(match self.orphan_workflows().await {
+            Ok(orphans) if orphans.is_empty() => check("orphans", "ok", "no native workflow lacks a Forge admission", None),
+            Ok(orphans) => check("orphans", "warn", format!("{} native workflow(s) have no Forge admission (reported, never run by Forge): {}", orphans.len(), list(&orphans)), None),
+            Err(_) => check("orphans", "skip", "could not verify orphan workflows: the workflow or admission read failed", None),
         });
         let recovery = self.recovery_attention(actor).await;
         let found = recovery["runs"].as_array().map_or(0, Vec::len);
@@ -557,31 +562,45 @@ impl Core {
         finding["recovery"] = recovery;
         checks.push(finding);
         // Recent definite failures (informational): where to start diagnosing.
-        let failed = self
-            .search_runs(actor, None, Some("ERROR"), Some(5), None)
-            .await?;
+        let failed = self.search_runs_with_coverage(actor, "ERROR", 5).await?;
+        let incomplete = db.is_err() || failed["coverage"] != "complete";
+        let unreadable = db.is_err() || failed["unreadable"].as_u64().is_some_and(|n| n > 0);
         let failed = failed["runs"].as_array().cloned().unwrap_or_default();
         checks.push(if failed.is_empty() {
-            check(
-                "recent_failures",
-                "ok",
-                "no recent run ended in ERROR",
-                None,
-            )
+            if incomplete {
+                check(
+                    "recent_failures",
+                    "skip",
+                    "could not verify recent failures: run history is incomplete or unavailable",
+                    None,
+                )
+            } else {
+                check(
+                    "recent_failures",
+                    "ok",
+                    "no recent run ended in ERROR",
+                    None,
+                )
+            }
         } else {
             let latest = &failed[0];
             check(
                 "recent_failures",
-                "ok",
+                if unreadable { "warn" } else { "ok" },
                 format!(
-                    "{} recent run(s) ended in ERROR; latest {} of work {}{}",
+                    "{} recent run(s) ended in ERROR; latest readable run {} ({}){}{}",
                     failed.len(),
                     latest["run_id"].as_str().unwrap_or("?"),
                     latest["work_id"].as_str().unwrap_or("?"),
                     latest["failure"]["step"]
                         .as_str()
                         .map(|s| format!(" at step {s}"))
-                        .unwrap_or_default()
+                        .unwrap_or_default(),
+                    if unreadable {
+                        "; some run history could not be verified"
+                    } else {
+                        ""
+                    }
                 ),
                 Some(format!(
                     "soulsteads-forge runs show {}   and   soulsteads-forge runs logs {}",
@@ -714,4 +733,71 @@ pub async fn cli(
         return Err(crate::client::ExitStatus(1).into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        core::{self, Core},
+        dbos::admission::AdmissionStore,
+        settings::{Overrides, Settings},
+    };
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn unreadable_workflow_history_preserves_known_lost_runs() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("forge");
+        core::init(&home).unwrap();
+        let policy = core::load_policy(&home).unwrap();
+        let settings = Settings::resolve(
+            home,
+            &policy,
+            &Overrides {
+                database_url: Some("postgres://fixture@127.0.0.1:1/forge".into()),
+                ..Default::default()
+            },
+            &|_| None,
+        )
+        .unwrap();
+        let config = settings.runtime_config(&policy).unwrap();
+        let store = Arc::new(AdmissionStore::initialize(&settings.paths, &policy.home_id).unwrap());
+        let core = Core::new(
+            settings.paths,
+            policy,
+            config,
+            Arc::clone(&store),
+            Default::default(),
+        )
+        .unwrap();
+
+        let report = core.doctor("operator").await.unwrap();
+        let finding = |report: &serde_json::Value, id: &str| {
+            report["checks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|check| check["id"] == id)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(finding(&report, "dbos_schema")["status"], "fail");
+        for id in ["lost_runs", "orphans", "recent_failures"] {
+            assert_eq!(finding(&report, id)["status"], "skip", "{id}");
+        }
+
+        store
+            .write(|conn| {
+                conn.execute(
+                    "INSERT INTO forge_lost_runs(run_id, detected) VALUES ('known-lost', 1)",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let report = core.doctor("operator").await.unwrap();
+        let lost = finding(&report, "lost_runs");
+        assert_eq!(lost["status"], "fail");
+        assert!(lost["detail"].as_str().unwrap().contains("known-lost"));
+    }
 }
