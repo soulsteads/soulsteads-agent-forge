@@ -372,9 +372,19 @@ impl Core {
                 .map_err(|e| e.to_string()),
             Err(e) => Err(e.to_string()),
         };
-        checks.push(match &db {
-            Ok(()) => check("database", "ok", "PostgreSQL is reachable", None),
-            Err(_) => check(
+        // A successful workflow read already proves connectivity. On failure,
+        // probe the connection without requiring a readable DBOS schema.
+        let reachable = if db.is_ok() {
+            true
+        } else if let Ok(client) = self.config.connect_client().await {
+            client.close().await;
+            true
+        } else {
+            false
+        };
+        checks.push(match reachable {
+            true => check("database", "ok", "PostgreSQL is reachable", None),
+            false => check(
                 "database",
                 "fail",
                 "PostgreSQL is not reachable by the service",
