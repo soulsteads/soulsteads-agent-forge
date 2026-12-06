@@ -271,6 +271,29 @@ impl Core {
         limit: Option<i64>,
         before: Option<&str>,
     ) -> Result<Value> {
+        self.search_runs_inner(actor, work_id, status, limit, before, false)
+            .await
+    }
+
+    pub(crate) async fn search_runs_with_coverage(
+        &self,
+        actor: &str,
+        status: &str,
+        limit: i64,
+    ) -> Result<Value> {
+        self.search_runs_inner(actor, None, Some(status), Some(limit), None, true)
+            .await
+    }
+
+    async fn search_runs_inner(
+        &self,
+        actor: &str,
+        work_id: Option<&str>,
+        status: Option<&str>,
+        limit: Option<i64>,
+        before: Option<&str>,
+        include_coverage: bool,
+    ) -> Result<Value> {
         self.permit(actor, "read", None)?;
         if let Some(work_id) = work_id {
             crate::core::identifier(work_id)?;
@@ -347,7 +370,7 @@ impl Core {
             "next_before": next_before,
             "statuses": STATUSES,
         });
-        if recovery {
+        if recovery || include_coverage {
             result["unreadable"] = json!(unreadable);
             result["coverage"] = json!(if unreadable > 0 && unreadable == scanned {
                 "unavailable"
