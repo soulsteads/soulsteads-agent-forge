@@ -213,6 +213,47 @@ fn packet_sql(url: &str, sql: &str) {
 }
 
 #[tokio::test]
+#[ignore = "requires FORGE_DOCTOR_TEST_POSTGRES pointing at the isolated forge_doctor_candidate database"]
+async fn doctor_reports_postgres_reachable_without_the_dbos_schema() {
+    let url = packet_pg_url("FORGE_DOCTOR_TEST_POSTGRES", "forge_doctor_candidate");
+    let home = tempfile::tempdir().unwrap();
+    core::init(home.path()).unwrap();
+    let (core, mut runtime) = packet_pg_core(home.path(), &url).await;
+    let schema = &core.config.schema;
+    let held = format!("{schema}_held");
+
+    let checks = |report: Value| {
+        let status = |id| {
+            report["checks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == id)
+                .unwrap()["status"]
+                .clone()
+        };
+        (status("database"), status("dbos_schema"))
+    };
+    let healthy = checks(core.doctor("operator").await.unwrap());
+    packet_sql(&url, &format!("ALTER SCHEMA {schema} RENAME TO {held}"));
+    packet_sql(&url, "SELECT 1");
+    let missing = core.doctor("operator").await;
+    packet_sql(&url, &format!("ALTER SCHEMA {held} RENAME TO {schema}"));
+    let restored = core.doctor("operator").await;
+    core.native().unwrap().close().await;
+    runtime.shutdown().await;
+
+    assert_eq!(healthy, (json!("ok"), json!("ok")));
+    let missing = missing.unwrap();
+    assert_eq!(
+        missing["status"], "fail",
+        "schema failure is still fatal online"
+    );
+    assert_eq!(checks(missing), (json!("ok"), json!("fail")));
+    assert_eq!(checks(restored.unwrap()), (json!("ok"), json!("ok")));
+}
+
+#[tokio::test]
 #[ignore = "requires the isolated schedule unit-test PostgreSQL database"]
 async fn native_schedule_error_keeps_pending_revision_for_restart() {
     use crate::schedule_edit::ScheduleEdit;

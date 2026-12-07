@@ -329,6 +329,25 @@ fn runner_summary(policy: &Policy, probes: Vec<(String, crate::harness::Probe)>)
     }
 }
 
+// Do not initialize a DBOS client here: connecting it verifies migrations,
+// so a missing DBOS schema would incorrectly look like a PostgreSQL outage.
+async fn postgres_reachable(config: &crate::dbos::RuntimeConfig) -> bool {
+    use sqlx::{Connection, PgConnection};
+    use std::time::Duration;
+
+    let probe = async {
+        let mut conn = PgConnection::connect(&config.database_url).await?;
+        sqlx::query_scalar::<_, i32>("SELECT 1")
+            .fetch_one(&mut conn)
+            .await
+    };
+    // Keep both connection and query bounded. Never report driver errors or the URL.
+    matches!(
+        tokio::time::timeout(Duration::from_secs(config.connect_timeout_seconds), probe).await,
+        Ok(Ok(1))
+    )
+}
+
 impl Core {
     /// The complete diagnosis through the running service, scoped to `actor`.
     pub async fn doctor(&self, actor: &str) -> Result<Value> {
@@ -372,9 +391,12 @@ impl Core {
                 .map_err(|e| e.to_string()),
             Err(e) => Err(e.to_string()),
         };
-        checks.push(match &db {
-            Ok(()) => check("database", "ok", "PostgreSQL is reachable", None),
-            Err(_) => check(
+        // A successful workflow read already proves connectivity. On failure,
+        // probe PostgreSQL without requiring a readable DBOS schema.
+        let reachable = db.is_ok() || postgres_reachable(&self.config).await;
+        checks.push(match reachable {
+            true => check("database", "ok", "PostgreSQL is reachable", None),
+            false => check(
                 "database",
                 "fail",
                 "PostgreSQL is not reachable by the service",
