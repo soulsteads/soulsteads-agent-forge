@@ -10,6 +10,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License: Apache 2.0" /></a>
+  <a href="https://github.com/soulsteads/soulsteads-agent-forge/actions/workflows/ci.yml"><img src="https://github.com/soulsteads/soulsteads-agent-forge/actions/workflows/ci.yml/badge.svg?branch=main" alt="GitHub Actions checks" /></a>
   <a href="docs/support.md#requirements"><img src="https://img.shields.io/badge/Rust-1.97%2B-informational?logo=rust" alt="Requires Rust 1.97 or later" /></a>
   <a href="docs/support.md#tested-preview-path"><img src="https://img.shields.io/badge/status-early%20preview-yellow" alt="Status: early preview" /></a>
 </p>
