@@ -75,7 +75,7 @@ function offlinePage() {
     by((node) => node.attributes.id === id));
   const context = vm.createContext({
     document: doc, Node: Element, URLSearchParams, location, views, $,
-    U: { parseHash: () => context.parseHash(), routeGeneration: () => vm.runInContext("routeGeneration", context) },
+    U: { scrollTable: (label, table) => table, parseHash: () => context.parseHash(), routeGeneration: () => vm.runInContext("routeGeneration", context) },
     fetch() { assert.fail("network access is unavailable"); },
     show() {}, cleanupPlugin() {}, pollTimer: null,
     setTimeout(fn, ms) { timers.set(++timerId, { fn, ms }); return timerId; },

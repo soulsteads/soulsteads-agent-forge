@@ -106,6 +106,8 @@ pre.transcript{max-height:260px;min-height:48px;overflow:auto;white-space:pre-wr
 @media (max-width: 760px) {
   body.dashboard { display: block; }
   .dashboard main { padding: 16px; }
+  .dashboard main :is(form, .row-actions) > label { min-inline-size: 0; max-inline-size: 100%; }
+  .dashboard main .ops { overflow-wrap: anywhere; }
   .app-sidebar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; position: static; height: auto; border-inline-end: 0; border-bottom: 1px solid #243653; padding: 12px 16px; }
   #forge-navigation-toggle { color: #ffffff; border-color: #8ca0c5; background: transparent; }
   #forge-navigation-toggle:hover { background: #243653; border-color: #c7d2fe; }
