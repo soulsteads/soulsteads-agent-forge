@@ -1387,7 +1387,9 @@ root = pathlib.Path(os.environ['FIXTURE_ROOT'])
 case = (root / 'case').read_text().strip()
 count = root / 'count'
 count.write_text(str(int(count.read_text()) + 1) if count.exists() else '1')
-(root / 'pid').write_text(str(os.getpid()))
+pid_file = root / 'pid.tmp'
+pid_file.write_text(str(os.getpid()))
+pid_file.replace(root / 'pid')
 def send(m): sys.stdout.write(json.dumps(m) + '\n'); sys.stdout.flush()
 def note(name, value):
     with open(root / name, 'a') as f: f.write(json.dumps(value) + '\n')
