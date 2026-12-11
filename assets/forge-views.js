@@ -134,8 +134,8 @@ async function overview({ fromRoute = true, silent = false } = {}) {
         td(p.id), td(p.version), td(p.state), td(p.problem ? h("span", { class: "danger", text: p.problem }) : "ok")))) : h("p", { class: "empty", text: "No plugins installed." }),
       h("p", { class: "hint", text: "Checked " + health.time })),
     doctorCard(),
-    h("div", { class: "card" }, h("h3", { text: "Upcoming work" }), upcoming),
-    h("div", { class: "card" }, h("h3", { text: "Recent failures" }), failures));
+    h("div", { class: "card" }, h("h3", { text: "Upcoming work" }), o.upcoming.length ? U.scrollTable("Upcoming work", upcoming) : upcoming),
+    h("div", { class: "card" }, h("h3", { text: "Recent failures" }), ordinaryFailures.length ? U.scrollTable("Recent failures", failures) : failures));
   U.setPoll(() => { if (onOverview()) overview({ fromRoute: false, silent: true }).catch(() => {}); }, 8000);
 }
 
@@ -303,7 +303,7 @@ async function providers() {
     p.restart_required ? h("div", { class: "alert warn", id: "pv-restart", role: "status", text: "Saved changes are pending: they take effect when the service is restarted by its operator. Forge has no restart operation." }) : "",
     h("p", { text: "Rows show the saved definition, or the effective definition until its removal takes effect. Edits use the same validation as startup. Credentials are only shown as environment variable names." }),
     h("div", { class: "card" }, h("h3", { text: "Model aliases" }),
-      p.models.length ? table(["Alias", "Endpoint", "Model", "Credential variable", "Configuration state", ""], modelRows, { id: "pv-models" }) : h("p", { class: "empty", text: "No model aliases." }),
+      p.models.length ? U.scrollTable("Model aliases", table(["Alias", "Endpoint", "Model", "Credential variable", "Configuration state", ""], modelRows, { id: "pv-models" })) : h("p", { class: "empty", text: "No model aliases." }),
       h("h4", { text: "Add or replace a model alias" }),
       h("div", { class: "row-actions" }, h("label", {}, "Alias", modelName), h("label", {}, "Endpoint", modelUrl), h("label", {}, "Model", modelId), h("label", {}, "Credential env var name", modelKey),
         h("button", { type: "button", id: "pv-model-save", class: "primary", text: "Validate and save", onclick: () => guarded(modelResult, async () => {
@@ -313,7 +313,7 @@ async function providers() {
           await reload();
         }) })), modelResult),
     h("div", { class: "card" }, h("h3", { text: "Runner profiles" }),
-      p.runners.length ? table(["Profile", "Adapter", "Transport", "Executable", "Model", "Permission", "Configuration state", "Effective availability", "Saved validation", ""], runnerRows, { id: "pv-runners" }) : h("p", { class: "empty", text: "No runner profiles." }),
+      p.runners.length ? U.scrollTable("Runner profiles", table(["Profile", "Adapter", "Transport", "Executable", "Model", "Permission", "Configuration state", "Effective availability", "Saved validation", ""], runnerRows, { id: "pv-runners" })) : h("p", { class: "empty", text: "No runner profiles." }),
       h("h4", { text: "Add or replace a runner profile" }),
       h("p", { class: "hint", text: "Adapters: " + p.adapters.join(", ") + ". Pass secrets by naming variables in env_passthrough; env holds static non-secret values only." }),
       h("div", { class: "row-actions" }, h("label", {}, "Profile name", runnerName)),
@@ -351,7 +351,7 @@ async function settings() {
     h("div", { class: "row-actions" }, h("h2", { text: "Settings" }), refreshButton(() => guarded(diag, reload))),
     h("div", { class: "alert info", id: "st-note", text: v.restart_note }),
     h("p", { text: "Effective values come from the startup resolver: a command-line flag overrides an environment variable, which overrides config.json, which overrides the default. Secret values are redacted. Saved shows what config.json currently holds." }),
-    table(["Setting", "Effective", "Source", "Saved", "Edit"], rows, { id: "st-table" }),
+    U.scrollTable("Effective settings", table(["Setting", "Effective", "Source", "Saved", "Edit"], rows, { id: "st-table" })),
     await serviceCard(diag));
 }
 async function serviceCard(diag) {
