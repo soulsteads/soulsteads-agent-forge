@@ -38,6 +38,7 @@ class Element {
   setAttribute(key, value) { this.attributes[key] = String(value); }
   get dataset() { return { name: this.attributes["data-name"] }; }
   addEventListener(event, listener) { this.listeners[event] = listener; }
+  focus() { this.focusCount = (this.focusCount || 0) + 1; }
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; }
   findAll(predicate) {
@@ -503,4 +504,28 @@ test("an interrupted edit retains the draft and requires a read before another s
   assert.equal(save.disabled, true);
   await save.listeners.click();
   assert.equal(f.calls.filter(call => call.method === "schedule_update").length, 1);
+});
+
+test("create-schedule navigation focuses Name only on entry, including after returning", async () => {
+  const f = await mounted();
+  assert.equal(f.node("sc-name").focusCount, undefined);
+
+  const open = f.navigate("#/schedules?create=1");
+  await completeList(f, 2, initial);
+  await open;
+  assert.equal(f.node("sc-name").focusCount, 1);
+
+  const refresh = f.refresh();
+  await afterReads();
+  answer(f, 4, "snapshot", latest.snapshot);
+  await afterReads();
+  await completeList(f, 5, latest);
+  await refresh;
+  assert.equal(f.node("sc-name").focusCount, undefined);
+
+  await f.navigate("#/overview");
+  const reopen = f.navigate("#/schedules?create=1");
+  await completeList(f, 7, initial);
+  await reopen;
+  assert.equal(f.node("sc-name").focusCount, 1);
 });
