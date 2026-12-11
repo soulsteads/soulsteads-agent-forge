@@ -1261,25 +1261,25 @@ function queueCard(q, diag, reload) {
   const out = h("div", { class: "card q-card", id: "q-" + q.key, "data-saturated": cap.saturated === null ? "unknown" : String(!!cap.saturated) },
     h("h3", {}, "Queue ", h("code", { text: q.key }), " ", cap.saturated === true ? chip("SATURATED") : "", h("small", { text: "  " + q.name })),
     h("p", { class: "q-summary", text: q.summary }),
-    h("table", { class: "q-facts" }, h("tbody", {},
+    scrollTable("Queue details", h("table", { class: "q-facts" }, h("tbody", {},
       [["Slots", cap.slots == null ? `${cap.running} running · no global limit` : cap.free == null ? `at least ${cap.running} of ${cap.slots} running · free slots unknown: native scan incomplete (${cap.kind})` : `${q.counts.complete ? "" : "at least "}${cap.running} of ${cap.slots} running · ${cap.free} free (${cap.kind})`],
        ["Waiting", `${q.counts.waiting} waiting · ${q.counts.delayed} delayed` + (q.counts.complete ? "" : ` (at least; first ${q.counts.scan_limit} records read)`)],
        ["Outside your scope", `${q.counts.outside_your_scope.running} running · ${q.counts.outside_your_scope.waiting} waiting (counted, not identified)`],
        ["Native policy", policyText(q)],
        ["Home policy", q.home_policy ? JSON.stringify(q.home_policy) : "DBOS-owned"],
-       ["Role", q.role]].map(([k, v]) => h("tr", {}, h("th", { text: k }), h("td", { text: v }))))));
+       ["Role", q.role]].map(([k, v]) => h("tr", {}, h("th", { text: k }), h("td", { text: v })))))));
   if (q.key === "internal") return out;
-  out.append(h("h4", { text: "Running — yours" }), running.length ? h("table", { class: "q-running" },
+  out.append(h("h4", { text: "Running — yours" }), running.length ? scrollTable("Running queue work", h("table", { class: "q-running" },
     h("thead", {}, h("tr", {}, ["Run", "Work", "Params", "Started", "Doing", ""].map((t) => h("th", { text: t })))),
     h("tbody", {}, running.map((m) => h("tr", { "data-run": m.run_id || m.handoff_id },
-      h("td", {}, memberLink(m)), h("td", { text: m.work_id }), h("td", {}, h("code", { text: brief(m.params, 60) })), h("td", { text: stamp(m.started_at) }), h("td", { text: doing(m.activity) }), h("td", {}, cancel(m))))))
+      h("td", {}, memberLink(m)), h("td", { text: m.work_id }), h("td", {}, h("code", { text: brief(m.params, 60) })), h("td", { text: stamp(m.started_at) }), h("td", { text: doing(m.activity) }), h("td", {}, cancel(m)))))))
     : h("p", { class: "empty q-empty-running", text: emptyText(q, "running") }));
-  out.append(h("h4", { text: "Waiting — yours" }), waiting.length ? h("table", { class: "q-waiting" },
+  out.append(h("h4", { text: "Waiting — yours" }), waiting.length ? scrollTable("Waiting queue work", h("table", { class: "q-waiting" },
     h("thead", {}, h("tr", {}, ["Run", "Work", "Params", "Waiting for", "Reason", "Why", ""].map((t) => h("th", { text: t })))),
     h("tbody", {}, waiting.map((m) => h("tr", { "data-run": m.run_id || m.handoff_id, "data-reason": m.wait.reason },
       h("td", {}, memberLink(m)), h("td", { text: m.work_id }), h("td", {}, h("code", { text: brief(m.params, 60) })), h("td", { text: secs(m.wait.waiting_ms) }),
       h("td", {}, h("span", { class: "chip st-" + (m.wait.reason === "not_determined" ? "cancelled" : "enqueued"), text: REASONS[m.wait.reason] || m.wait.reason })),
-      h("td", { class: "q-why", text: m.wait.explanation }), h("td", {}, cancel(m))))))
+      h("td", { class: "q-why", text: m.wait.explanation }), h("td", {}, cancel(m)))))))
     : h("p", { class: "empty q-empty-waiting", text: emptyText(q, "waiting") }));
   if (waiting.length) out.append(h("p", { class: "hint", text: "Position and start time are not shown: DBOS does not expose a queue position or start estimate. A waiting run cancelled before dequeue never starts." }));
   const listing = q.members_listing || {};
@@ -1288,12 +1288,12 @@ function queueCard(q, diag, reload) {
     listing.note || "", " ", h("a", { href: "#/runs", text: "Find your running, waiting and delayed runs in Runs" })));
   if (q.key === "work") {
     const win = q.recent_window || {};
-    out.append(h("h4", { text: "Recent results — yours" + (win.complete === true ? "" : " (sampled)") }), (q.recent || []).length ? h("table", { class: "q-recent" },
+    out.append(h("h4", { text: "Recent results — yours" + (win.complete === true ? "" : " (sampled)") }), (q.recent || []).length ? scrollTable("Recent queue results", h("table", { class: "q-recent" },
       h("thead", {}, h("tr", {}, ["Run", "Work", "Status", "Waited", "Ran", "Result"].map((t) => h("th", { text: t })))),
       h("tbody", {}, q.recent.map((r) => h("tr", { "data-run": r.run_id },
         h("td", {}, h("a", { href: "#/runs/" + encodeURIComponent(r.run_id), text: r.run_id.slice(0, 18) + "…", title: r.run_id })),
         h("td", { text: r.work_id }), h("td", {}, chip(r.status)), h("td", { text: secs(r.waited_ms) }), h("td", { text: secs(r.ran_ms) }),
-        h("td", {}, h("code", { text: brief(r.output && r.output.output !== undefined ? r.output.output : r.output, 120) }))))))
+        h("td", {}, h("code", { text: brief(r.output && r.output.output !== undefined ? r.output.output : r.output, 120) })))))))
       : h("p", { class: "empty q-recent-empty", text: win.complete === true ? "No finished runs of yours recorded on this queue." : win.unavailable > 0 ? "None of yours can be shown right now; some exist but could not be read." : "None of yours in the sampled window." }),
       win.complete === true ? "" : h("p", { class: "hint q-recent-sampled" }, win.note || "Sampled.", " ", h("a", { href: "#/runs", text: "Open Runs for full history" })),
       h("p", { class: "hint", text: "Waited = created until DBOS dequeued it; Ran = dequeued until finished. Cancelled runs leave the queue and are listed in Runs." }));
