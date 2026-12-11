@@ -345,8 +345,8 @@ pub enum Service {
         #[arg(long)]
         env_file: Option<PathBuf>,
     },
-    /// Install a systemd unit without starting by default. System units run as a non-root
-    /// account. Credentials are never copied into the unit.
+    /// Install a systemd unit on Linux or a LaunchAgent on macOS. Use --start to load it
+    /// immediately. Linux system units run as a non-root account.
     Install {
         #[command(flatten)]
         scope: ServiceScope,
@@ -354,16 +354,16 @@ pub enum Service {
         name: Option<String>,
         #[arg(long)]
         env_file: Option<PathBuf>,
-        /// Also enable and start it now.
+        /// Also load and start the service now.
         #[arg(long)]
         start: bool,
     },
-    /// Stop, disable and remove a unit this tool generated for this home.
+    /// Stop and remove a service definition generated for this home.
     Uninstall {
         #[arg(long)]
         name: Option<String>,
     },
-    /// Whether the unit is installed, active and enabled.
+    /// Show installation and runtime status for the service.
     Status {
         #[arg(long)]
         name: Option<String>,

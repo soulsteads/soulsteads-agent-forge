@@ -16,9 +16,9 @@ const MAX_PRIVATE_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct FileIdentity {
-    dev: libc::dev_t,
+    dev: u64,
     ino: libc::ino_t,
-    mode: libc::mode_t,
+    mode: u32,
     nlink: u64,
     size: libc::off_t,
     mtime_sec: libc::time_t,
@@ -61,9 +61,12 @@ fn entry_identity(parent: &File, name: &std::ffi::OsStr) -> io::Result<FileIdent
     }
     let stat = unsafe { stat.assume_init() };
     Ok(FileIdentity {
-        dev: stat.st_dev,
+        // Match std::os::unix::fs::MetadataExt on both Linux and Darwin.
+        #[allow(clippy::unnecessary_cast)]
+        dev: stat.st_dev as u64,
         ino: stat.st_ino,
-        mode: stat.st_mode,
+        #[allow(clippy::unnecessary_cast)]
+        mode: stat.st_mode as u32,
         // Match MetadataExt::nlink without narrowing on either Linux ABI.
         #[allow(clippy::useless_conversion)]
         nlink: u64::from(stat.st_nlink),
@@ -76,7 +79,10 @@ fn entry_identity(parent: &File, name: &std::ffi::OsStr) -> io::Result<FileIdent
 }
 
 pub(crate) fn entry_is_directory(parent: &File, name: &std::ffi::OsStr) -> io::Result<bool> {
-    Ok(entry_identity(parent, name)?.mode & libc::S_IFMT == libc::S_IFDIR)
+    #[allow(clippy::unnecessary_cast)]
+    let is_directory =
+        entry_identity(parent, name)?.mode & libc::S_IFMT as u32 == libc::S_IFDIR as u32;
+    Ok(is_directory)
 }
 
 pub(crate) fn rebind_entry(parent: &File, file: &File, name: &std::ffi::OsStr) -> io::Result<()> {

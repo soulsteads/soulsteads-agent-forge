@@ -170,6 +170,54 @@ fn copy_tree(source: &Path, destination: &Path, root: &Path, layout: &Layout) ->
     copy_tree_fd(&directory, destination, source.strip_prefix(root)?, layout)
 }
 
+#[cfg(target_os = "linux")]
+fn directory_names(source: &File) -> std::io::Result<Vec<std::ffi::OsString>> {
+    fs::read_dir(format!("/proc/self/fd/{}", source.as_raw_fd()))?
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn directory_names(source: &File) -> std::io::Result<Vec<std::ffi::OsString>> {
+    use std::{
+        ffi::{CStr, OsString},
+        io,
+        os::{fd::IntoRawFd, unix::ffi::OsStringExt},
+    };
+
+    let reopened = safety::open_at(source, ".".as_ref(), libc::O_RDONLY | libc::O_DIRECTORY)?;
+    let directory = unsafe { libc::fdopendir(reopened.as_raw_fd()) };
+    if directory.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // fdopendir owns the descriptor after a successful call.
+    let _ = reopened.into_raw_fd();
+    struct Directory(*mut libc::DIR);
+    impl Drop for Directory {
+        fn drop(&mut self) {
+            unsafe { libc::closedir(self.0) };
+        }
+    }
+    let directory = Directory(directory);
+    let mut names = Vec::new();
+    loop {
+        let errno = unsafe { libc::__error() };
+        unsafe { *errno = 0 };
+        let entry = unsafe { libc::readdir(directory.0) };
+        if entry.is_null() {
+            return if unsafe { *errno } == 0 {
+                Ok(names)
+            } else {
+                Err(io::Error::last_os_error())
+            };
+        }
+        let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
+        if !matches!(name, b"." | b"..") {
+            names.push(OsString::from_vec(name.to_vec()));
+        }
+    }
+}
+
 /// Copy through retained source directory descriptors. Every source child is
 /// classified and rebound by name around its open/read so a replacement cannot
 /// redirect recursion through a workspace-controlled symlink.
@@ -178,8 +226,7 @@ fn copy_tree_fd(source: &File, destination: &Path, relative: &Path, layout: &Lay
     if !lenient {
         private_directory_fd(source)?;
     }
-    for entry in fs::read_dir(format!("/proc/self/fd/{}", source.as_raw_fd()))? {
-        let name = entry?.file_name();
+    for name in directory_names(source)? {
         let child_relative = relative.join(&name);
         if child_relative == layout.owner_lock
             || layout.cache.as_deref() == Some(&child_relative)
