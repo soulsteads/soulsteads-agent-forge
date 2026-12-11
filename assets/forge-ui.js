@@ -178,12 +178,18 @@ async function pluginPage(pluginId, page) {
 }
 const ALERT_IDS = { runs: "runs-alert", schedules: "sc-alert", queues: "q-alert", plugins: "pl-alert", x: "x-alert", workflows: "wf-alert" };
 let routeGeneration = 0;
+let onScheduleCreateRoute = false, focusNewSchedule = false;
 const alertFor = (view) => $(ALERT_IDS[view] || view + "-alert");
 async function route() {
   ++routeGeneration;
   cleanupPlugin();
   clearTimeout(pollTimer);
   const r = parseHash();
+  const scheduleCreate = r.view === "schedules" && !r.id && r.query.get("create") === "1";
+  if (scheduleCreate !== onScheduleCreateRoute) {
+    onScheduleCreateRoute = scheduleCreate;
+    focusNewSchedule = scheduleCreate;
+  }
   show(r.view);
   if (!F.connected()) {
     const target = alertFor(r.view);
@@ -949,6 +955,10 @@ async function scheduleList(query, preserveDraft = false) {
       : h("p", { class: "empty", text: "No schedules yet. Create one below." }),
     empty, keepDraft || scheduleForm(query, exactWork, onList));
   displayedScheduleQuery = requestedQuery;
+  if (focusNewSchedule) {
+    focusNewSchedule = false;
+    $("sc-name").focus();
+  }
 }
 
 function scheduleForm(query, exactWork, onList) {

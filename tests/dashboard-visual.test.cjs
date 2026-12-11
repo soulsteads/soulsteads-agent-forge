@@ -65,7 +65,14 @@ test("sidebar keyboard focus has a light outline with at least 3:1 contrast", ()
 test("dashboard asset contract preserves local styles and responsive navigation", () => {
   assert.match(page, /<link rel="stylesheet" href="\/assets\/forge-base\.css">/);
   assert.match(page, /<link rel="stylesheet" href="\/assets\/forge-ui\.css">/);
-  assert.doesNotMatch(page, /https?:\/\//);
+  assert.doesNotMatch(page, /\bsrc="https?:\/\/|<link\b[^>]*\bhref="https?:\/\//);
   assert.match(ui, /\.app-sidebar\s*\{[\s\S]*?background:\s*#14213a/);
   assert.match(ui, /\.connection-bar\s*\{[\s\S]*?border-radius:\s*16px/);
+});
+
+test("the disconnected console describes how to find the token without changing the input", () => {
+  assert.match(page, /<input id="token" type="password" autocomplete="off" required aria-describedby="token-help">/);
+  assert.match(page, /<summary>Where do I find my token\?<\/summary>/);
+  assert.match(page, /<code>actors\.operator\.token<\/code> in its private <code>config\.json<\/code>/);
+  assert.match(page, /href="https:\/\/github\.com\/soulsteads\/soulsteads-agent-forge#quick-start" target="_blank" rel="noopener noreferrer"/);
 });
