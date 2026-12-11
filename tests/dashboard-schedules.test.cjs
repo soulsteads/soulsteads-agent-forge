@@ -68,7 +68,7 @@ function offlinePage({ schedulePolling = false } = {}) {
   let nextTimer = 0;
   const $ = id => roots.get(id) ?? body.findAll(node => node.attributes.id === id)[0];
   const read = (method, params) => {
-    assert(["snapshot", "schedules", "schedule_stats", "schedule_show", "schedule_action", "schedule_update"].includes(method),
+    assert(["snapshot", "schedules", "schedule_stats", "schedule_show", "schedule_preview", "schedule_action", "schedule_update"].includes(method),
       "only fixture schedule calls are permitted");
     return new ContextPromise((resolve, reject) => calls.push({
       method, params: params === undefined ? undefined : JSON.parse(JSON.stringify(params)), resolve, reject,
@@ -503,4 +503,54 @@ test("an interrupted edit retains the draft and requires a read before another s
   assert.equal(save.disabled, true);
   await save.listeners.click();
   assert.equal(f.calls.filter(call => call.method === "schedule_update").length, 1);
+});
+
+const timingResult = {
+  schedule: "0 0 * * * *", cron_timezone: "UTC", upcoming: [{ local: "next", utc: "next UTC" }],
+};
+test("changing create timing clears the previous success, including on a failed check", async () => {
+  const f = await mounted();
+  const box = f.node("sc-preview"), cron = f.node("sc-cron"), tz = f.node("sc-tz");
+  const check = f.node("sc-check").listeners.click;
+  const valid = check();
+  answer(f, 2, "schedule_preview", timingResult, { cron: cron.value, tz: tz.value });
+  await valid;
+  assert.match(text(box), /Valid:.*UTC/);
+
+  cron.value = "not a cron expression";
+  cron.listeners.input();
+  assert.equal(text(box), "");
+  const invalid = check();
+  f.calls[3].reject(new Error("Invalid cron"));
+  await invalid;
+  assert.match(text(box), /Invalid cron/);
+  assert.doesNotMatch(text(box), /Valid:/);
+  assert.equal(box.children[0].attributes.role, "alert");
+});
+
+test("edit timing ignores late preview responses after input changes or a newer check", async () => {
+  const f = offlinePage(), name = initial.detail.schedule_name;
+  const open = f.navigate("#/schedules/" + name);
+  answer(f, 0, "schedule_show", { ...initial.detail, actions: { edit: true }, edit_snapshot: "test" }, { name, limit: 20 });
+  await open;
+  const box = f.node("sc-edit-preview"), tz = f.node("sc-edit-tz");
+  const check = f.node("sc-edit-check").listeners.click;
+
+  const older = check();
+  tz.value = "UTC";
+  tz.listeners.input();
+  const newer = check();
+  answer(f, 2, "schedule_preview", timingResult, { cron: initial.detail.schedule, tz: "UTC", count: 6 });
+  await newer;
+  f.calls[1].reject(new Error("Superseded error"));
+  await older;
+  assert.match(text(box), /Valid:.*UTC/);
+  assert.doesNotMatch(text(box), /Superseded/);
+
+  const beforeEdit = check();
+  tz.value = "America/Chicago";
+  tz.listeners.input();
+  answer(f, 3, "schedule_preview", timingResult, { cron: initial.detail.schedule, tz: "UTC", count: 6 });
+  await beforeEdit;
+  assert.equal(text(box), "");
 });
