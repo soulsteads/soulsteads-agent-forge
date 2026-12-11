@@ -537,10 +537,8 @@ async fn streamable_mcp_over_https_uses_the_configured_certificate() {
             "req",
             "-x509",
             "-newkey",
-            "ec",
-            "-pkeyopt",
-            "ec_paramgen_curve:P-256",
-            "-noenc",
+            "rsa:2048",
+            "-nodes",
             "-days",
             "1",
             "-subj",
@@ -549,6 +547,8 @@ async fn streamable_mcp_over_https_uses_the_configured_certificate() {
             "subjectAltName=IP:127.0.0.1",
             "-addext",
             "basicConstraints=critical,CA:FALSE",
+            "-addext",
+            "extendedKeyUsage=serverAuth",
             "-keyout",
         ])
         .arg(&private_key)

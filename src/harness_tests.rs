@@ -21,10 +21,33 @@ fn profile(home: &std::path::Path, body: &str, mode: &str, timeout: u64) -> Runn
 /// A direct child, a setsid descendant and a double-forked (reparented) setsid descendant.
 fn detach_body(home: &std::path::Path) -> String {
     let pids = home.join("pids");
+    let python = test_python();
     format!(
-        "rm -f {p}; sleep 120 & echo $! >> {p}; setsid sleep 120 & echo $! >> {p}; (setsid sleep 120 & echo $! >> {p}); wait",
+        r#"exec "{python}" -c '
+import os, pathlib, subprocess, sys, time
+sleeper = [sys.executable, "-c", "import time; time.sleep(120)"]
+plain = subprocess.Popen(sleeper)
+detached = subprocess.Popen(sleeper, start_new_session=True)
+read, write = os.pipe()
+if os.fork() == 0:
+    os.close(read)
+    os.setsid()
+    if os.fork() != 0:
+        os._exit(0)
+    os.write(write, str(os.getpid()).encode())
+    os.close(write)
+    os.execv(sys.executable, sleeper)
+os.close(write)
+orphan = os.read(read, 32).decode()
+pathlib.Path(sys.argv[1]).write_text(f"{{plain.pid}}\n{{detached.pid}}\n{{orphan}}\n")
+time.sleep(120)
+' "{p}""#,
         p = pids.display()
     )
+}
+
+fn test_python() -> String {
+    std::env::var("FORGE_TEST_PYTHON").unwrap_or_else(|_| "/usr/bin/python3".into())
 }
 fn read_pids(home: &std::path::Path) -> Vec<i32> {
     std::fs::read_to_string(home.join("pids"))
@@ -35,8 +58,7 @@ fn read_pids(home: &std::path::Path) -> Vec<i32> {
 }
 fn alive(pid: impl TryInto<i32>) -> bool {
     let pid: i32 = pid.try_into().ok().unwrap();
-    // A zombie awaiting reaping is dead for this purpose.
-    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z "))
+    crate::containment::is_live(pid.try_into().unwrap())
 }
 fn fixture() -> (tempfile::TempDir, Arc<Core>) {
     fixture_with("auto")
@@ -518,8 +540,7 @@ fn soulsteads_fixture(case: &str) -> (tempfile::TempDir, Arc<Core>) {
     let home = tempfile::tempdir().unwrap();
     core::init(home.path()).unwrap();
     let executable = home.path().join("native-fixture");
-    let script = r##"#!/usr/bin/python3
-import sys, json, pathlib, os, tomllib, time
+    let script = r##"import sys, json, pathlib, os, tomllib, time
 if sys.argv[1:] == ['--version']:
     print('soulsteads-harness protocol-fixture')
     sys.exit(0)
@@ -570,7 +591,8 @@ if case == 'nonzero': sys.exit(3)
 if case == 'deadline-malformed': print('not json')
 if case.startswith('deadline'): sys.exit(5)
 "##;
-    std::fs::write(&executable, script).unwrap();
+    let python = test_python();
+    std::fs::write(&executable, format!("#!{python}\n{script}")).unwrap();
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(home.path().join("case"), case).unwrap();
     let mut policy = core::load_policy(home.path()).unwrap();
@@ -724,16 +746,18 @@ async fn soulsteads_cancellation_retains_unknown_effect_and_kills_fixture() {
         let a = a.clone();
         tokio::spawn(async move { core.flow_effect(&e, "root/step:h", &a).await })
     };
-    for _ in 0..100 {
-        if home.path().join("pid").exists() {
-            break;
+    let pid: u32 = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            if let Ok(text) = std::fs::read_to_string(home.path().join("pid"))
+                && let Ok(pid) = text.parse()
+            {
+                break pid;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
-    let pid: u32 = std::fs::read_to_string(home.path().join("pid"))
-        .unwrap()
-        .parse()
-        .unwrap();
+    })
+    .await
+    .expect("native fixture reported its PID");
     core.fence_flow(&e).unwrap();
     let failure = task.await.unwrap().unwrap_err();
     assert!(!alive(pid));
@@ -871,7 +895,11 @@ async fn timeout_terminates_the_process_tree_and_requires_reconciliation() {
 
 #[tokio::test]
 async fn cancellation_fence_terminates_the_tree_including_setsid_descendants() {
-    for mode in ["cgroup", "scan"] {
+    for &mode in if cfg!(target_os = "linux") {
+        &["cgroup", "scan"][..]
+    } else {
+        &["scan"]
+    } {
         let (home, core) = fixture_with(mode);
         let e = admitted(&core, "cancel");
         let a = action("detach");
@@ -911,7 +939,11 @@ async fn cancellation_fence_terminates_the_tree_including_setsid_descendants() {
 
 #[tokio::test]
 async fn timeout_kills_setsid_descendants() {
-    for mode in ["cgroup", "scan"] {
+    for &mode in if cfg!(target_os = "linux") {
+        &["cgroup", "scan"][..]
+    } else {
+        &["scan"]
+    } {
         let (home, core) = fixture_with(mode);
         let e = admitted(&core, "detach-timeout");
         assert!(
@@ -936,7 +968,11 @@ async fn timeout_kills_setsid_descendants() {
 #[test]
 fn orphaned_attempt_is_terminated_on_restart_and_pid_reuse_is_not_touched() {
     use crate::containment::{self, Contained, Mode};
-    for mode in [Mode::Cgroup, Mode::Scan] {
+    for &mode in if cfg!(target_os = "linux") {
+        &[Mode::Cgroup, Mode::Scan][..]
+    } else {
+        &[Mode::Scan]
+    } {
         let (home, core) = fixture();
         // Simulate a Forge crash: a harness tree launched by a previous process.
         let invocation = Core::harness_invocation("run-orphan", "root/step:h", 1);
@@ -945,8 +981,11 @@ fn orphaned_attempt_is_terminated_on_restart_and_pid_reuse_is_not_touched() {
         crate::safety::private_mkdir(&dir).unwrap();
         let mut contained = Contained::create(mode, &invocation).unwrap();
         let mut command = std::process::Command::new("/bin/sh");
+        use std::os::unix::process::CommandExt;
         command
-            .args(["-c", "setsid sleep 120 & sleep 120"])
+            .process_group(0)
+            .arg("-c")
+            .arg(detach_body(home.path()))
             .env("FORGE_INVOCATION_ID", &invocation);
         contained.prepare(&mut command);
         let child = command.spawn().unwrap();
@@ -1002,7 +1041,7 @@ fn orphaned_attempt_is_terminated_on_restart_and_pid_reuse_is_not_touched() {
 #[test]
 fn claude_permissions_are_derived_from_the_profile_and_cannot_be_overridden() {
     let mut p: RunnerProfile = serde_json::from_value(
-        json!({"adapter":"claude","executable":"/bin/true","permission_mode":"read-only"}),
+        json!({"adapter":"claude","executable":"/usr/bin/true","permission_mode":"read-only"}),
     )
     .unwrap();
     p.validate("c").unwrap();
@@ -1190,7 +1229,8 @@ async fn diagnostic_probe_cannot_replace_the_admitted_harness_observation() {
     use std::os::unix::fs::PermissionsExt;
     let (home, core) = fixture_with("scan");
     let executable = home.path().join("fixture-harness");
-    std::fs::copy("/bin/sh", &executable).unwrap();
+    std::fs::write(&executable, "#!/bin/sh\nexec /bin/sh \"$@\"\n").unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut runner = core.runner("readonly").unwrap().clone();
     runner.executable = executable.to_str().unwrap().into();
     let mut policy = core.policy.clone();
@@ -1509,7 +1549,12 @@ async fn acp_turn_streams_updates_records_a_validated_receipt_and_never_relaunch
     let observed = core.flow_effect_observations(&e).unwrap();
     assert_eq!(observed[0]["state"], "completed");
     assert_eq!(observed[0]["harness_attempt"]["transport"], "acp");
-    assert_eq!(observed[0]["harness_attempt"]["state"], "turn_completed");
+    // Both the ACP completion and clean child exit can become ready together.
+    // The validated receipt above proves that the turn result was retained.
+    assert!(matches!(
+        observed[0]["harness_attempt"]["state"].as_str(),
+        Some("turn_completed" | "exited")
+    ));
 }
 
 #[tokio::test]
@@ -1665,7 +1710,7 @@ fn acp_and_pi_profiles_are_validated_and_cannot_widen_authority() {
             .unwrap()
             .validate("p")
     };
-    let base = |adapter: &str| json!({"adapter":adapter,"executable":"/bin/true"});
+    let base = |adapter: &str| json!({"adapter":adapter,"executable":"/usr/bin/true"});
     assert!(
         ok(base("acp")).is_err(),
         "generic acp requires its arguments"
@@ -1727,11 +1772,11 @@ fn pi_is_gated_behind_acknowledgement_sandbox_and_an_isolated_home() {
             .unwrap()
             .validate("p")
     };
-    let pi = || json!({"adapter":"pi","executable":"/bin/true","allow_unconfined":true});
+    let pi = || json!({"adapter":"pi","executable":"/usr/bin/true","allow_unconfined":true});
     // Refused without the explicit acknowledgement, in every mode.
     for mode in ["read-only", "workspace-write"] {
         let unacknowledged =
-            json!({"adapter":"pi","executable":"/bin/true","permission_mode":mode});
+            json!({"adapter":"pi","executable":"/usr/bin/true","permission_mode":mode});
         let error = ok(unacknowledged).unwrap_err().to_string();
         assert!(error.contains("allow_unconfined"), "{error}");
     }
@@ -1757,9 +1802,9 @@ fn pi_is_gated_behind_acknowledgement_sandbox_and_an_isolated_home() {
     with_home["env"] = json!({"HOME":"/var/lib/forge-fixture"});
     assert!(ok(with_home).is_err());
     // The acknowledgement and sandbox belong to pi only.
-    let mut other = json!({"adapter":"codex","executable":"/bin/true","allow_unconfined":true});
+    let mut other = json!({"adapter":"codex","executable":"/usr/bin/true","allow_unconfined":true});
     assert!(ok(other.clone()).is_err());
-    other = json!({"adapter":"codex","executable":"/bin/true","sandbox":{"kind":"bwrap","executable":"/usr/bin/bwrap"}});
+    other = json!({"adapter":"codex","executable":"/usr/bin/true","sandbox":{"kind":"bwrap","executable":"/usr/bin/bwrap"}});
     assert!(ok(other).is_err());
     // Default passthrough for pi excludes HOME; other adapters keep it.
     let profile: RunnerProfile = serde_json::from_value(pi()).unwrap();
@@ -1767,7 +1812,8 @@ fn pi_is_gated_behind_acknowledgement_sandbox_and_an_isolated_home() {
     // The capability matrix: pi lacks workspace_confinement, the ACP family has it.
     assert!(!profile.capabilities().contains(&"workspace_confinement"));
     let acp: RunnerProfile =
-        serde_json::from_value(json!({"adapter":"opencode-acp","executable":"/bin/true"})).unwrap();
+        serde_json::from_value(json!({"adapter":"opencode-acp","executable":"/usr/bin/true"}))
+            .unwrap();
     assert!(acp.capabilities().contains(&"workspace_confinement"));
     // Unset flags do not change the serialized (and so admission-bound) profile.
     let encoded = serde_json::to_value(&acp).unwrap();
@@ -1810,7 +1856,7 @@ fn the_pi_agent_directory_must_be_a_dedicated_existing_directory() {
     let user_home = std::env::var("HOME").unwrap_or_default();
     let profile = |dir: &std::path::Path| -> RunnerProfile {
         serde_json::from_value(json!({
-            "adapter":"pi","executable":"/bin/true","allow_unconfined":true,
+            "adapter":"pi","executable":"/usr/bin/true","allow_unconfined":true,
             "env":{"PI_CODING_AGENT_DIR":dir}
         }))
         .unwrap()
@@ -1868,7 +1914,7 @@ fn the_pi_agent_directory_must_be_a_dedicated_existing_directory() {
     assert!(profile(&moved).validate_for_paths("p", &relocated).is_err());
     // Plain validation is unchanged for other adapters and for profiles without the variable.
     let plain: RunnerProfile = serde_json::from_value(
-        json!({"adapter":"pi","executable":"/bin/true","allow_unconfined":true}),
+        json!({"adapter":"pi","executable":"/usr/bin/true","allow_unconfined":true}),
     )
     .unwrap();
     assert!(plain.validate_for_paths("p", &paths).is_ok());
@@ -1886,7 +1932,7 @@ async fn the_sandbox_executable_must_report_bubblewrap() {
     };
     let probe_with = |sandbox: &std::path::Path| {
         let profile: RunnerProfile = serde_json::from_value(json!({
-            "adapter":"pi","executable":"/bin/true","allow_unconfined":true,
+            "adapter":"pi","executable":"/usr/bin/true","allow_unconfined":true,
             "sandbox":{"kind":"bwrap","executable":sandbox}
         }))
         .unwrap();
@@ -2017,7 +2063,7 @@ async fn pi_cannot_satisfy_a_workspace_confinement_requirement() {
     policy.runners.insert(
         "pi".into(),
         serde_json::from_value(
-            json!({"adapter":"pi","executable":"/bin/true","allow_unconfined":true}),
+            json!({"adapter":"pi","executable":"/usr/bin/true","allow_unconfined":true}),
         )
         .unwrap(),
     );
