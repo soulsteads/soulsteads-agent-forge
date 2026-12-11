@@ -951,6 +951,34 @@ async function scheduleList(query, preserveDraft = false) {
   displayedScheduleQuery = requestedQuery;
 }
 
+function scheduleTimingPreview(cron, tz, target, count) {
+  let generation = 0;
+  const invalidate = () => {
+    generation++;
+    target.replaceChildren();
+  };
+  cron.addEventListener("input", invalidate);
+  tz.addEventListener("input", invalidate);
+  const check = async () => {
+    invalidate();
+    const request = generation;
+    try {
+      const p = await F.call("schedule_preview", {
+        cron: cron.value, tz: tz.value, ...(count === undefined ? {} : { count }),
+      });
+      if (request !== generation) return;
+      target.replaceChildren(h("div", { class: "alert ok", role: "status" },
+        h("strong", { text: "Valid: " }), h("code", { text: p.schedule }),
+        " in " + p.cron_timezone + (count === undefined ? ". Next due ticks:" : ". Next ticks:"),
+        h("ul", {}, p.upcoming.map((t) => h("li", { text: t.local + "  (" + t.utc + " UTC)" }))),
+        count === undefined ? h("small", { text: p.catchup }) : null));
+    } catch (error) {
+      if (request === generation) alertBox(target, error.message || String(error));
+    }
+  };
+  return { check, invalidate };
+}
+
 function scheduleForm(query, exactWork, onList) {
   const diag = h("div", { id: "sc-form-diag" });
   const previewBox = h("div", { id: "sc-preview" });
@@ -968,16 +996,10 @@ function scheduleForm(query, exactWork, onList) {
   const tz = h("input", { id: "sc-tz", required: true, value: query.get("tz") || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", size: 22 });
   const params = h("textarea", { id: "sc-params", rows: 3, text: query.get("params") || "{}" });
   const tags = h("input", { id: "sc-tags", size: 30, placeholder: "comma-separated, optional" });
-  const check = () => guarded(diag, async () => {
-    const p = await F.call("schedule_preview", { cron: cron.value, tz: tz.value });
-    previewBox.replaceChildren(h("div", { class: "alert ok", role: "status" },
-      h("strong", { text: "Valid: " }), h("code", { text: p.schedule }), " in " + p.cron_timezone + ". Next due ticks:",
-      h("ul", {}, p.upcoming.map((t) => h("li", { text: t.local + "  (" + t.utc + " UTC)" }))),
-      h("small", { text: p.catchup })));
-  });
+  const timing = scheduleTimingPreview(cron, tz, previewBox);
   const create = () => guarded(diag, async () => {
     if (!onList() || !name.reportValidity() || !work.reportValidity()) return;
-    previewBox.replaceChildren();
+    timing.invalidate();
     let parsed;
     try { parsed = JSON.parse(params.value || "{}"); } catch (e) { throw Error("Invocation parameters must be valid JSON: " + e.message); }
     const local = name.value;
@@ -998,7 +1020,7 @@ function scheduleForm(query, exactWork, onList) {
     h("label", { class: "wide" }, "Invocation parameters JSON (workflow, agent or harness work only)", params),
     h("div", { class: "row-actions" }, h("label", {}, "Tags", tags)),
     h("div", { class: "row-actions" },
-      h("button", { type: "button", id: "sc-check", text: "Check timing", onclick: check }),
+      h("button", { type: "button", id: "sc-check", text: "Check timing", onclick: timing.check }),
       h("button", { type: "button", id: "sc-submit", class: "primary", text: "Create schedule", onclick: create })),
     previewBox, diag);
 }
@@ -1016,11 +1038,7 @@ function scheduleEditCard(s, name, diag, reload) {
   enabled.checked = s.status === "ACTIVE";
   const initial = { cron: cron.value, tz: tz.value, params: params.value, enabled: enabled.checked, tags: tags.value };
   const preview = h("div", { id: "sc-edit-preview" });
-  const check = () => guarded(diag, async () => {
-    const p = await F.call("schedule_preview", { cron: cron.value, tz: tz.value, count: 6 });
-    preview.replaceChildren(h("div", { class: "alert ok", role: "status" }, h("strong", { text: "Valid: " }), h("code", { text: p.schedule }), " in " + p.cron_timezone + ". Next ticks:",
-      h("ul", {}, p.upcoming.map((t) => h("li", { text: t.local + "  (" + t.utc + " UTC)" })))));
-  });
+  const timing = scheduleTimingPreview(cron, tz, preview, 6);
   const save = () => {
     if (savingScheduleForms.has(form) || scheduleFormsNeedRefresh.has(form) || $("sc-edit") !== form) return;
     return guarded(diag, saveEdit);
@@ -1038,6 +1056,7 @@ function scheduleEditCard(s, name, diag, reload) {
       alertBox(diag, "Nothing changed.", "info");
       return;
     }
+    timing.invalidate();
     savingScheduleForms.add(form);
     // Keep an armed poll from superseding the authoritative save readback.
     clearTimeout(pollTimer);
@@ -1070,7 +1089,7 @@ function scheduleEditCard(s, name, diag, reload) {
       if (!scheduleFormsNeedRefresh.has(form)) for (const control of controls) control.disabled = false;
     }
   }
-  const checkButton = h("button", { type: "button", id: "sc-edit-check", text: "Check timing", onclick: check });
+  const checkButton = h("button", { type: "button", id: "sc-edit-check", text: "Check timing", onclick: timing.check });
   const saveButton = h("button", { type: "button", id: "sc-edit-save", class: "primary", text: "Save changes", onclick: save });
   const controls = [cron, tz, params, tags, enabled, checkButton, saveButton];
   const form = h("section", { class: "card", id: "sc-edit" }, h("h3", { text: "Edit in place" }),
