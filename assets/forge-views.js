@@ -333,20 +333,45 @@ async function settings() {
   const body = $("settings-body"), diag = $("settings-alert");
   const reload = () => settings();
   const v = await F.call("settings");
+  const savedValue = (value) => value == null ? "-" : h("code", { text: typeof value === "string" ? value : JSON.stringify(value) });
   const rows = v.settings.map((s) => {
+    const saved = td(savedValue(s.saved));
     const input = h("input", { type: "text", size: 26, "aria-label": "New value for " + s.key, placeholder: "new value" });
+    let pending = false;
+    let editRevision = 0;
+    input.addEventListener("input", () => { ++editRevision; });
+    const write = (unset) => {
+      if (pending) return;
+      return guarded(diag, async () => {
+        const revision = editRevision;
+        const value = unset ? null : parseSetting(input.value);
+        pending = true;
+        // Keep focused buttons in place while preventing a second write to this row.
+        for (const button of [save, clear]) button.setAttribute("aria-disabled", "true");
+        try {
+          const result = await F.call("settings_set", { key: s.key, value });
+          if (!result.saved || result.key !== s.key) throw Error("The service did not confirm the setting change.");
+          saved.replaceChildren(savedValue(value));
+          if (!unset && revision === editRevision) input.value = "";
+          if (saved.isConnected && U.parseHash().view === "settings") {
+            alertBox(diag, "Saved to config.json. Restart required for the effective value to change.", "ok");
+          }
+        } finally {
+          pending = false;
+          for (const button of [save, clear]) button.removeAttribute("aria-disabled");
+        }
+      });
+    };
+    const save = h("button", { type: "button", class: "save", text: "Save", onclick: () => write(false) });
+    const clear = h("button", { type: "button", class: "unset", text: "Unset", onclick: () => write(true) });
     return h("tr", { "data-key": s.key },
       td(h("code", { text: s.key })),
       td(s.secret ? h("em", { text: s.value }) : h("code", { text: typeof s.value === "string" ? s.value : JSON.stringify(s.value) })),
       td(chip(s.source.toUpperCase())),
-      td(s.saved === undefined || s.saved === null ? "-" : h("code", { text: typeof s.saved === "string" ? s.saved : JSON.stringify(s.saved) })),
-      td(s.editable ? h("span", { class: "setting-edit" }, input,
-        h("button", { type: "button", class: "save", text: "Save", onclick: () => guarded(diag, async () => { const r = await F.call("settings_set", { key: s.key, value: parseSetting(input.value) }); alertBox(diag, "Saved " + r.key + ". Restart required.", "ok"); await reload2(); }) }),
-        h("button", { type: "button", class: "unset", text: "Unset", onclick: () => guarded(diag, async () => { await F.call("settings_set", { key: s.key, value: null }); await reload2(); }) }))
+      saved,
+      td(s.editable ? h("span", { class: "setting-edit" }, input, save, clear)
         : h("span", { class: "hint", text: s.secret ? "never editable here" : "startup only" })));
   });
-  // Keep the success message visible across the reload that follows an edit.
-  const reload2 = async () => { await reload(); alertBox(diag, "Saved to config.json. Restart required for the effective value to change.", "ok"); };
   body.replaceChildren(
     h("div", { class: "row-actions" }, h("h2", { text: "Settings" }), refreshButton(() => guarded(diag, reload))),
     h("div", { class: "alert info", id: "st-note", text: v.restart_note }),
