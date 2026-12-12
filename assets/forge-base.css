@@ -1,17 +1,17 @@
 :root {
   color-scheme: light;
-  --ss-canvas: #f5f7fb;
+  --ss-canvas: #f3f5f7;
   --ss-surface: #ffffff;
   --ss-inset: #f8faff;
-  --ss-ink: #14213a;
-  --ss-muted: #4c5c75;
-  --ss-border: #dbe4f0;
+  --ss-ink: #152333;
+  --ss-muted: #526274;
+  --ss-border: #d8e0e8;
   --ss-border-strong: #7889a3;
-  --ss-primary: #4338ca;
-  --ss-primary-hover: #3730a3;
-  --ss-selected: #eeedff;
-  --ss-focus: #4338ca;
-  --ss-sidebar-focus: #c7d2fe;
+  --ss-primary: #146254;
+  --ss-primary-hover: #0d5146;
+  --ss-selected: #e8f3ef;
+  --ss-focus: #1261c1;
+  --ss-sidebar-focus: #cfe5dd;
   --ss-shadow: 0 10px 26px rgb(20 33 58 / 8%);
   --canvas: var(--ss-canvas);
   --panel: var(--ss-surface);

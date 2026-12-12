@@ -1,3 +1,5 @@
+# Soulsteads Agent Forge
+
 <h1 align="center">
   <img src="assets/banner.svg" alt="Soulsteads Agent Forge" width="880" />
 </h1>
@@ -8,9 +10,12 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License: Apache 2.0" /></a>
+  <a href="https://github.com/soulsteads/soulsteads-agent-forge/actions/workflows/ci.yml"><img src="https://github.com/soulsteads/soulsteads-agent-forge/actions/workflows/ci.yml/badge.svg?branch=main" alt="GitHub Actions checks" /></a>
   <a href="docs/support.md#requirements"><img src="https://img.shields.io/badge/Rust-1.97%2B-informational?logo=rust" alt="Requires Rust 1.97 or later" /></a>
   <a href="docs/support.md#tested-preview-path"><img src="https://img.shields.io/badge/status-early%20preview-yellow" alt="Status: early preview" /></a>
 </p>
+
+Start with the [safe quick start](#try-it), then browse the [documentation](docs/).
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
@@ -19,9 +24,11 @@
   <a href="docs/recovery.md">Backup and recovery</a>
 </p>
 
-## Why Agent Forge?
+## What you can do
 
 Use Forge when a job needs to run repeatedly and you want more than a scheduler log. Forge gives operators and teams a record of each run: what started it, which steps finished, and what each step returned.
+
+**Forge runs workflows; [Workboard](https://github.com/soulsteads/soulsteads-agent-workboard) tracks work.** Use Workboard to assign a task and see who owns it. Use Forge to run a repeatable process, such as collecting a status report every morning, and check the outcome of each step.
 
 - **Define the work once.** Write a workflow with explicit steps and inputs. Run it on demand or on a schedule in your chosen time zone.
 - **Inspect the outcome.** Follow a schedule occurrence to its run, read step output, and see where a failure or uncertain effect needs attention.
@@ -33,7 +40,9 @@ Use Forge when a job needs to run repeatedly and you want more than a scheduler 
 
 *The Workflows view showing the quick-start example, its daily schedule, and a successful manual run.*
 
-## Quick start
+<a name="quick-start"></a>
+
+## Try it
 
 Prefer Docker or Podman? See the [container deployment guide](docs/containers.md).
 For systemd setup or migration from `agent-forge`, see the
@@ -95,7 +104,7 @@ The history can be empty until the first due time. After that, follow the occurr
 - **Permissions and extensions:** The dashboard, CLI, API, and MCP use the same actor policy. Models, native agent harnesses, and executable plugins are optional and must be configured explicitly. Only install plugins you trust: they run with the service user's permissions.
 - **Recovery:** A checkpoint is not proof that an external action happened exactly once. If a run stops with an uncertain effect, verify what happened at the provider before reconciling it. Forge cannot undo an external action.
 
-## Documentation
+## Guides
 
 | I want to… | Start here |
 | --- | --- |
