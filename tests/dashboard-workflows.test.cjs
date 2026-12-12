@@ -11,11 +11,22 @@ function section(start, end) {
   return asset.slice(from, to);
 }
 class Element {
-  constructor(tag) { this.tag = tag; this.children = []; this.textContent = ""; this.listeners = {}; this.attrs = {}; this.value = ""; }
-  setAttribute(name, value) { this.attrs[name] = value; if (name === "value") this.value = value; if (name === "disabled") this.disabled = true; }
+  constructor(tag) { this.tag = tag; this.children = []; this.textContent = ""; this.listeners = {}; this.attrs = {}; this.value = ""; this.dataset = {}; }
+  setAttribute(name, value) {
+    this.attrs[name] = value;
+    if (name === "value") this.value = value;
+    if (name === "disabled") this.disabled = true;
+    if (name === "open") this.open = true;
+    if (name === "data-run-disclosure") this.dataset.runDisclosure = value;
+  }
   addEventListener(event, listener) { this.listeners[event] = listener; }
-  append(...children) { this.children.push(...children); }
-  replaceChildren(...children) { this.children = children; }
+  append(...children) { this.children.push(...children); for (const child of children) if (child instanceof Element) child.parentElement = this; }
+  replaceChildren(...children) { this.children = []; this.append(...children); }
+  get firstElementChild() { return this.children.find(child => child instanceof Element); }
+  querySelectorAll(selector) {
+    assert.equal(selector, "details[data-run-disclosure]");
+    return walk(this).filter(el => el.tag === "details" && el.dataset.runDisclosure);
+  }
   querySelector(selector) { return walk(this).find((el) => `#${el.attrs.id}` === selector) || null; }
   reportValidity() { return Boolean(this.value); }
 }
@@ -25,10 +36,15 @@ function page(query = "", read, openingSnapshot = { version: "opening" }) {
   const body = new Element("div"), diag = new Element("div");
   const calls = [], statuses = [];
   const views = new Map();
+  const doc = { activeElement: null, createElement(tag) {
+    const el = new Element(tag);
+    el.focus = () => { doc.activeElement = el; };
+    return el;
+  }, createTextNode: text => Object.assign(new Element("text"), { textContent: text }) };
   const route = { view: "workflows", query: new URLSearchParams(query) };
   const context = vm.createContext({
     Node: Element, views, pollTimer: null, clearTimeout() {}, show() {}, cleanupPlugin() {},
-    document: { createElement: (tag) => new Element(tag), createTextNode: (text) => Object.assign(new Element("text"), { textContent: text }) },
+    document: doc, ACTIVE: ["PENDING"], setTimeout: () => 1,
     $: (id) => id.endsWith("-body") ? body : id === "sc-create" ? body.querySelector("#sc-create") : diag,
     parseHash: () => route,
     when: String, newKey: () => "test-key", runTable: () => new Element("run-table"), iso: String,
@@ -41,9 +57,11 @@ function page(query = "", read, openingSnapshot = { version: "opening" }) {
     snapshot: openingSnapshot, STATUSES: [],
   });
   const start = asset.includes("let workflowListRead =") ? "let workflowListRead =" : "async function workflowList()";
-  vm.runInContext(section("function h(", "const when =") + section("const chip =", "function newKey()") + section("function alertBox(", "function go(") + section(start, "const EXAMPLE =") + section("async function workflowDetail(", "// ------------------------------------------------------------------ runs") + section("async function runList(", "async function runDetail(") + section("let scheduleListRead =", "function scheduleEditCard(") + section("const ALERT_IDS =", 'registerView("workflows"'), context);
+  vm.runInContext(section("function h(", "const when =") + section("const chip =", "function newKey()") + section("function alertBox(", "function go(") + section(start, "const EXAMPLE =") + section("async function workflowDetail(", "// ------------------------------------------------------------------ runs") + section("async function runList(", "async function runDetail(") + section("async function runDetail(", "// A located failure") + section("let scheduleListRead =", "function scheduleEditCard(") + section("const ALERT_IDS =", 'registerView("workflows"'), context);
   return { body, diag, calls, statuses, route, dispatch: () => context.route(), load: () => context.workflowList(), snapshot: () => context.snapshot,
     detail: (id) => { route.id = id; return context.workflowDetail(id); },
+    run: id => { route.view = "runs"; route.id = id; return context.runDetail(id); },
+    activeElement: () => doc.activeElement,
     history: () => context.runList(route.query),
     schedules: () => { route.view = "schedules"; return context.scheduleList(route.query); },
     byId: (id) => walk(body).find((el) => el.attrs.id === id),
@@ -370,4 +388,29 @@ test("non-workflow saved work still exposes its complete definition JSON", async
   const summaries = walk(f.body).filter((el) => el.tag === "summary").map((el) => el.textContent);
   assert.ok(summaries.includes("Complete definition JSON"));
   assert.ok(walk(f.body).some((el) => el.tag === "pre" && el.textContent.includes("hello")));
+});
+
+test("run refresh keeps disclosure state and focused summary only for the same run", async () => {
+  let status = "PENDING", detailText = "Queued";
+  const f = page("", async (method, { run_id }) => {
+    assert.equal(method, "inspect");
+    return { run_id, work_id: "qa", type: "echo", status, created: 0, actions: {}, steps: [],
+      params: {}, effects: [{ effect: "test" }], logs: [{ created: 0, actor: "operator", action: detailText }] };
+  });
+  const find = id => walk(f.body).find(el => el.dataset.runDisclosure === id);
+  await f.run("first");
+  find("audit").open = true;
+  find("audit").firstElementChild.focus();
+  find("effects").open = false;
+  detailText = "Done";
+  status = "SUCCESS";
+  await f.run("first");
+  assert.equal(find("audit").open, true);
+  assert.equal(find("audit").firstElementChild, f.activeElement());
+  assert.ok(walk(find("audit")).some(el => el.textContent.includes("Done")));
+  assert.equal(Boolean(find("effects").open), false, "an explicitly closed default-open pane stays closed");
+  await f.run("second");
+  assert.equal(Boolean(find("audit").open), false);
+  assert.notEqual(find("audit").firstElementChild, f.activeElement());
+  assert.equal(find("effects").open, true, "the next run starts with defaults");
 });

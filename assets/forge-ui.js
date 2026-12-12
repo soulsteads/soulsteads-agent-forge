@@ -756,6 +756,18 @@ async function runDetail(id) {
   const sameRun = previousSteps?.dataset.runId === id;
   const stepsScroll = sameRun ? previousSteps.scrollLeft : 0;
   const stepsFocused = sameRun && document.activeElement === previousSteps;
+  const oldDisclosures = sameRun ? Array.from(body.querySelectorAll("details[data-run-disclosure]")) : [];
+  const disclosureState = new Map(oldDisclosures.map((detail) => [detail.dataset.runDisclosure, {
+    open: detail.open,
+    focused: document.activeElement === detail.firstElementChild,
+  }]));
+  let restoreSummary;
+  const disclosure = (id, title, content, defaultOpen = false) => {
+    const state = disclosureState.get(id);
+    const summary = h("summary", { text: title });
+    if (state?.focused) restoreSummary = summary;
+    return h("details", { "data-run-disclosure": id, open: state?.open ?? defaultOpen }, summary, content);
+  };
   const stepsRegion = scrollTable("Run steps", steps);
   stepsRegion.dataset.runId = id;
   body.replaceChildren(
@@ -763,11 +775,12 @@ async function runDetail(id) {
     header, actions, retryDiag, diag,
     h("h3", { text: "Steps" }), stepsRegion,
     h("h3", { text: "Final output" }), finalOutput === null || finalOutput === undefined ? h("p", { class: "empty", text: ACTIVE.includes(run.status) ? "Not finished yet." : "No published output." }) : pre(finalOutput, { role: "region", "aria-label": "Final output", tabindex: "0" }),
-    h("details", {}, h("summary", { text: "Parameters" }), pre(run.params)),
-    run.effects && run.effects.length ? h("details", { open: true }, h("summary", { text: "External effects" }), pre(run.effects)) : "",
-    h("details", {}, h("summary", { text: "Audit log" }), h("ul", {}, (run.logs || []).map((l) => h("li", { text: `${when(l.created)} · ${l.actor} · ${l.action}${l.detail ? " · " + l.detail : ""}` })))),
-    h("details", {}, h("summary", { text: "Native step checkpoints" }), pre(run.steps)));
+    disclosure("parameters", "Parameters", pre(run.params)),
+    run.effects && run.effects.length ? disclosure("effects", "External effects", pre(run.effects), true) : "",
+    disclosure("audit", "Audit log", h("ul", {}, (run.logs || []).map((l) => h("li", { text: `${when(l.created)} · ${l.actor} · ${l.action}${l.detail ? " · " + l.detail : ""}` })))),
+    disclosure("checkpoints", "Native step checkpoints", pre(run.steps)));
   if (stepsFocused) stepsRegion.focus({ preventScroll: true });
+  restoreSummary?.focus({ preventScroll: true });
   stepsRegion.scrollLeft = stepsScroll;
   if (F.runExtras) await F.runExtras(run, body, diag);
   if (ACTIVE.includes(run.status) && showingRun()) {
