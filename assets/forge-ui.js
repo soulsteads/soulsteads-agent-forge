@@ -207,6 +207,8 @@ registerView("queues", (r) => queueView(r.id, r.query));
 registerView("plugins", (r) => pluginView(r.id));
 registerView("x", (r) => pluginPage(r.id, r.rest));
 window.addEventListener("hashchange", route);
+// A new credential must not inherit the previous connection's cached form.
+$("connect").addEventListener("submit", () => { discardWorkflowDraft(); pluginDraft = null; }, { capture: true });
 F.onConnect.push(async (s) => { snapshot = s; renderPluginNav(); if (parseHash().view !== "operations") await route(); });
 
 // ------------------------------------------------------------------ plugins
@@ -284,7 +286,15 @@ async function pluginView(kind) {
       catch { throw Error("Input is not valid JSON. Correct the JSON syntax and try again."); }
       await F.call("validate", { definition: { type: kind, input: value } });
       alertBox(validation, "Valid input under registration policy. Nothing stored or executed. Execution requires execute authority.", "ok");
-      if (author) { pluginDraft = { type: kind, input: value }; go("#/workflows?mode=new"); }
+      if (author) {
+        if (workflowDraft?.dataset.dirty) {
+          alertBox(validation, "A workflow draft is already open. Finish or discard it before using this plugin in a new workflow.", "info");
+          return;
+        }
+        discardWorkflowDraft();
+        pluginDraft = { type: kind, input: value };
+        go("#/workflows?mode=new");
+      }
     });
     body.append(h("h2", { text: kind }), h("p", { id: "pl-description", text: metadata.description }),
       h("h3", { text: "Input schema" }), h("pre", { id: "pl-schema", text: JSON.stringify(metadata.schema, null, 2) }),
@@ -300,6 +310,12 @@ async function pluginView(kind) {
 
 // ------------------------------------------------------------------ workflows
 let workflowListRead = 0;
+// Keep the live form only in this tab's memory, including invalid or unapplied JSON.
+let workflowDraft = null;
+function discardWorkflowDraft() {
+  workflowDraft?.remove();
+  workflowDraft = null;
+}
 let workflowDetailRead = 0;
 const pendingWorkflowToggles = new Map();
 function workflowHeading(label, title, description, ...actions) {
@@ -339,7 +355,7 @@ async function workflowList() {
   if (author) {
     body.replaceChildren(workflowHeading("Automations / Builder", "New workflow",
       "Compose a definition, validate it with Forge, then register it under a new ID.",
-      h("a", { class: "action-link", href: "#/workflows", text: "← Workflow library" })), builder());
+      h("a", { class: "action-link", href: "#/workflows", text: "← Workflow library" })), workflowDraft ??= builder());
     return;
   }
   const flows = snapshot.work.filter((w) => w.definition.type === "workflow");
@@ -375,7 +391,7 @@ async function workflowList() {
   render();
   body.replaceChildren(
     workflowHeading("Automations / Library", "Workflows", "Find, inspect, and operate your registered workflows.",
-      h("a", { class: "action-link primary", href: "#/workflows?mode=new", text: "+ New workflow" })),
+      h("a", { class: "action-link primary", href: "#/workflows?mode=new", text: workflowDraft?.dataset.dirty ? "Resume workflow draft" : "+ New workflow" })),
     h("dl", { class: "wf-metrics", "aria-label": "Workflows in this list" },
       metric("Workflows listed", flows.length), metric("Enabled", enabled), metric("Disabled", flows.length - enabled)),
     h("section", { class: "card wf-library", "aria-labelledby": "wf-library-title" },
@@ -399,7 +415,8 @@ function builder() {
   const stepTypes = Object.keys(snapshot.types).filter((t) => !["agent", "harness"].includes(t));
   const works = snapshot.work.map((w) => w.id);
   const state = { steps: [] };
-  let validationGeneration = 0;
+  let validationGeneration = 0, draftRevision = 0;
+  let panel;
   const stepsBox = h("div", { id: "wf-steps" });
   const preview = h("pre", { id: "wf-preview" });
   const diag = h("div", { id: "wf-diag" });
@@ -407,6 +424,12 @@ function builder() {
   const params = h("textarea", { id: "wf-params", rows: 3, text: "{}" });
   const output = h("textarea", { id: "wf-output", rows: 2, placeholder: '{"summary":{"$ref":"/steps/LAST/output/text"}} — empty uses the last step output' });
   const raw = h("textarea", { id: "wf-raw", rows: 12, hidden: true });
+
+  function markEdited() {
+    if (!panel) return;
+    ++draftRevision;
+    panel.dataset.dirty = "true";
+  }
 
   function invalidateValidation() {
     ++validationGeneration;
@@ -426,6 +449,7 @@ function builder() {
     return { type: "workflow", input };
   }
   function refresh() {
+    markEdited();
     invalidateValidation();
     state.steps.forEach((s, i) => {
       s.label.textContent = "Step " + (i + 1);
@@ -478,7 +502,8 @@ function builder() {
     load({ params: inp.params, output: inp.output, steps: inp.steps.map((s) => s.action.work_id ? { id: s.id, needs: s.needs, work_id: s.action.work_id, params: s.action.params } : { id: s.id, needs: s.needs, action: s.action.type, input: s.action.input }) });
   }
   params.addEventListener("input", refresh); output.addEventListener("input", refresh);
-  raw.addEventListener("input", invalidateValidation);
+  idInput.addEventListener("input", markEdited);
+  raw.addEventListener("input", () => { markEdited(); invalidateValidation(); });
   async function validate() {
     invalidateValidation();
     const generation = validationGeneration;
@@ -496,15 +521,25 @@ function builder() {
     return guarded(diag, async () => {
       const d = definition();
       if (!idInput.reportValidity()) return;
+      const writingRevision = draftRevision;
       const w = await F.call("register", { work_id: idInput.value, definition: d });
-      go("#/workflows/" + encodeURIComponent(w.id));
+      if (workflowDraft !== panel) return;
+      if (writingRevision !== draftRevision) {
+        alertBox(diag, "Workflow created. Edits made while it was saving remain in your draft.", "ok");
+        return;
+      }
+      const current = parseHash();
+      discardWorkflowDraft();
+      if (current.view === "workflows" && !current.id && current.query?.get("mode") === "new") {
+        go("#/workflows/" + encodeURIComponent(w.id));
+      }
     });
   };
-  if (pluginDraft && stepTypes.includes(pluginDraft.type)) {
-    addStep({ id: "step1", action: pluginDraft.type, input: pluginDraft.input });
-    pluginDraft = null;
-  } else addStep({ id: "step1", action: "echo", input: { text: "${/params/topic}" } });
-  return h("section", { class: "card", id: "wf-builder" },
+  const seeded = pluginDraft && stepTypes.includes(pluginDraft.type);
+  if (seeded) addStep({ id: "step1", action: pluginDraft.type, input: pluginDraft.input });
+  else addStep({ id: "step1", action: "echo", input: { text: "${/params/topic}" } });
+  pluginDraft = null;
+  panel = h("section", { class: "card", id: "wf-builder" },
     h("h3", { text: "Workflow definition" }),
     h("p", { class: "hint", text: "Steps run in order. A step may read parameters and the outputs of earlier steps it lists under “Reads from”. Validation uses the service's registration checks without storing anything." }),
     h("div", { class: "grid2" }, h("label", {}, "Workflow ID", idInput), h("label", {}, "Parameter defaults JSON", params)),
@@ -519,8 +554,15 @@ function builder() {
     h("details", {}, h("summary", { text: "Definition preview" }), preview),
     h("div", { class: "row-actions" },
       h("button", { type: "button", id: "wf-validate", text: "Validate", onclick: validate }),
-      h("button", { type: "button", id: "wf-create", class: "primary", text: "Create workflow", onclick: create })),
+      h("button", { type: "button", id: "wf-create", class: "primary", text: "Create workflow", onclick: create }),
+      h("button", { type: "button", text: "Discard draft", onclick: () => {
+        if (panel.dataset.dirty && !window.confirm("Discard this unsaved workflow draft?")) return;
+        discardWorkflowDraft();
+        return route();
+      } })),
     diag);
+  if (seeded) markEdited();
+  return panel;
 }
 
 async function workflowDetail(id, afterToggle = false) {
