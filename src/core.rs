@@ -1627,26 +1627,28 @@ impl Core {
         }
         self.validate_schedule(&schedule)?;
         let status = schedule.status().as_str().to_owned();
+        const UNCONFIRMED: &str = "The manual run request could not be confirmed. It may have been enqueued and was not retried. Do not rerun it while the outcome is unknown. Check `soulsteads-forge schedules history NAME` for a manual occurrence.";
+        const READBACK_FAILED: &str = "The manual trigger was submitted, but Forge could not finish reading back its receipt. It was not retried. Check `soulsteads-forge schedules history NAME` for the manual occurrence instead of submitting again.";
         let handle = native
             .trigger_schedule::<Value, WorkFault>(name)
             .await
-            .map_err(|_| {
-                Invalid(
-                    "The manual run request could not be confirmed. It may or may not have been enqueued. It was not retried. Check `soulsteads-forge schedules history NAME` for a manual occurrence before running again.",
-                )
-            })?;
+            .map_err(|_| Invalid(UNCONFIRMED))?;
         drop(edit);
         let trigger_id = handle.workflow_id().to_owned();
         if !manual_trigger(name, &trigger_id) {
-            return Err(Invalid("native trigger returned an unexpected identity").into());
+            return Err(Invalid(UNCONFIRMED).into());
         }
-        self.record(actor, "schedule_trigger", name, &trigger_id)?;
+        self.record(actor, "schedule_trigger", name, &trigger_id)
+            .map_err(|_| Invalid(READBACK_FAILED))?;
         // Bounded readback: the native handoff admits the run shortly after. Never
         // re-trigger; report whatever is actually recorded.
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         let mut occurrence = Value::Null;
         loop {
-            let history = self.schedule_occurrences(actor, name, Some(20)).await?;
+            let history = self
+                .schedule_occurrences(actor, name, Some(20))
+                .await
+                .map_err(|_| Invalid(READBACK_FAILED))?;
             if let Some(o) = history["occurrences"]
                 .as_array()
                 .and_then(|l| l.iter().find(|o| o["occurrence_id"] == trigger_id.as_str()))
@@ -1661,7 +1663,10 @@ impl Core {
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         let run_id = occurrence["run_id"].clone();
-        let after = native.get_schedule(name).await?;
+        let after = native
+            .get_schedule(name)
+            .await
+            .map_err(|_| Invalid(READBACK_FAILED))?;
         Ok(json!({
             "schedule_name": name,
             "kind": "manual",
