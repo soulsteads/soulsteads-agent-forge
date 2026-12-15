@@ -1331,12 +1331,31 @@ function emptyText(q, state) {
   return `None listed; some of your work was omitted by the member limit, so ${state} work of yours may exist.`;
 }
 async function queueView(only, query) {
-  const limit = query && query.get("limit") ? Number(query.get("limit")) : undefined;
+  const limitQuery = query?.get("limit") ?? null;
+  const limit = limitQuery ? Number(limitQuery) : undefined;
+  const generation = routeGeneration;
+  let latestRead = 0;
+  const onRoute = () => {
+    const current = parseHash();
+    return generation === routeGeneration && current.view === "queues" &&
+      current.id === only && (current.query?.get("limit") ?? null) === limitQuery;
+  };
   const body = $("q-body");
   const diag = h("div", { id: "q-diag" });
-  const reload = async (keepDiag = true) => { clearTimeout(pollTimer); const old = $("q-diag"); await render(keepDiag && old ? old : diag); };
+  const reload = async (keepDiag = true) => {
+    if (!onRoute()) return;
+    clearTimeout(pollTimer);
+    const target = (keepDiag && $("q-diag")) || diag;
+    try { await render(target); }
+    catch (error) { if (onRoute()) alertBox(target, error.message || String(error)); }
+  };
   async function render(diagEl) {
-    const v = await F.call("queues", { ...(only ? { queue: only } : {}), ...(limit ? { limit } : {}) });
+    const read = ++latestRead;
+    const isCurrent = () => read === latestRead && onRoute();
+    let v;
+    try { v = await F.call("queues", { ...(only ? { queue: only } : {}), ...(limit ? { limit } : {}) }); }
+    catch (error) { if (isCurrent()) throw error; return; }
+    if (!isCurrent()) return;
     const busy = v.queues.some((q) => q.key !== "internal" && (q.capacity.running > 0 || q.counts.waiting > 0 || q.counts.delayed > 0)) || v.admitted_not_on_queue.yours.length > 0;
     const pending = v.admitted_not_on_queue.yours;
     body.replaceChildren(
@@ -1350,7 +1369,7 @@ async function queueView(only, query) {
       ...v.queues.map((q) => queueCard(q, diagEl, reload)),
       h("details", {}, h("summary", { text: "What these numbers mean" }), h("ul", {}, Object.values(v.observation).map((t) => h("li", { text: t })))),
       h("details", {}, h("summary", { text: "Canonical JSON" }), pre(v)));
-    if (busy) pollTimer = setTimeout(() => { if (parseHash().view === "queues") reload().catch((e) => alertBox($("q-diag") || diag, e.message)); }, 2000);
+    if (busy) pollTimer = setTimeout(reload, 2000);
   }
   await render(diag);
 }

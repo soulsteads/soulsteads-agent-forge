@@ -371,3 +371,66 @@ test("non-workflow saved work still exposes its complete definition JSON", async
   assert.ok(summaries.includes("Complete definition JSON"));
   assert.ok(walk(f.body).some((el) => el.tag === "pre" && el.textContent.includes("hello")));
 });
+
+function queuePage() {
+  const body = new Element("div"), alert = new Element("div");
+  const requests = [], timers = new Set();
+  const route = { view: "queues", id: undefined, query: new URLSearchParams() };
+  const byId = id => body.querySelector("#" + id);
+  const context = vm.createContext({
+    Node: Element,
+    document: { createElement: tag => new Element(tag), createTextNode: text => Object.assign(new Element("text"), { textContent: text }) },
+    $: id => (id === "q-body" ? body : id === "q-alert" ? alert : byId(id)),
+    routeGeneration: 0,
+    pollTimer: null,
+    parseHash: () => route,
+    stamp: String,
+    pre: () => new Element("pre"),
+    setTimeout(fn) { timers.add(fn); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+    queueCard: q => Object.assign(new Element("article"), { textContent: q.key }),
+    F: { call(method, params) {
+      assert.equal(method, "queues");
+      return new Promise((resolve, reject) => requests.push({ params, resolve, reject }));
+    } },
+  });
+  vm.runInContext(section("function h(", "const when =") + section("function alertBox(", "function go(") +
+    section("async function queueView(", "\nroute();"), context);
+  return { requests, timers,
+    visit(id) {
+      ++context.routeGeneration;
+      route.id = id;
+      return context.queueView(id, route.query);
+    },
+    refresh: () => walk(body).find(el => el.tag === "button" && el.textContent === "Refresh").listeners.click(),
+    cards: () => walk(body).filter(el => el.tag === "article").map(el => el.textContent),
+  };
+}
+const queues = (...keys) => ({
+  queues: keys.map(key => ({ key, capacity: { running: 1 }, counts: {} })),
+  admitted_not_on_queue: { yours: [] }, observed_at: 1, observation: {},
+});
+test("a late All queues read cannot repaint a returned Work-only route", async () => {
+  const f = queuePage(), older = f.visit(undefined), current = f.visit("work");
+  assert.equal(f.requests[1].params.queue, "work");
+  f.requests[1].resolve(queues("work")); await current;
+  const [latestPoll] = f.timers;
+  f.requests[0].resolve(queues("work", "models", "internal")); await older;
+  assert.deepEqual(f.cards(), ["work"]);
+  assert.deepEqual([...f.timers], [latestPoll]);
+});
+test("a stale queue refresh cannot replace a newer read on the same route", async () => {
+  const f = queuePage(), work = f.visit("work");
+  f.requests[0].resolve(queues("work")); await work;
+  const older = f.refresh(), current = f.refresh();
+  f.requests[2].resolve(queues("newer")); await current;
+  f.requests[1].resolve(queues("older")); await older;
+  assert.deepEqual(f.cards(), ["newer"]);
+});
+test("a read error from a departed queue route does not escape", async () => {
+  const f = queuePage(), older = f.visit(undefined), current = f.visit("work");
+  f.requests[1].resolve(queues("work")); await current;
+  f.requests[0].reject(new Error("Old queue read failed"));
+  await older;
+  assert.deepEqual(f.cards(), ["work"]);
+});
