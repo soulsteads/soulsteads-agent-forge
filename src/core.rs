@@ -98,6 +98,15 @@ pub struct ScheduleContext {
     )]
     pub params: Option<Value>,
 }
+impl ScheduleContext {
+    fn matches_occurrence_context(&self, frozen: &Self, retained: &[Self]) -> bool {
+        self.home_id == frozen.home_id
+            && self.actor == frozen.actor
+            && self.work_id == frozen.work_id
+            && self.name == frozen.name
+            && (self == frozen || retained.contains(frozen))
+    }
+}
 pub fn hash(bytes: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(bytes.as_ref()))
 }
@@ -1707,7 +1716,8 @@ impl Core {
             })?
             .ok_or(Denied("schedule missing or outside scope"))?;
         let context: ScheduleContext = serde_json::from_str(&retained)?;
-        if context.actor != actor || context.home_id != self.policy.home_id {
+        if context.actor != actor || context.home_id != self.policy.home_id || context.name != name
+        {
             return Err(Denied("schedule missing or outside scope").into());
         }
         let rows = self
@@ -1723,14 +1733,22 @@ impl Core {
             })
             .await?;
         let mut occurrences = Vec::new();
+        let mut retained_contexts = None;
         for row in rows {
             let input: dbos::ScheduledWorkflowInput<ScheduleContext> = serde_json::from_str(
                 row.input
                     .as_deref()
                     .ok_or(Invalid("scheduled input missing"))?,
             )?;
-            if input.context != context
-                || row.queue_name.as_deref() != Some(self.config.work_queue().as_str())
+            // Native firings freeze their context at enqueue. A parameter edit
+            // does not change the immutable binding or invalidate an earlier revision.
+            if input.context != context && retained_contexts.is_none() {
+                retained_contexts = Some(self.schedule_history_contexts(name)?);
+            }
+            if !context.matches_occurrence_context(
+                &input.context,
+                retained_contexts.as_deref().unwrap_or_default(),
+            ) || row.queue_name.as_deref() != Some(self.config.work_queue().as_str())
             {
                 return Err(Invalid("scheduled occurrence differs from retained schedule").into());
             }
@@ -1740,7 +1758,7 @@ impl Core {
             // is still in progress. The handoff output only acknowledges it.
             let manual = manual_trigger(name, &row.workflow_id);
             let run_id = self.scheduled_admission_for(
-                &context,
+                &input.context,
                 input.scheduled_time,
                 Some(&row.workflow_id),
             )?;
@@ -1927,6 +1945,51 @@ pub fn occurrence_outcome(handoff: &str, run_status: Option<&str>) -> &'static s
 #[cfg(test)]
 mod schedule_timing_tests {
     use super::*;
+    #[test]
+    fn occurrence_history_accepts_only_retained_contexts_with_the_same_binding() {
+        let previous = ScheduleContext {
+            home_id: "home".into(),
+            actor: "operator".into(),
+            work_id: "report".into(),
+            name: "operator.digest".into(),
+            params: Some(json!({"task":"first"})),
+        };
+        let latest = ScheduleContext {
+            params: Some(json!({"task":"second"})),
+            ..previous.clone()
+        };
+        assert!(latest.matches_occurrence_context(&latest, &[]));
+        assert!(latest.matches_occurrence_context(&previous, std::slice::from_ref(&previous)));
+        assert!(!latest.matches_occurrence_context(&previous, &[]));
+        let forged = ScheduleContext {
+            params: Some(json!({"task":"not retained"})),
+            ..latest.clone()
+        };
+        assert!(!latest.matches_occurrence_context(&forged, std::slice::from_ref(&previous)));
+        for different in [
+            ScheduleContext {
+                home_id: "other".into(),
+                ..previous.clone()
+            },
+            ScheduleContext {
+                actor: "other".into(),
+                ..previous.clone()
+            },
+            ScheduleContext {
+                work_id: "other".into(),
+                ..previous.clone()
+            },
+            ScheduleContext {
+                name: "operator.other".into(),
+                ..previous.clone()
+            },
+        ] {
+            assert!(
+                !latest.matches_occurrence_context(&different, std::slice::from_ref(&different))
+            );
+        }
+    }
+
     #[test]
     fn manual_triggers_are_identified_by_exact_name_and_keyed_per_trigger() {
         let due = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000);

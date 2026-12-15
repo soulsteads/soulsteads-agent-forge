@@ -215,6 +215,23 @@ impl Core {
         })?)
     }
 
+    /// Current and historical contexts in one snapshot, for native firings that
+    /// may have been enqueued while the history request was being assembled.
+    pub(crate) fn schedule_history_contexts(&self, name: &str) -> Result<Vec<ScheduleContext>> {
+        let raw = self.store.write(|c| {
+            let mut q = c.prepare(
+                "SELECT context FROM forge_schedules WHERE name=?1
+                 UNION ALL SELECT context FROM forge_schedule_revisions WHERE name=?1",
+            )?;
+            Ok(q.query_map([name], |r| r.get::<_, String>(0))?
+                .collect::<std::result::Result<Vec<_>, _>>()?)
+        })?;
+        Ok(raw
+            .into_iter()
+            .filter_map(|value| serde_json::from_str(&value).ok())
+            .collect())
+    }
+
     pub(crate) fn schedule_tags(&self, name: &str) -> Result<Vec<String>> {
         let raw: Option<String> = self.store.write(|c| {
             Ok(c.query_row(
