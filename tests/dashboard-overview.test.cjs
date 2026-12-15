@@ -85,8 +85,8 @@ function offlinePage() {
       connected: () => true,
       status: (message) => statuses.push(message),
       call(method, params) {
-        assert(["overview", "approvals"].includes(method), "only the two Overview reads are available");
-        if (method === "overview") assert.equal(params, undefined);
+        assert(["overview", "approvals", "doctor"].includes(method));
+        if (method !== "approvals") assert.equal(params, undefined);
         else assert.deepEqual(JSON.parse(JSON.stringify(params)), { state: "pending", limit: 100 });
         return new ContextPromise((resolve, reject) => calls.push({ method, resolve, reject }));
       },
@@ -305,4 +305,40 @@ test("a current poll failure stays silent and does not rearm", async () => {
   assert.deepEqual(f.statuses, []);
   assert.deepEqual(f.snapshot(), before);
   assert.deepEqual(f.timers(), []);
+});
+
+const diagnosis = {
+  status: "ok",
+  summary: { ok: 1, warn: 0, fail: 0, skip: 0 },
+  checks: [{ id: "database", status: "ok", detail: "Database reachable" }],
+};
+
+test("a normal Overview poll preserves the completed Doctor result and control", async () => {
+  const f = await mounted();
+  const button = f.$("ov-doctor-run"), diagnose = button.onclick();
+  assert.equal(f.calls[2].method, "doctor");
+  f.calls[2].resolve(diagnosis);
+  await diagnose;
+  assert.match(f.$("ov-doctor-status").children.at(-1).textContent, /1 ok/);
+  f.firePoll();
+  respond(f, 3, latest);
+  await afterReads();
+  expectLatest(f);
+  assert.ok(f.$("ov-doctor-run") === button, "keep the original Doctor button mounted");
+  assert.equal(f.$("ov-doctor-table").findAll(node => node.attributes["data-check"] === "database").length, 1);
+  assert.equal(f.calls.filter(call => call.method === "doctor").length, 1);
+});
+
+test("a Doctor response can settle after a newer poll without a duplicate request", async () => {
+  const f = await mounted();
+  const button = f.$("ov-doctor-run"), diagnose = button.onclick();
+  f.firePoll();
+  respond(f, 3, latest);
+  await afterReads();
+  f.$("ov-doctor-run").onclick();
+  f.calls[2].resolve(diagnosis);
+  await diagnose;
+  assert.ok(f.$("ov-doctor-run") === button, "keep the original Doctor button mounted");
+  assert.ok(f.$("ov-doctor-table"), "the response renders in the mounted card");
+  assert.equal(f.calls.filter(call => call.method === "doctor").length, 1);
 });
