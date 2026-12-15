@@ -648,6 +648,35 @@ def main():
             exported = cli('definitions', 'export')
             assert exported['work'] == [] and exported['schedules'] == []
 
+        paused_import = {
+            'format': 'forge-definitions/v1',
+            'work': [{'id': 'paused-import', 'enabled': False,
+                      'definition': {'type': 'echo', 'input': {'text': 'paused fixture'}}}],
+            'schedules': [{'name': 'paused-import-timer', 'work_id': 'paused-import',
+                           'cron': '0 0 12 * * *', 'tz': 'UTC', 'enabled': False}],
+        }
+        active_import = {**paused_import, 'schedules': [{**paused_import['schedules'][0], 'enabled': True}]}
+        for flags in [('--dry-run',), ()]:
+            cli('definitions', 'import', '-', *flags, data=active_import, refused=True)
+            refusal = json.loads(commands[-1]['stdout'])
+            assert refusal['applied'] is False
+            assert refusal['issues'] == [
+                'schedule paused-import-timer: its work paused-import is disabled in this document']
+            exported = cli('definitions', 'export')
+            assert exported['work'] == [] and exported['schedules'] == []
+        preview = cli('definitions', 'import', '-', '--dry-run', data=paused_import)
+        assert preview['issues'] == [] and not preview['applied']
+        applied = cli('definitions', 'import', '-', data=paused_import)
+        assert applied['applied'] and applied['issues'] == []
+        exported = cli('definitions', 'export')
+        assert exported['work'] == paused_import['work']
+        assert exported['schedules'] == [{**paused_import['schedules'][0], 'tags': []}]
+        replay = cli('definitions', 'import', '-', data=paused_import)
+        assert replay['work'][0]['action'] == replay['schedules'][0]['action'] == 'unchanged'
+        assert cli('schedules', 'show', 'operator.paused-import-timer', '--json')['status'] == 'PAUSED'
+        assert 'work disabled' in cli('schedules', 'run', 'operator.paused-import-timer', refused=True)
+        assert cli('runs', 'list') == []
+
         definition = {'type': 'workflow', 'input': {'params': {'task': 'release checklist ready'},
             'steps': [
                 {'id': 'produce', 'action': {'type': 'echo', 'input': {'text': {'$ref': '/params/task'}}}},

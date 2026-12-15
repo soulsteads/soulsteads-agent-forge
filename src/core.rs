@@ -1457,12 +1457,45 @@ impl Core {
         input: Option<Value>,
         tags: Option<Vec<String>>,
     ) -> Result<Value> {
+        self.schedule_tagged_with_pause(actor, name, id, cron, tz, input, tags, false)
+            .await
+    }
+
+    /// Read an owned definition for schedule validation. A paused schedule can
+    /// be retained without admitting its disabled work; dispatch still uses admitted().
+    pub(crate) fn schedule_definition_for_status(
+        &self,
+        actor: &str,
+        id: &str,
+        paused: bool,
+    ) -> Result<Value> {
+        if !paused {
+            return self.admitted(actor, id);
+        }
+        self.plugin_work_gate(id)?;
+        let mut work = self.work(actor, id)?;
+        self.permit(actor, "execute", work["definition"]["type"].as_str())?;
+        Ok(work["definition"].take())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn schedule_tagged_with_pause(
+        &self,
+        actor: &str,
+        name: &str,
+        id: &str,
+        cron: &str,
+        tz: &str,
+        input: Option<Value>,
+        tags: Option<Vec<String>>,
+        paused: bool,
+    ) -> Result<Value> {
         identifier(name)?;
         let tags = tags
             .map(|t| crate::schedule_edit::normalize_tags(&t))
             .transpose()?;
         self.permit(actor, "schedule", None)?;
-        let definition = self.admitted(actor, id)?;
+        let definition = self.schedule_definition_for_status(actor, id, paused)?;
         self.validate_definition(actor, &definition, "execute")?;
         if let Some(input) = &input {
             crate::flow_core::check_schedule_params_kind(&definition, input)?;
@@ -1472,6 +1505,12 @@ impl Core {
         let created = self
             .create_schedule(actor, name, id, cron, tz, input)
             .await?;
+        if paused {
+            // DBOS creates a native schedule active. Pause while still holding
+            // the name lock; disabled work is never temporarily enabled.
+            self.native()?.pause_schedule(&created).await?;
+            self.record(actor, "pause", &created, "")?;
+        }
         if let Some(tags) = tags {
             self.set_schedule_tags(&created, &tags)?;
         }
