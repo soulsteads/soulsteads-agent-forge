@@ -430,3 +430,19 @@ test("non-workflow saved work still exposes its complete definition JSON", async
   assert.ok(summaries.includes("Complete definition JSON"));
   assert.ok(walk(f.body).some((el) => el.tag === "pre" && el.textContent.includes("hello")));
 });
+
+test("a workflow draft survives leaving for the library and returning", async () => {
+  const f = page("mode=new"), opening = f.load();
+  reply(f.calls[0], "before"); await opening;
+  const draft = f.body.children.at(-1);
+  draft.value = "unsaved operator draft";
+  f.route.query.delete("mode");
+  const library = f.load();
+  reply(f.calls[1], "library"); await library;
+  assert.equal(f.byId("wf-create"), undefined, "Do not leave the draft mounted in the library");
+  f.route.query.set("mode", "new");
+  const back = f.load();
+  reply(f.calls[2], "after"); await back;
+  assert.equal(f.body.children.at(-1), draft);
+  assert.equal(draft.value, "unsaved operator draft");
+});
