@@ -303,12 +303,24 @@ impl Core {
             }
             let in_doc = work.iter().find(|w| w.id == s.work_id);
             let stored_work;
-            let definition = match in_doc {
-                Some(w) => &w.definition,
+            let (definition, work_enabled) = match in_doc {
+                Some(w) => {
+                    // An unchanged work item keeps the destination's enabled
+                    // state when the caller has not requested replacement.
+                    let unchanged = work_plan
+                        .iter()
+                        .any(|(planned, action)| planned.id == w.id && *action == "unchanged");
+                    let enabled = if s.enabled && w.enabled && unchanged {
+                        self.work(actor, &s.work_id)?["enabled"] == true
+                    } else {
+                        w.enabled
+                    };
+                    (&w.definition, enabled)
+                }
                 None => match self.work(actor, &s.work_id) {
                     Ok(w) => {
                         stored_work = w;
-                        &stored_work["definition"]
+                        (&stored_work["definition"], stored_work["enabled"] == true)
                     }
                     Err(_) => {
                         issues.push(format!(
@@ -327,15 +339,17 @@ impl Core {
                 ));
                 continue;
             }
-            if let Some(w) = in_doc {
-                // A schedule runs only enabled work: the document must leave it enabled.
-                if !w.enabled {
-                    issues.push(format!(
-                        "schedule {}: its work {} is disabled in this document",
-                        s.name, s.work_id
-                    ));
-                    continue;
-                }
+            if s.enabled && !work_enabled {
+                let location = if in_doc.is_some_and(|w| !w.enabled) {
+                    "this document"
+                } else {
+                    "the destination"
+                };
+                issues.push(format!(
+                    "schedule {}: its work {} is disabled in {location}",
+                    s.name, s.work_id
+                ));
+                continue;
             }
             let found = current
                 .as_array()
@@ -435,7 +449,7 @@ impl Core {
         for (s, action, edit) in &sched_plan {
             match *action {
                 "create" => {
-                    self.schedule_tagged(
+                    self.schedule_tagged_with_pause(
                         actor,
                         &s.name,
                         &s.work_id,
@@ -443,12 +457,9 @@ impl Core {
                         &s.tz,
                         s.params.clone(),
                         Some(s.tags.clone()),
+                        !s.enabled,
                     )
                     .await?;
-                    if !s.enabled {
-                        self.schedule_action(actor, &format!("{actor}.{}", s.name), "pause")
-                            .await?;
-                    }
                 }
                 "edit" => {
                     self.schedule_update(
