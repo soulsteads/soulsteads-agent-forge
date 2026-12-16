@@ -46,11 +46,11 @@ set `FORGE_DATABASE_URL` privately to a **dedicated, empty PostgreSQL database**
 Never use a production database for this example. Run:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/scripts/quickstart.sh | bash -s -- --empty-database
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash -s -- --empty-database
 ```
 
-You can [inspect the script](scripts/quickstart.sh) first, or run
-`bash scripts/quickstart.sh --empty-database` from a checkout.
+You can [inspect the script](install.sh) first, or run
+`bash install.sh --empty-database` from a checkout.
 
 The script verifies and downloads Forge v0.3.0, starts it on `127.0.0.1`,
 and runs the two-step example. No model, agent login, or other Soulsteads

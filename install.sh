@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 usage() {
   cat <<'EOF'
-Usage: bash quickstart.sh --empty-database [--port PORT] [--smoke]
+Usage: bash install.sh --empty-database [--port PORT] [--smoke]
 Set FORGE_DATABASE_URL privately to a dedicated empty PostgreSQL database first.
 This starts Forge on 127.0.0.1 and runs a no-model workflow. --smoke stops Forge
 after verification. A fresh private directory is kept for the log and state.
