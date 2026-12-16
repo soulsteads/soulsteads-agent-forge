@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+main() {
 # Start a standalone loopback Forge demo against your own empty PostgreSQL database.
 set +x
 set -euo pipefail
@@ -79,3 +80,6 @@ printf 'No-model workflow passed. Open %s and privately read actors.operator.tok
 if ((smoke)); then exit 0; fi
 printf 'Press Ctrl-C to stop Forge.\n'
 wait "$pid"
+}
+
+main "$@"

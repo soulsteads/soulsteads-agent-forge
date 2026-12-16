@@ -45,8 +45,8 @@ On Linux x86-64, with Bash, curl, jq, timeout, tar, and sha256sum installed,
 set `FORGE_DATABASE_URL` privately to a **dedicated, empty PostgreSQL database**.
 Never use a production database for this example. Run:
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash -s -- --empty-database
+```bash
+(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash -s -- --empty-database)
 ```
 
 You can [inspect the script](install.sh) first, or run
