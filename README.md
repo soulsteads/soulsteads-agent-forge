@@ -39,9 +39,30 @@ Prefer Docker or Podman? See the [container deployment guide](docs/containers.md
 For systemd setup or migration from `agent-forge`, see the
 [service installation guide](docs/operations.md#runner-probes-definitions-transfer-and-the-service-unit).
 
+### Start with one Bash script
+
+On Linux x86-64, with Bash, curl, jq, timeout, tar, and sha256sum installed,
+set `FORGE_DATABASE_URL` privately to a **dedicated, empty PostgreSQL database**.
+Never use a production database for this example. From a checkout, run:
+
+```sh
+bash scripts/quickstart.sh --empty-database
+```
+
+The script verifies and downloads Forge v0.3.0, starts it on `127.0.0.1`,
+and runs the two-step example. No model, agent login, or other Soulsteads
+product is needed. It prints the local dashboard URL and the private
+configuration path, not the operator token. Press Ctrl-C to stop Forge.
+Use `--smoke` to stop automatically after the example passes, or
+`FORGE_BINARY=/absolute/path/to/soulsteads-forge` to use an already installed
+compatible executable instead of the pinned download. Use a fresh database
+for each new quickstart directory. The script does not provision PostgreSQL.
+
+### Manual setup from source
+
 You need **Rust 1.97 or later**, a **C compiler**, an **empty, dedicated PostgreSQL database**, and `jq` for the token command below. See the [tested setup](docs/support.md#tested-preview-path) for what has been exercised.
 
-### 1. Install and start Forge
+#### 1. Install and start Forge
 
 From the root of this checkout, with the Cargo bin directory on your `PATH`:
 
@@ -64,7 +85,7 @@ export FORGE_HOME="$HOME/.local/share/agent-forge-example"
 FORGE_TOKEN=$(jq -er '.actors.operator.token' "$FORGE_HOME/config.json") && export FORGE_TOKEN
 ```
 
-### 2. Run a two-step workflow
+#### 2. Run a two-step workflow
 
 Use the included [release-readiness import bundle](examples/release-readiness/import.json). The first step echoes a parameter; the second reads that step's output and returns a report. From the root of the Git checkout or the unpacked Cargo source package, preview, import, and run it:
 
@@ -78,7 +99,7 @@ A successful run returns `Observed: example checklist ready`. Open **Runs** in t
 
 See [runnable examples](examples/README.md) for more, including a [Rust PR reviewer](examples/rust-pr-review/README.md) with structured findings and a changed-line citation check.
 
-### 3. Put it on a schedule
+#### 3. Put it on a schedule
 
 This schedule runs `release-readiness` every day at 09:00 UTC:
 
