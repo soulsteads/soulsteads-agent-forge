@@ -6,7 +6,7 @@ body.dashboard { display: grid; grid-template-columns: 15rem minmax(0, 1fr); min
 .app-brand { display: flex; align-items: center; gap: 10px; padding: 0 6px; }
 .app-brand h1 { font-size: 1.1rem; margin: 0; letter-spacing: -.03em; }
 .app-brand > div > span { color: #c7d2fe; font-size: .79rem; }
-.brand-mark { display: grid; place-items: center; border-radius: 12px; inline-size: 38px; block-size: 38px; flex: 0 0 38px; font-weight: 850; font-size: 1.3rem; background: #ffffff; color: #3730a3; box-shadow: 0 4px 12px rgb(0 0 0 / 18%); }
+.brand-mark { display: block; inline-size: 38px; block-size: 38px; flex: 0 0 38px; object-fit: contain; }
 .nav-group { margin-top: 23px; }
 .nav-group h2, .eyebrow { font-size: .72rem; line-height: 1.5; letter-spacing: .11em; text-transform: uppercase; font-weight: 750; color: var(--muted); }
 .app-sidebar .nav-group h2 { color: #b8c7e3; }
