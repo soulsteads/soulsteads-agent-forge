@@ -68,6 +68,7 @@ scripts/qualify_plugins.py
 scripts/qualify_recovery.py
 scripts/qualify_recovery_browser.py
 scripts/qualify_upgrade.py
+scripts/quickstart.sh
 scripts/release-notices/agent-client-protocol.LICENSE
 scripts/release-notices/dbos.LICENSE
 scripts/release-notices/jsonschema.LICENSE
