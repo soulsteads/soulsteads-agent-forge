@@ -3,11 +3,10 @@
 //! Preferred: a per-invocation cgroup v2 leaf under Forge's own (user-delegated)
 //! cgroup. Membership is inherited across fork/setsid/double-fork, `cgroup.kill`
 //! is atomic, and identity is the kernel's membership, never a pid number.
-//! Fallback ("scan"): Forge becomes a child subreaper and finds descendants by
-//! parent ancestry plus the `FORGE_INVOCATION_ID` environment marker. A process
-//! that scrubs its own environment, detaches (so it is reparented to Forge) and
-//! is not a descendant by ancestry can escape the fallback; that residual limit
-//! is documented. The cgroup mode has no such escape for processes Forge can see.
+//! Fallback ("scan"): Forge finds descendants by ancestry and the
+//! `FORGE_INVOCATION_ID` environment marker. Linux also uses a child subreaper.
+//! A detached process outside the ancestry tree can escape this fallback if its
+//! marker is unavailable. Cgroup mode relies on inherited kernel membership.
 use anyhow::{Context, Result};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -65,11 +64,16 @@ pub fn marker(invocation: &str) -> String {
     format!("FORGE_INVOCATION_ID={invocation}")
 }
 
+#[cfg(target_os = "linux")]
 fn cgroup_base() -> Option<PathBuf> {
     let raw = fs::read_to_string("/proc/self/cgroup").ok()?;
     let rel = raw.lines().find_map(|l| l.strip_prefix("0::"))?;
     let path = crate::settings::cgroup_root().join(rel.trim_start_matches('/'));
     path.is_dir().then_some(path)
+}
+#[cfg(not(target_os = "linux"))]
+fn cgroup_base() -> Option<PathBuf> {
+    None
 }
 fn leaf_name(invocation: &str) -> String {
     format!("forge-{invocation}")
@@ -85,6 +89,7 @@ pub struct Contained {
 }
 
 pub fn set_subreaper() -> Result<()> {
+    #[cfg(target_os = "linux")]
     if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
         return Err(std::io::Error::last_os_error()).context("subreaper containment unavailable");
     }
@@ -197,7 +202,8 @@ impl Drop for Contained {
 fn read_stat(pid: u32) -> Option<(u32, u64)> {
     read_stat_full(pid).map(|(_, p, t)| (p, t))
 }
-/// (state letter, ppid, start ticks)
+/// (state letter, ppid, platform-specific process start identifier)
+#[cfg(target_os = "linux")]
 fn read_stat_full(pid: u32) -> Option<(char, u32, u64)> {
     let raw = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let after = &raw[raw.rfind(')')? + 2..];
@@ -209,24 +215,158 @@ fn read_stat_full(pid: u32) -> Option<(char, u32, u64)> {
         fields.get(19)?.parse().ok()?,
     ))
 }
+#[cfg(target_os = "macos")]
+fn read_stat_full(pid: u32) -> Option<(char, u32, u64)> {
+    let mut buffer = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
+    let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // proc_pidinfo returns the amount copied into the correctly sized buffer.
+    if unsafe {
+        libc::proc_pidinfo(
+            pid as i32,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            buffer.as_mut_ptr().cast(),
+            size,
+        )
+    } != size
+    {
+        return None;
+    }
+    let info = unsafe { buffer.assume_init() };
+    let state = if info.pbi_status == libc::SZOMB {
+        'Z'
+    } else {
+        'R'
+    };
+    let start = info.pbi_start_tvsec.checked_mul(1_000_000)? + info.pbi_start_tvusec;
+    Some((state, info.pbi_ppid, start))
+}
+
 pub fn start_ticks(pid: u32) -> Option<u64> {
     read_stat(pid).map(|(_, t)| t)
 }
+
+#[cfg(test)]
+pub(crate) fn is_live(pid: u32) -> bool {
+    read_stat_full(pid).is_some_and(|(state, _, _)| state != 'Z')
+}
+#[cfg(target_os = "linux")]
 pub fn boot_id() -> String {
     fs::read_to_string("/proc/sys/kernel/random/boot_id")
         .unwrap_or_default()
         .trim()
         .to_owned()
 }
+#[cfg(target_os = "macos")]
+pub fn boot_id() -> String {
+    let mut bytes = [0; 64];
+    let mut size = bytes.len();
+    if unsafe {
+        libc::sysctlbyname(
+            c"kern.bootsessionuuid".as_ptr(),
+            bytes.as_mut_ptr().cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    } == 0
+    {
+        return String::from_utf8_lossy(&bytes[..size])
+            .trim_end_matches('\0')
+            .into();
+    }
+    String::new()
+}
+#[cfg(target_os = "linux")]
 fn has_marker(pid: u32, marker: &str) -> bool {
     fs::read(format!("/proc/{pid}/environ"))
         .map(|bytes| bytes.split(|b| *b == 0).any(|v| v == marker.as_bytes()))
         .unwrap_or(false)
 }
+#[cfg(target_os = "macos")]
+fn has_marker(pid: u32, marker: &str) -> bool {
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
+    let mut size = 0;
+    // Read the startup arguments and environment from the kernel. Some
+    // processes (including other users' processes) restrict this read.
+    if unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            3,
+            std::ptr::null_mut(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0
+        || size < size_of::<i32>()
+    {
+        return false;
+    }
+    let mut buffer = vec![0u8; size];
+    if unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            3,
+            buffer.as_mut_ptr().cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0
+    {
+        return false;
+    }
+    buffer.truncate(size);
+    let Some((count, payload)) = buffer.split_first_chunk::<4>() else {
+        return false;
+    };
+    let argc = i32::from_ne_bytes(*count);
+    if argc < 1 {
+        return false;
+    }
+    let Some(start) = payload.iter().position(|byte| *byte == 0) else {
+        return false;
+    };
+    let Some(first_arg) = payload[start..].iter().position(|byte| *byte != 0) else {
+        return false;
+    };
+    payload[start + first_arg..]
+        .split(|byte| *byte == 0)
+        .skip(argc as usize)
+        .take_while(|value| !value.is_empty())
+        .any(|value| value == marker.as_bytes())
+}
+
+#[cfg(target_os = "linux")]
 fn all_pids() -> Result<Vec<u32>> {
     Ok(fs::read_dir("/proc")?
         .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
         .collect())
+}
+#[cfg(target_os = "macos")]
+fn all_pids() -> Result<Vec<u32>> {
+    let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    anyhow::ensure!(
+        count > 0,
+        "could not enumerate processes for scan containment"
+    );
+    let mut pids = vec![0u32; count as usize + 64];
+    for _ in 0..4 {
+        let bytes = i32::try_from(pids.len() * size_of::<u32>())?;
+        let written = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+        anyhow::ensure!(
+            written > 0,
+            "could not enumerate processes for scan containment"
+        );
+        if (written as usize) < pids.len() {
+            pids.truncate(written as usize);
+            pids.retain(|pid| *pid != 0);
+            return Ok(pids);
+        }
+        pids.resize(pids.len() * 2, 0);
+    }
+    anyhow::bail!("process list grew during scan containment")
 }
 /// Descendants by ancestry from `root` plus marker-carrying processes.
 fn scan(invocation: &str, root: Option<u32>) -> Result<BTreeSet<u32>> {
@@ -274,12 +414,26 @@ fn cgroup_pids(path: &Path) -> Result<Vec<u32>> {
 }
 
 fn kill_pid(pid: i32, context: &'static str) -> Result<()> {
-    if unsafe { libc::kill(pid, libc::SIGKILL) } != 0
-        && std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
-    {
-        return Err(std::io::Error::last_os_error()).context(context);
+    if unsafe { libc::kill(pid, libc::SIGKILL) } == 0 {
+        return Ok(());
     }
-    Ok(())
+    let error = std::io::Error::last_os_error();
+    if error.raw_os_error() == Some(libc::ESRCH) {
+        return Ok(());
+    }
+    // Darwin reports EPERM for a group containing only an unreaped zombie.
+    // Confirm no live members before accepting the group's termination.
+    #[cfg(target_os = "macos")]
+    if pid < -1
+        && error.raw_os_error() == Some(libc::EPERM)
+        && !all_pids()?.into_iter().any(|member| {
+            (unsafe { libc::getpgid(member as i32) }) == -pid
+                && read_stat_full(member).is_some_and(|(state, _, _)| state != 'Z')
+        })
+    {
+        return Ok(());
+    }
+    Err(error).context(context)
 }
 
 /// Kill everything attributable to one invocation and prove no live members
@@ -311,11 +465,18 @@ fn terminate_invocation(
         }
         anyhow::bail!("contained cgroup termination could not be confirmed");
     }
+    // Snapshot ancestry before a group kill reparents surviving children.
+    #[cfg(target_os = "macos")]
+    let initial = scan(invocation, root)?;
     if let Some(root) = root {
         kill_pid(
             -(root as i32),
             "contained process group could not be killed",
         )?;
+    }
+    #[cfg(target_os = "macos")]
+    for pid in initial {
+        kill_pid(pid as i32, "contained process could not be killed")?;
     }
     for _ in 0..40 {
         let victims = scan(invocation, root)?;
@@ -408,8 +569,7 @@ pub fn reconcile_invocation(invocation: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{read_stat_full, reap_scan_victims, remove_leaf};
-    use std::time::{Duration, Instant};
+    use super::{reap_scan_victims, remove_leaf};
     use std::{os::unix::process::ExitStatusExt, process::Command};
 
     #[test]
@@ -419,14 +579,19 @@ mod tests {
         // Model a snapshot that found the root alive, followed by its exit
         // before the reap pass. Observe the zombie without consuming its status.
         child.kill().unwrap();
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while !read_stat_full(pid).is_some_and(|(state, _, _)| state == 'Z') {
-            if Instant::now() >= deadline {
-                let _ = child.wait();
-                panic!("direct child did not become waitable");
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
+        assert_eq!(
+            unsafe {
+                libc::waitid(
+                    libc::P_PID,
+                    pid,
+                    info.as_mut_ptr(),
+                    libc::WEXITED | libc::WNOWAIT,
+                )
+            },
+            0,
+            "direct child did not become waitable"
+        );
         reap_scan_victims([pid].into_iter().collect(), Some(pid));
         assert_eq!(
             child

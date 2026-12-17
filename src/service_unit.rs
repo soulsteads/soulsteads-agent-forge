@@ -83,6 +83,40 @@ fn defined_names(file: &Path) -> Result<Vec<String>> {
         .collect())
 }
 
+/// Read exactly the database variable used by the selected home.
+/// Values are literal and no shell is run.
+pub fn read_database_env(path: &Path, name: &str) -> Result<String> {
+    let raw = crate::safety::read_private(&std::path::absolute(path)?).map_err(|_| {
+        settings::ConfigError(
+            "database environment file must be an owner-private regular file".into(),
+        )
+    })?;
+    let text = std::str::from_utf8(&raw)
+        .map_err(|_| settings::ConfigError("database environment file must be UTF-8".into()))?;
+    let mut values = text.lines().filter_map(|line| {
+        let line = line.trim();
+        let (key, value) = line.split_once('=')?;
+        (key.trim() == name).then(|| value.trim())
+    });
+    let Some(value) = values.next().filter(|value| !value.is_empty()) else {
+        return settings::refuse(format!("the environment file does not define {name}"));
+    };
+    if values.next().is_some() || value.chars().any(char::is_control) {
+        return settings::refuse(format!(
+            "the environment file must define {name} once as a literal value"
+        ));
+    }
+    let value = value
+        .strip_prefix('"')
+        .and_then(|v| v.strip_suffix('"'))
+        .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
+        .unwrap_or(value);
+    if value.is_empty() {
+        return settings::refuse(format!("the environment file does not define {name}"));
+    }
+    Ok(value.into())
+}
+
 /// The unit text for `home`, or a refusal naming what is missing. `exe` is this binary.
 pub fn unit_text(
     settings: &Settings,
@@ -552,6 +586,200 @@ pub async fn run(
     }
 }
 
+/// Execute the local user's native service action.
+pub async fn run_local(
+    action: &str,
+    settings: &Settings,
+    policy: &Policy,
+    request: Request<'_>,
+) -> Result<Value> {
+    #[cfg(target_os = "macos")]
+    return run_launchd(action, settings, policy, request).await;
+    #[cfg(not(target_os = "macos"))]
+    run(
+        action,
+        settings,
+        policy,
+        request,
+        settings::systemd_user_dir(&settings::process_env)?,
+    )
+    .await
+}
+
+#[cfg(target_os = "macos")]
+async fn run_launchd(
+    action: &str,
+    settings: &Settings,
+    policy: &Policy,
+    request: Request<'_>,
+) -> Result<Value> {
+    use std::os::unix::fs::MetadataExt;
+
+    fn escape(value: &str) -> Result<String> {
+        if value
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}'))
+        {
+            return settings::refuse("service argument is not representable in a launchd plist");
+        }
+        Ok(value
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;"))
+    }
+    fn path_arg(path: &Path) -> Result<String> {
+        escape(
+            path.to_str()
+                .ok_or(settings::ConfigError("service paths must be UTF-8".into()))?,
+        )
+    }
+    async fn launchctl(args: &[&str]) -> Result<bool> {
+        let status = tokio::time::timeout(
+            MANAGER_TIMEOUT,
+            tokio::process::Command::new("/bin/launchctl")
+                .args(args)
+                .kill_on_drop(true)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status(),
+        )
+        .await??;
+        Ok(status.success())
+    }
+    let uid = unsafe { libc::geteuid() };
+    if uid == 0 {
+        return settings::refuse("run launchd service commands from the intended non-root account");
+    }
+    let name = unit_name(request.name)?;
+    let label = format!(
+        "org.soulsteads.{}",
+        name.trim_end_matches(settings::SERVICE_SUFFIX)
+    );
+    let unit = format!("{label}.plist");
+    let user = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or(settings::ConfigError(
+            "HOME must be an absolute path".into(),
+        ))?;
+    let dir = user.join("Library/LaunchAgents");
+    let path = dir.join(&unit);
+    let process_home = path_arg(&settings.paths.home)?;
+    let home_entry = format!("<key>WorkingDirectory</key><string>{process_home}</string>");
+    let domain = format!("gui/{uid}");
+    let target = format!("{domain}/{label}");
+    let marker = "<!-- Installed by Soulsteads Forge -->";
+    let name = path
+        .to_str()
+        .ok_or(settings::ConfigError("service path must be UTF-8".into()))?;
+    let installed_text = || -> Result<Option<String>> {
+        match std::fs::symlink_metadata(&path) {
+            Ok(_) => Ok(Some(String::from_utf8(crate::safety::read_private(
+                &path,
+            )?)?)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    };
+    match action {
+        "preview" | "install" => {
+            let mut file_arg = String::new();
+            if let Some(file) = request.env_file {
+                let variable = policy
+                    .database
+                    .url_env
+                    .as_deref()
+                    .unwrap_or(settings::ENV_DATABASE_URL);
+                read_database_env(file, variable)?;
+                let absolute = std::path::absolute(file)?;
+                file_arg = format!(
+                    "<string>--env-file</string><string>{}</string>",
+                    path_arg(&absolute)?
+                );
+            } else if !required_variables(settings, policy).is_empty() {
+                return settings::refuse(
+                    "pass --env-file with the private database variable, or set database.url in the private Forge config",
+                );
+            }
+            let exe = path_arg(&std::env::current_exe()?)?;
+            let host = settings.server.host;
+            let port = settings.server.port;
+            let text = format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+{marker}
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>{label}</string>
+  {home_entry}
+  <key>ProgramArguments</key>
+  <array><string>{exe}</string><string>--home</string><string>{process_home}</string><string>serve</string><string>--host</string><string>{host}</string><string>--port</string><string>{port}</string>{file_arg}</array>
+  <key>Umask</key><integer>63</integer>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+</dict>
+</plist>
+"#
+            );
+            if action == "preview" {
+                return Ok(json!({"unit":unit,"path":path,"text":text}));
+            }
+            match installed_text()? {
+                Some(existing) if existing != text => {
+                    return settings::refuse("refusing to replace an existing LaunchAgent");
+                }
+                Some(_) => (),
+                None => {
+                    std::fs::create_dir_all(&dir)?;
+                    let directory = crate::safety::directory(&dir)?;
+                    let info = directory.metadata()?;
+                    if info.uid() != uid || info.mode() & 0o022 != 0 {
+                        return settings::refuse(
+                            "LaunchAgents directory must be owned by this user and protected from other writers",
+                        );
+                    }
+                    crate::safety::write_new(&path, text.as_bytes())?;
+                }
+            }
+            let started = request.start
+                && (launchctl(&["print", &target]).await?
+                    || launchctl(&["bootstrap", &domain, name]).await?);
+            if request.start && !started {
+                return settings::refuse(
+                    "the LaunchAgent was installed but launchctl could not load it",
+                );
+            }
+            Ok(json!({"unit":unit,"path":path,"installed":true,"started":started}))
+        }
+        "status" => {
+            let text = installed_text()?;
+            let managed = text
+                .as_deref()
+                .is_some_and(|text| text.contains(marker) && text.contains(&home_entry));
+            let loaded = managed && launchctl(&["print", &target]).await?;
+            Ok(
+                json!({"unit":unit,"path":path,"installed":text.is_some(),"managed_by_agent_forge":managed,"loaded":loaded}),
+            )
+        }
+        "uninstall" => {
+            let Some(text) = installed_text()? else {
+                return Ok(json!({"unit":unit,"path":path,"installed":false,"removed":false}));
+            };
+            if !text.contains(marker) || !text.contains(&home_entry) {
+                return settings::refuse(
+                    "the LaunchAgent was not generated by Forge for this home",
+                );
+            }
+            if launchctl(&["print", &target]).await? && !launchctl(&["bootout", &target]).await? {
+                return settings::refuse("launchctl could not unload the LaunchAgent");
+            }
+            std::fs::remove_file(&path)?;
+            Ok(json!({"unit":unit,"path":path,"installed":false,"removed":true}))
+        }
+        _ => settings::refuse("service action must be preview, install, uninstall or status"),
+    }
+}
+
 impl crate::core::Core {
     /// The same operations through the service (API/MCP/dashboard); needs `configure`.
     pub async fn service(
@@ -576,7 +804,7 @@ impl crate::core::Core {
             .get()
             .ok_or(crate::core::Invalid("settings unavailable"))?;
         let env_file = env_file.map(PathBuf::from);
-        let result = run(
+        let result = run_local(
             action,
             settings,
             &self.policy,
@@ -585,7 +813,6 @@ impl crate::core::Core {
                 env_file: env_file.as_deref(),
                 start,
             },
-            settings::systemd_user_dir(&settings::process_env)?,
         )
         .await?;
         if action == "install" || action == "uninstall" {

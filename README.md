@@ -27,7 +27,7 @@ Use Forge when a job needs to run repeatedly and you want more than a scheduler 
 - **Inspect the outcome.** Follow a schedule occurrence to its run, read step output, and see where a failure or uncertain effect needs attention.
 - **Operate from the interface you prefer.** Use the local web dashboard or CLI, or integrate through the authenticated HTTP API, stdio MCP, or optional Streamable HTTP MCP. They use the same actor permissions.
 
-**Early preview.** Forge targets Linux, requires PostgreSQL, and listens on loopback only. The example below needs no model, provider key, harness, or plugin.
+**Early preview.** Forge runs on Linux and macOS, requires PostgreSQL, and listens on loopback only. The example below needs no model, provider key, harness, or plugin.
 
 [![Agent Forge Workflows view showing the two release-readiness steps, a daily schedule, and a successful run](docs/images/forge-dashboard.png)](docs/images/forge-dashboard.png)
 
@@ -36,7 +36,7 @@ Use Forge when a job needs to run repeatedly and you want more than a scheduler 
 ## Quick start
 
 Prefer Docker or Podman? See the [container deployment guide](docs/containers.md).
-For systemd setup or migration from `agent-forge`, see the
+For systemd, launchd or migration from `agent-forge`, see the
 [service installation guide](docs/operations.md#runner-probes-definitions-transfer-and-the-service-unit).
 
 You need **Rust 1.97 or later**, a **C compiler**, an **empty, dedicated PostgreSQL database**, and `jq` for the token command below. See the [tested setup](docs/support.md#tested-preview-path) for what has been exercised.

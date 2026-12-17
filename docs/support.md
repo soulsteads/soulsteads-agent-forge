@@ -4,7 +4,7 @@
 
 | What you are doing | What you need |
 | --- | --- |
-| Build `soulsteads-forge` | Linux, Rust 1.97 or later, and a C compiler |
+| Build `soulsteads-forge` | Linux or macOS, Rust 1.97 or later, and a C compiler |
 | Start a new home | An empty, dedicated PostgreSQL database for DBOS and a writable private home |
 | Back up or restore | `psql`, `pg_dump`, and `pg_restore` on `PATH`, matching the server's major version |
 | Run the documentation and source checks | Git and Python 3 |
@@ -16,6 +16,15 @@ The Forge home's SQLite file stores local admissions and effect records; it is n
 The exercised setup is Linux x86-64 with Rust/Cargo 1.100.0 and PostgreSQL 18. The no-model smoke builds and installs Forge, registers a deterministic two-step workflow, completes manual and due runs, compares CLI and MCP results, and checks that restart preserves history without duplicating those runs. Chromium is the browser used for optional dashboard readback. The declared Rust minimum, other platforms, and other browser families are not implied by those checks.
 
 The preview is not a production support commitment. Qualify your optional [harness](harness.md), [plugin](plugins.md), and model combinations before relying on them. Plugin executables are trusted code, and native harness permission modes are not a general sandbox. Do not assume an existing PostgreSQL home can be migrated: see [supported upgrades](recovery.md#supported-upgrades).
+
+On macOS, the no-model PostgreSQL smoke covers native start, manual and
+scheduled workflows, MCP readback, and restart. Forge uses process-group and
+ancestry/marker scanning on macOS. Cgroup v2 and bubblewrap require Linux.
+macOS can hide the environment of protected binaries, so a detached process
+outside the original group and ancestry whose marker is unreadable can escape
+scan cleanup. Use a Linux environment with cgroup containment if that guarantee
+is required. Use physical paths for private directories, such as
+`/private/tmp` in place of the macOS `/tmp` symlink.
 
 ## Verification
 
@@ -31,6 +40,9 @@ python3 scripts/check_notices.py --revision HEAD
 ```
 
 Set `TMPDIR` to a writable directory outside the source tree before running the Python tests. Git objects supply the paths, links and third-party notice checks. [Source snapshots](source-release.md) describes the export format. Tooling and tests are not part of the installed runtime.
+
+For the Rust fixtures on macOS, use a physical temporary directory and set
+`FORGE_TEST_PYTHON` to the absolute path to Python 3.11 or newer.
 
 ## Installed smoke test
 

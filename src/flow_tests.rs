@@ -252,8 +252,8 @@ fn plugin_recovery_uses_unresolved_effect_identity_to_kill_detached_tree() {
         .unwrap();
     let pid_file = home.path().join("plugin-recovery.pid");
     let invocation = crate::plugin::invocation_id(effect_key);
-    let mut child = std::process::Command::new("/bin/sh")
-        .args(["-c", "setsid sleep 60 & echo $! > \"$1\"; wait", "fixture"])
+    let mut child = std::process::Command::new("python3")
+        .args(["-c", "import pathlib, subprocess, sys; child = subprocess.Popen(['/bin/sleep', '60'], start_new_session=True); pathlib.Path(sys.argv[1]).write_text(str(child.pid)); child.wait()"])
         .arg(&pid_file)
         .env("FORGE_INVOCATION_ID", &invocation)
         .spawn()
