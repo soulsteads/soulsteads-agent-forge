@@ -81,6 +81,52 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+  macos-package:
+    name: Qualify macOS ARM64 package (PR only)
+    if: github.event_name == 'pull_request'
+    runs-on: macos-15
+    timeout-minutes: 55
+    permissions:
+      contents: read
+    env:
+      CARGO_BUILD_JOBS: "2"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Assert native Apple Silicon runner
+        run: test "$(uname -m)" = arm64
+      - name: Test macOS package validation offline
+        run: python3 -B -m unittest discover -s tests -p 'test_macos_package.py' -v
+      - name: Build native ARM64 executable and package notices
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/forge-target"
+          target=aarch64-apple-darwin
+          rustup toolchain install 1.100.0 --profile minimal --target "$target"
+          cargo +1.100.0 build --release --locked --target "$target" --bin soulsteads-forge
+          cargo +1.100.0 metadata --format-version 1 --locked --filter-platform "$target" > "$RUNNER_TEMP/cargo-metadata.json"
+          cargo +1.100.0 tree --color never --locked --target "$target" \
+            -e normal,build --prefix none --format '{p}' > "$RUNNER_TEMP/cargo-tree.txt"
+          name=soulsteads-agent-forge-macos-arm64
+          bundle="$RUNNER_TEMP/$name"
+          python3 -B scripts/package-macos-bundle.py --target "$target" \
+            "$CARGO_TARGET_DIR/$target/release/soulsteads-forge" \
+            "$RUNNER_TEMP/cargo-metadata.json" "$RUNNER_TEMP/cargo-tree.txt" "$bundle"
+          work=$(mktemp -d "$RUNNER_TEMP/forge-archive.XXXXXXXX")
+          cd "$work"
+          COPYFILE_DISABLE=1 tar -czf "$name.tar.gz" -C "$RUNNER_TEMP" "$name"
+          shasum -a 256 "$name.tar.gz" > SHA256SUMS
+          shasum -a 256 -c SHA256SUMS
+          mkdir unpacked
+          tar -xzf "$name.tar.gz" -C unpacked
+          installed="$work/unpacked/$name"
+          diff -qr "$bundle" "$installed"
+          mkdir -m 700 "$work/home"
+          HOME="$work/home" "$installed/soulsteads-forge" --version
+
   publish:
     name: Attach assets to the published release
     if: github.event_name == 'release' && github.event.action == 'published'
