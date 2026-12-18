@@ -22,6 +22,8 @@ body.dashboard { display: grid; grid-template-columns: 15rem minmax(0, 1fr); min
 #status { overflow-wrap: anywhere; }
 .connection-bar form + small { display: block; margin-top: 5px; }
 .connection-token input { width: min(13rem, 100%); }
+.connection-help { max-inline-size: 32rem; margin-block-end: 0; }
+.connection-help p { margin-block: 6px; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--ss-shadow); padding: clamp(16px, 2vw, 24px); margin: 16px 0; min-inline-size: 0; }
 .hint, .empty { color: var(--muted); }
 .empty { padding: 12px; border: 1px dashed var(--ss-border-strong); border-radius: 8px; background: #fbfcff; }

@@ -133,6 +133,7 @@ src/work_input.rs
 src/workflow_credentials.rs
 src/workflows.rs
 tests/admission_effects.rs
+tests/dashboard-onboarding-schedule.test.cjs
 tests/dashboard-overview.test.cjs
 tests/dashboard-plugins.test.cjs
 tests/dashboard-schedules.test.cjs
