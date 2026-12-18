@@ -663,6 +663,18 @@ def main():
         observed = wait(due['run_id'])
         assert observed['output']['output'] == expected
         save('due.json', {'occurrence': due, 'inspection': observed})
+        # Editing params must not invalidate the frozen context of the due tick.
+        edited = cli('schedules', 'edit', schedule, '--params', '-', data={'task': 'next report'})
+        assert edited['status'] == 'PAUSED' and edited['params'] == {'task': 'next report'}
+        assert edited['last_fired_at'] == paused['last_fired_at']
+        assert edited['changed'] == ['params']
+        retry = cli('schedules', 'edit', schedule, '--params', '-', data={'task': 'next report'})
+        assert retry['changed'] == [] and retry['revision'] == edited['revision']
+        history = cli('schedules', 'history', schedule, '--json')['occurrences']
+        kept = next(row for row in history if row['occurrence_id'] == due['occurrence_id'])
+        assert kept['run_id'] == due['run_id'] and kept['outcome'] == 'succeeded'
+        assert cli('runs', 'inspect', kept['run_id'])['output']['output'] == expected
+
         # Real MCP call against the running service; compare with the CLI/API records
         # created earlier in this smoke (identity, work, status and output, not output alone).
         mcp_due = mcp_read(due['run_id'])
