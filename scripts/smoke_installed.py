@@ -393,6 +393,16 @@ def main():
                 row.get_by_role('button', name='Resume schedule operator.studio-annual').click()
                 expect(row.get_by_role('button', name='Pause schedule operator.studio-annual')).to_be_enabled()
                 assert cli('schedules', 'show', 'operator.studio-annual', '--json')['status'] == 'ACTIVE'
+                for view, ready_selector in (
+                    ('overview', '#ov-upcoming'),
+                    ('queues', '.q-facts'),
+                    ('providers', '#pv-model-url'),
+                    ('settings', '#st-table'),
+                    ('operations', '#run-list'),
+                ):
+                    page.evaluate("(view) => { location.hash = '#/' + view; }", view)
+                    expect(page.locator(ready_selector).first).to_be_visible()
+                    assert page.evaluate('document.documentElement.scrollWidth === innerWidth'), f'{view} overflows on mobile'
                 page.set_viewport_size({'width': 1280, 'height': 720})
                 page.get_by_role('link', name='Workflows', exact=True).click()
                 page.locator('#wf-search').fill('no-match')
