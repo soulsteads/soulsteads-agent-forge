@@ -399,6 +399,7 @@ function builder() {
   const stepTypes = Object.keys(snapshot.types).filter((t) => !["agent", "harness"].includes(t));
   const works = snapshot.work.map((w) => w.id);
   const state = { steps: [] };
+  let validationGeneration = 0;
   const stepsBox = h("div", { id: "wf-steps" });
   const preview = h("pre", { id: "wf-preview" });
   const diag = h("div", { id: "wf-diag" });
@@ -406,6 +407,11 @@ function builder() {
   const params = h("textarea", { id: "wf-params", rows: 3, text: "{}" });
   const output = h("textarea", { id: "wf-output", rows: 2, placeholder: '{"summary":{"$ref":"/steps/LAST/output/text"}} — empty uses the last step output' });
   const raw = h("textarea", { id: "wf-raw", rows: 12, hidden: true });
+
+  function invalidateValidation() {
+    ++validationGeneration;
+    alertBox(diag, "");
+  }
 
   function definition() {
     const input = { params: JSON.parse(params.value || "{}"), steps: state.steps.map((s) => {
@@ -420,6 +426,7 @@ function builder() {
     return { type: "workflow", input };
   }
   function refresh() {
+    invalidateValidation();
     state.steps.forEach((s, i) => {
       s.label.textContent = "Step " + (i + 1);
       const earlier = state.steps.slice(0, i).map((x) => x.id.value.trim()).filter(Boolean);
@@ -433,7 +440,7 @@ function builder() {
   function addStep(init = {}) {
     const kind = h("select", { class: "step-kind", onchange: () => { if (!input.value.trim() || input.dataset.auto) { input.value = kind.value === "echo" ? '{"text":""}' : "{}"; input.dataset.auto = "1"; } refresh(); } },
       stepTypes.map((t) => h("option", { value: t, text: t === "workflow" ? "nested workflow" : t })), h("option", { value: "@work", text: "saved work (by ID)" }));
-    const work = h("select", { class: "step-work" }, works.map((w) => h("option", { value: w, text: w })));
+    const work = h("select", { class: "step-work", onchange: refresh }, works.map((w) => h("option", { value: w, text: w })));
     const input = h("textarea", { class: "step-input", rows: 2, oninput: () => { delete input.dataset.auto; refresh(); } });
     const s = { id: h("input", { class: "step-id", required: true, placeholder: "step id", oninput: refresh }), kind, work, input, needs: h("div", { class: "needs" }), label: h("strong") };
     s.id.value = init.id || "step" + (state.steps.length + 1);
@@ -463,6 +470,7 @@ function builder() {
     params.value = JSON.stringify(example.params || {});
     output.value = example.output === undefined ? "" : JSON.stringify(example.output);
     for (const st of example.steps) addStep(st);
+    refresh();
   }
   function fromRaw() {
     const d = JSON.parse(raw.value);
@@ -470,17 +478,28 @@ function builder() {
     load({ params: inp.params, output: inp.output, steps: inp.steps.map((s) => s.action.work_id ? { id: s.id, needs: s.needs, work_id: s.action.work_id, params: s.action.params } : { id: s.id, needs: s.needs, action: s.action.type, input: s.action.input }) });
   }
   params.addEventListener("input", refresh); output.addEventListener("input", refresh);
-  const submit = async (method) => guarded(diag, async () => {
-    const d = definition();
-    if (method === "validate") {
-      const r = await F.call("validate", { definition: d });
-      alertBox(diag, `Valid: ${r.steps.length} step(s) would be registered as written.`, "ok");
-    } else {
+  raw.addEventListener("input", invalidateValidation);
+  async function validate() {
+    invalidateValidation();
+    const generation = validationGeneration;
+    try {
+      const result = await F.call("validate", { definition: definition() });
+      if (generation === validationGeneration) {
+        alertBox(diag, `Valid: ${result.steps.length} step(s) would be registered as written.`, "ok");
+      }
+    } catch (e) {
+      if (generation === validationGeneration) alertBox(diag, e.message || String(e));
+    }
+  }
+  const create = () => {
+    invalidateValidation();
+    return guarded(diag, async () => {
+      const d = definition();
       if (!idInput.reportValidity()) return;
       const w = await F.call("register", { work_id: idInput.value, definition: d });
       go("#/workflows/" + encodeURIComponent(w.id));
-    }
-  });
+    });
+  };
   if (pluginDraft && stepTypes.includes(pluginDraft.type)) {
     addStep({ id: "step1", action: pluginDraft.type, input: pluginDraft.input });
     pluginDraft = null;
@@ -494,13 +513,13 @@ function builder() {
       h("button", { type: "button", id: "wf-add-step", text: "+ Add step", onclick: () => addStep() }),
       h("button", { type: "button", text: "Load example", onclick: () => load(EXAMPLE) }),
       h("button", { type: "button", text: "Edit as JSON", onclick: () => { raw.hidden = !raw.hidden; if (!raw.hidden) raw.value = preview.textContent; } }),
-      h("button", { type: "button", text: "Apply JSON to builder", onclick: () => guarded(diag, async () => fromRaw()) })),
+      h("button", { type: "button", text: "Apply JSON to builder", onclick: () => { invalidateValidation(); return guarded(diag, async () => fromRaw()); } })),
     raw,
     h("label", { class: "wide" }, "Output mapping JSON (optional)", output),
     h("details", {}, h("summary", { text: "Definition preview" }), preview),
     h("div", { class: "row-actions" },
-      h("button", { type: "button", id: "wf-validate", text: "Validate", onclick: () => submit("validate") }),
-      h("button", { type: "button", id: "wf-create", class: "primary", text: "Create workflow", onclick: () => submit("register") })),
+      h("button", { type: "button", id: "wf-validate", text: "Validate", onclick: validate }),
+      h("button", { type: "button", id: "wf-create", class: "primary", text: "Create workflow", onclick: create })),
     diag);
 }
 

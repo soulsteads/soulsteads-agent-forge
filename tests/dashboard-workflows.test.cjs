@@ -11,12 +11,16 @@ function section(start, end) {
   return asset.slice(from, to);
 }
 class Element {
-  constructor(tag) { this.tag = tag; this.children = []; this.textContent = ""; this.listeners = {}; this.attrs = {}; this.value = ""; }
+  constructor(tag) { this.tag = tag; this.children = []; this.textContent = ""; this.listeners = {}; this.attrs = {}; this.value = ""; this.dataset = {}; this.classList = { add() {}, remove() {} }; }
   setAttribute(name, value) { this.attrs[name] = value; if (name === "value") this.value = value; if (name === "disabled") this.disabled = true; }
   addEventListener(event, listener) { this.listeners[event] = listener; }
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; }
   querySelector(selector) { return walk(this).find((el) => `#${el.attrs.id}` === selector) || null; }
+  querySelectorAll(selector) {
+    assert.ok(["input", "input:checked"].includes(selector));
+    return walk(this).filter(el => el.tag === "input" && (selector === "input" || el.checked));
+  }
   reportValidity() { return Boolean(this.value); }
 }
 const walk = (el) => [el, ...el.children.filter((c) => c instanceof Element).flatMap(walk)];
@@ -49,6 +53,61 @@ function page(query = "", read, openingSnapshot = { version: "opening" }) {
     byId: (id) => walk(body).find((el) => el.attrs.id === id),
     error: () => diag.children[0]?.textContent || "" };
 }
+function builderFixture() {
+  const calls = [];
+  const context = vm.createContext({
+    Node: Element,
+    document: { createElement: (tag) => new Element(tag), createTextNode: (text) => Object.assign(new Element("text"), { textContent: text }) },
+    snapshot: { types: { echo: {} }, work: [] },
+    pluginDraft: null,
+    F: { call: (method, params) => {
+      assert.equal(method, "validate");
+      return new Promise((resolve, reject) => calls.push({ definition: params.definition, resolve, reject }));
+    } },
+  });
+  vm.runInContext(section("function h(", "const when =") + section("function alertBox(", "function go(") +
+    section("const EXAMPLE =", "async function workflowDetail("), context);
+  const body = context.builder();
+  return {
+    calls,
+    edit(text) {
+      const input = walk(body).find(el => el.className === "step-input");
+      input.value = text;
+      input.listeners.input();
+    },
+    validate: () => body.querySelector("#wf-validate").listeners.click(),
+    result: () => body.querySelector("#wf-diag").children[0]?.textContent || "",
+  };
+}
+
+test("editing the workflow clears validation, even while a request is in flight", async () => {
+  const f = builderFixture();
+  const check = f.validate();
+  f.calls[0].resolve({ steps: [{}] }); await check;
+  assert.match(f.result(), /^Valid:/);
+  f.edit('{"text":');
+  assert.equal(f.result(), "");
+  f.edit('{"text":"second draft"}');
+  const stale = f.validate();
+  f.edit('{"text":"third draft"}');
+  const latest = f.validate();
+  assert.equal(f.calls[2].definition.input.steps[0].action.input.text, "third draft");
+  f.calls[2].resolve({ steps: [{}, {}] }); await latest;
+  f.calls[1].resolve({ steps: [{}] }); await stale;
+  assert.match(f.result(), /^Valid: 2 /);
+});
+
+test("a stale validation failure cannot replace the current draft diagnostic", async () => {
+  const f = builderFixture();
+  const stale = f.validate();
+  f.edit('{"text":');
+  await f.validate();
+  const invalid = f.result();
+  assert.ok(invalid);
+  f.calls[0].reject(new Error("Old server validation failed")); await stale;
+  assert.equal(f.result(), invalid);
+});
+
 const reply = (call, version) => call.resolve({ version, work: [{ id: version, definition: { type: "workflow" } }], types: {} });
 
 test("current workflow list renders and retains its snapshot", async () => {
