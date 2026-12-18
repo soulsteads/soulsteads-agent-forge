@@ -38,6 +38,15 @@ struct Sched {
     enabled: bool,
 }
 
+fn validate_schedule_params(definition: &Value, params: Option<&Value>) -> Result<()> {
+    if let Some(input) = params {
+        crate::flow_core::check_schedule_params_kind(definition, input)?;
+        // Unlike params_reference, this does not write the invocation payload.
+        crate::flow_core::canonical_invocation_params(input)?;
+    }
+    Ok(())
+}
+
 fn parse(doc: &Value) -> Result<(Vec<Work>, Vec<Sched>)> {
     let o = doc
         .as_object()
@@ -292,14 +301,24 @@ impl Core {
                 issues.push(format!("schedule {}: {e}", s.name));
                 continue;
             }
-            let in_doc = work.iter().any(|w| w.id == s.work_id);
-            if !in_doc && self.work(actor, &s.work_id).is_err() {
-                issues.push(format!(
-                    "schedule {}: work {} is neither in this document nor registered",
-                    s.name, s.work_id
-                ));
-                continue;
-            }
+            let in_doc = work.iter().find(|w| w.id == s.work_id);
+            let stored_work;
+            let definition = match in_doc {
+                Some(w) => &w.definition,
+                None => match self.work(actor, &s.work_id) {
+                    Ok(w) => {
+                        stored_work = w;
+                        &stored_work["definition"]
+                    }
+                    Err(_) => {
+                        issues.push(format!(
+                            "schedule {}: work {} is neither in this document nor registered",
+                            s.name, s.work_id
+                        ));
+                        continue;
+                    }
+                },
+            };
             if let Err(e) = self.permit(actor, "schedule", None) {
                 issues.push(format!(
                     "schedule {}: {}",
@@ -308,7 +327,7 @@ impl Core {
                 ));
                 continue;
             }
-            if let Some(w) = work.iter().find(|w| w.id == s.work_id) {
+            if let Some(w) = in_doc {
                 // A schedule runs only enabled work: the document must leave it enabled.
                 if !w.enabled {
                     issues.push(format!(
@@ -323,8 +342,8 @@ impl Core {
                 .into_iter()
                 .flatten()
                 .find(|c| c["schedule_name"] == qualified.as_str());
-            match found {
-                None => sched_plan.push((s, "create", None)),
+            let plan = match found {
+                None => (s, "create", None),
                 Some(c) => {
                     let view = self.schedule_show(actor, &qualified, Some(1)).await?;
                     let (cron, _) = crate::core::schedule_timing(&s.cron, &s.tz)?;
@@ -339,16 +358,18 @@ impl Core {
                         && view["tags"] == json!(tags);
                     let enabled_now = c["status"] == "ACTIVE";
                     if same && (enabled_now == s.enabled || !replace) {
-                        sched_plan.push((s, "unchanged", None));
+                        (s, "unchanged", None)
                     } else if view["context"]["work_id"] != s.work_id.as_str() {
                         issues.push(format!(
                             "schedule {}: its work is fixed; use another schedule name",
                             s.name
                         ));
+                        continue;
                     } else if !replace {
                         issues.push(format!("schedule {}: collision, a different schedule already exists (use replace to edit it in place)", s.name));
+                        continue;
                     } else {
-                        sched_plan.push((
+                        (
                             s,
                             "edit",
                             Some(ScheduleEdit {
@@ -359,10 +380,17 @@ impl Core {
                                 params: Some(s.params.clone()),
                                 tags: Some(tags),
                             }),
-                        ));
+                        )
                     }
                 }
+            };
+            if plan.1 != "unchanged"
+                && let Err(error) = validate_schedule_params(definition, s.params.as_ref())
+            {
+                issues.push(format!("schedule {}: {error}", s.name));
+                continue;
             }
+            sched_plan.push(plan);
         }
         let report =
             |applied: bool,
@@ -440,5 +468,38 @@ impl Core {
             &format!("{} work, {} schedules", work_plan.len(), sched_plan.len()),
         )?;
         Ok(report(true, &issues, &work_plan, &sched_plan))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn schedule_import_checks_params_before_any_write() {
+        let echo = json!({"type":"echo","input":{"text":"fixture"}});
+        let workflow = json!({"type":"workflow","input":{"steps":[]}});
+        assert!(validate_schedule_params(&echo, None).is_ok());
+        assert!(validate_schedule_params(&echo, Some(&json!({}))).is_ok());
+        assert!(validate_schedule_params(&workflow, Some(&json!({"topic":"notebooks"}))).is_ok());
+        assert_eq!(
+            validate_schedule_params(&echo, Some(&json!({"topic":"notebooks"})))
+                .unwrap_err()
+                .to_string(),
+            "scheduled params require agent, workflow or harness work"
+        );
+        assert_eq!(
+            validate_schedule_params(&workflow, Some(&json!(["not an object"])))
+                .unwrap_err()
+                .to_string(),
+            "invocation params must be a JSON object"
+        );
+        let oversized = json!({"topic": "x".repeat(1024 * 1024)});
+        assert_eq!(
+            validate_schedule_params(&workflow, Some(&oversized))
+                .unwrap_err()
+                .to_string(),
+            "invocation params exceed 1 MiB"
+        );
     }
 }

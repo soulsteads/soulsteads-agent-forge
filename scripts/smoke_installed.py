@@ -631,6 +631,23 @@ def main():
         if recovery_mode:
             result.update(effect_recovery())
             return
+        # A schedule rejected during import must not leave its new work behind.
+        bad_import = {
+            'format': 'forge-definitions/v1',
+            'work': [{'id': 'reject-import', 'definition': {'type': 'echo', 'input': {'text': 'fixture'}}}],
+            'schedules': [{'name': 'reject-import-timer', 'work_id': 'reject-import',
+                           'cron': '0 12 * * *', 'tz': 'UTC', 'enabled': False,
+                           'params': {'unsupported': True}}],
+        }
+        for flags in [('--dry-run',), ()]:
+            cli('definitions', 'import', '-', *flags, data=bad_import, refused=True)
+            rejected = json.loads(commands[-1]['stdout'])
+            assert rejected['applied'] is False
+            assert rejected['issues'] == [
+                'schedule reject-import-timer: scheduled params require agent, workflow or harness work']
+            exported = cli('definitions', 'export')
+            assert exported['work'] == [] and exported['schedules'] == []
+
         definition = {'type': 'workflow', 'input': {'params': {'task': 'release checklist ready'},
             'steps': [
                 {'id': 'produce', 'action': {'type': 'echo', 'input': {'text': {'$ref': '/params/task'}}}},
