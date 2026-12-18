@@ -58,7 +58,7 @@ async function imported() {
 test("enabled extension links keep their route and label beside a decorative icon", () => {
   const links = new Element("ul"), navigation = new Element("div");
   const context = vm.createContext({
-    Node: Element, document: { createElement: tag => new Element(tag) },
+    Node: Element, document: { createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag) },
     $: id => id === "forge-plugin-links" ? links : navigation,
     parseHash: () => ({ view: "overview" }), markCurrentView() {},
     snapshot: { health: { installed_plugins: [
@@ -75,6 +75,7 @@ test("enabled extension links keep their route and label beside a decorative ico
   const [icon, label] = link.children;
   assert.equal(icon?.className, "nav-icon");
   assert.equal(icon.attrs["aria-hidden"], "true");
+  assert.equal(icon.children[0]?.tag, "svg");
   assert.equal(label.textContent, "Fixture & reports");
 });
 

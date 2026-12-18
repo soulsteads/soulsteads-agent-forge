@@ -1,5 +1,7 @@
 # Operating Forge
 
+**[Agent Forge](../README.md)**  /  [All guides](guide.md)
+
 Use this guide to configure the service and operate it from the dashboard, CLI, HTTP API, or MCP. For a complete first run with no optional integrations, follow the [quick start](../README.md#quick-start).
 
 ## Install and run
