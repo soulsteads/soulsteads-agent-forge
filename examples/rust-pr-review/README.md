@@ -1,5 +1,7 @@
 # Rust PR reviewer
 
+**[Agent Forge](../../README.md)**  /  [All guides](../../docs/guide.md)
+
 This workflow reviews the textual changes introduced by a specific pull request. It records the repository label, PR number, base, head, merge base and patch SHA-256, then sends the bounded patch to a configured model for one review pass. Forge validates the response schema and stores the result with the run. The separate citation check verifies that each finding quotes a line added or removed in the exact patch.
 
 The report covers concrete regressions such as incorrect error handling, panics, overflow, async and cancellation problems, unsafe invariants, and missing tests. It contains a summary, up to four prioritized findings (`P1`–`P3`), and review limitations. **No approval, comment, merge, checkout, build, or test is performed by this example.** An empty `findings` array means the model reported none, not that the PR is safe to merge. Citation verification proves the location and quote, not the model's interpretation.

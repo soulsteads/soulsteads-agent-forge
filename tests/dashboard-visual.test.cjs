@@ -15,6 +15,17 @@ test("dashboard header reuses the tab icon as decorative artwork", () => {
   assert.match(page, /<img class="brand-mark" src="\/assets\/favicon\.svg" width="38" height="38" alt="">/);
 });
 
+test("core navigation pairs every visible label with a distinct decorative vector", () => {
+  const links = [...page.matchAll(/<a [^>]*data-view="([^"]+)"[^>]*>(.*?)<\/a>/g)];
+  assert.ok(links.length >= 13);
+  const marks = new Set();
+  for (const [,view,body] of links) {
+    const path = /<svg class="nav-icon" aria-hidden="true"[^>]*><path d="([^"]+)"\/><\/svg><span>[^<]+<\/span>/.exec(body);
+    assert.ok(path && !marks.has(path[1]), view);
+    marks.add(path[1]);
+  }
+});
+
 function cssToken(css, name) {
   const match = css.match(new RegExp(`${name}:\\s*(#[0-9a-f]{6})`, "i"));
   assert.ok(match, `expected ${name} to be a six-digit hex token`);
@@ -34,13 +45,13 @@ function contrastRatio(first, second) {
 
 test("dashboard keeps a light operator workspace with visible keyboard focus", () => {
   for (const token of [
-    "--ss-canvas: #f5f7fb",
+    "--ss-canvas: #f3f5f7",
     "--ss-surface: #ffffff",
-    "--ss-ink: #14213a",
-    "--ss-muted: #4c5c75",
-    "--ss-border: #dbe4f0",
-    "--ss-primary: #4338ca",
-    "--ss-focus: #4338ca",
+    "--ss-ink: #152333",
+    "--ss-muted: #526274",
+    "--ss-border: #d8e0e8",
+    "--ss-primary: #146254",
+    "--ss-focus: #146254",
   ]) assert.match(base, new RegExp(token));
 
   assert.match(base, /color-scheme:\s*light/);
@@ -52,10 +63,10 @@ test("dashboard keeps a light operator workspace with visible keyboard focus", (
 
 test("sidebar keyboard focus has a light outline with at least 3:1 contrast", () => {
   const sidebarFocus = cssToken(base, "--ss-sidebar-focus");
-  assert.equal(cssToken(base, "--ss-focus"), "#4338ca", "light canvas focus remains indigo");
+  assert.equal(cssToken(base, "--ss-focus"), "#146254", "light canvas focus matches the primary action");
   assert.ok(
-    contrastRatio(sidebarFocus, "#14213a") >= 3,
-    `sidebar focus ${sidebarFocus} must contrast at least 3:1 against #14213a`,
+    contrastRatio(sidebarFocus, "#132131") >= 3,
+    `sidebar focus ${sidebarFocus} must contrast at least 3:1 against #132131`,
   );
   assert.match(
     ui,
@@ -71,6 +82,6 @@ test("dashboard asset contract preserves local styles and responsive navigation"
   assert.match(page, /<link rel="stylesheet" href="\/assets\/forge-base\.css">/);
   assert.match(page, /<link rel="stylesheet" href="\/assets\/forge-ui\.css">/);
   assert.doesNotMatch(page, /https?:\/\//);
-  assert.match(ui, /\.app-sidebar\s*\{[\s\S]*?background:\s*#14213a/);
+  assert.match(ui, /\.app-sidebar\s*\{[\s\S]*?background:\s*#132131/);
   assert.match(ui, /\.connection-bar\s*\{[\s\S]*?border-radius:\s*16px/);
 });

@@ -1,22 +1,13 @@
-<h1 align="center">
-  <img src="assets/banner.svg" alt="Soulsteads Agent Forge" width="880" />
-</h1>
+# Soulsteads Agent Forge
 
-<p align="center">
-  <strong>Run recurring workflows on your own machine. See exactly what happened.</strong>
-</p>
+![Agent Forge — Run it. Check the result.](assets/masthead.svg)
 
-<p align="center">
+**[Quick start](#quick-start) · [Workflow guide](docs/flows.md) · [Operations](docs/operations.md) · [Backup and recovery](docs/recovery.md) · [All guides](docs/guide.md)**
+
+<p>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License: Apache 2.0" /></a>
   <a href="docs/support.md#requirements"><img src="https://img.shields.io/badge/Rust-1.97%2B-informational?logo=rust" alt="Requires Rust 1.97 or later" /></a>
   <a href="docs/support.md#tested-preview-path"><img src="https://img.shields.io/badge/status-early%20preview-yellow" alt="Status: early preview" /></a>
-</p>
-
-<p align="center">
-  <a href="#quick-start">Quick start</a> ·
-  <a href="docs/flows.md">Workflow guide</a> ·
-  <a href="docs/operations.md">Operations</a> ·
-  <a href="docs/recovery.md">Backup and recovery</a>
 </p>
 
 ## Why Agent Forge?

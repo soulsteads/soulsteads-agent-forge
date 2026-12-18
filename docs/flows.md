@@ -1,5 +1,7 @@
 # Workflows and tool-using agents
 
+**[Agent Forge](../README.md)**  /  [All guides](guide.md)
+
 Choose a `workflow` when you can specify the steps and how data moves between them. Choose an `agent` when a configured model needs to decide which permitted tools to call. Both use immutable work definitions and can run on demand or on a native DBOS schedule. The dashboard, CLI, HTTP API, and MCP use the same actor policy.
 
 The actor needs access to the top-level work type and every nested work type it uses. New operator homes include `workflow` and `agent`, but never install or grant plugins automatically. Operators configure model aliases and trusted executables; a work definition cannot supply new endpoints, paths, credentials, actors, or tool permissions.

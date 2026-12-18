@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="164" viewBox="0 0 960 164" role="img" aria-labelledby="title">
+  <title id="title">Agent Forge — Run it. Check the result.</title>
+  <rect width="960" height="164" rx="20" fill="#132131"/>
+  <g fill="none" stroke="#ffc18e" opacity=".18">
+    <circle cx="843" cy="82" r="72"/><circle cx="843" cy="82" r="98"/><circle cx="843" cy="82" r="125"/>
+  </g>
+  <g font-family="system-ui, sans-serif">
+    <text x="42" y="57" fill="#ffc18e" font-size="21" letter-spacing="2" font-weight="650">SOULSTEADS   /   AGENT FORGE</text>
+    <text x="39" y="116" fill="white" font-size="42" font-weight="700" letter-spacing="-1">Run it. Check the result.</text>
+  </g>
+  <g transform="translate(787 26) scale(3.5)">
+  <rect x=".5" y=".5" width="31" height="31" rx="8" fill="#132131" stroke="#ffb47d"/>
+  <g transform="translate(4 4)" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M6.5 10V14Q6.5 17.5 10 17.5H14M12 6.5H18M15 3.5 18 6.5 15 9.5" stroke="#ffb47d"/>
+    <path d="M3 3H10V10H3ZM14 14H21V21H14Z" stroke="#ffffff"/>
+  </g>
+  </g>
+</svg>

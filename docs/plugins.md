@@ -1,5 +1,7 @@
 # Plugins
 
+**[Agent Forge](../README.md)**  /  [All guides](guide.md)
+
 Forge supports two kinds of executable plugin. Both speak JSON over stdio and run under the service's operating-system user. The [environment allowlist](#process-environment) limits inherited variables; it does not sandbox the executable. Install only code you trust.
 
 | Use | Choose |
