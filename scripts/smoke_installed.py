@@ -638,6 +638,16 @@ def main():
                     'text': 'Observed: ${/steps/produce/output/text}'}}}],
             'output': {'report': {'$ref': '/steps/consume/output/text'}}}}
         cli('work', 'register', 'report', '--definition', '-', data=definition)
+        distant_cron = f'0 {(time.gmtime().tm_hour + 4) % 24} * * *'
+        cli('schedules', 'create', 'smoke-refused-run', '--work-id', 'report',
+            '--cron', distant_cron, '--tz', 'UTC')
+        deleted = 'operator.smoke-refused-run'
+        cli('schedules', 'delete', deleted)
+        refusal = cli('schedules', 'run', deleted, '--json', refused=True)
+        assert refusal.strip() == 'schedule is deleted; its history stays readable, but it cannot be run'
+        assert commands[-1]['stdout'] == ''
+        assert cli('schedules', 'history', deleted, '--json')['occurrences'] == []
+        assert cli('runs', 'list') == []
         rid = cli('work', 'run', 'report', '--key', 'first-report')['run_id']
         manual = wait(rid)
         expected = {'report': 'Observed: release checklist ready'}
