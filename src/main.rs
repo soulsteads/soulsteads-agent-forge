@@ -11,7 +11,7 @@ use std::{net::IpAddr, path::PathBuf};
 #[command(
     name = "soulsteads-forge",
     version,
-    about = "Native Rust DBOS work execution"
+    about = "Run reliable agent workflows on your own machine, with visible runs and safe defaults. Start with `soulsteads-forge --help` or the guides at https://github.com/soulsteads/soulsteads-agent-forge/tree/main/docs."
 )]
 struct Cli {
     /// Forge home. Default: FORGE_HOME, then $XDG_DATA_HOME/forge, then ~/.local/share/forge.
