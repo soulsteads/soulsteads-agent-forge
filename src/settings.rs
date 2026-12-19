@@ -621,6 +621,33 @@ fn bounded<T: PartialOrd + std::fmt::Display + Copy>(
     Ok(value)
 }
 
+fn resolve_database_url(
+    db: &DatabaseConfig,
+    override_url: Option<&str>,
+    env: Env,
+) -> (Option<String>, String) {
+    let flag_or_env = override_url
+        .map(str::to_owned)
+        .or_else(|| env(ENV_DATABASE_URL));
+    if let Some(url) = flag_or_env.or_else(|| db.url.clone()) {
+        (Some(url), String::new())
+    } else if let Some(name) = &db.url_env {
+        (
+            env(name),
+            format!(
+                "database.url_env in config.json names {name}, which is not set in the environment"
+            ),
+        )
+    } else {
+        (
+            None,
+            format!(
+                "no PostgreSQL database configured: pass --database-url, set {ENV_DATABASE_URL}, or add database.url or database.url_env to {CONFIG_FILE} in the Forge home"
+            ),
+        )
+    }
+}
+
 impl Settings {
     /// Resolve everything for one home from flags, environment and its config.
     pub fn resolve(home: PathBuf, policy: &Policy, o: &Overrides, env: Env) -> Result<Self> {
@@ -634,24 +661,7 @@ impl Settings {
         {
             return refuse("database.url_env must be an environment variable name");
         }
-        let flag_or_env = o.database_url.clone().or_else(|| env(ENV_DATABASE_URL));
-        let (url, missing) = if let Some(url) = flag_or_env.or_else(|| db.url.clone()) {
-            (Some(url), String::new())
-        } else if let Some(name) = &db.url_env {
-            (
-                env(name),
-                format!(
-                    "database.url_env in config.json names {name}, which is not set in the environment"
-                ),
-            )
-        } else {
-            (
-                None,
-                format!(
-                    "no PostgreSQL database configured: pass --database-url, set {ENV_DATABASE_URL}, or add database.url or database.url_env to {CONFIG_FILE} in the Forge home"
-                ),
-            )
-        };
+        let (url, missing) = resolve_database_url(db, o.database_url.as_deref(), env);
         let database = Database {
             url,
             missing,
@@ -891,6 +901,21 @@ impl Settings {
         }));
         rows
     }
+    /// Check only database URL source resolution with the same startup flag and environment.
+    /// This does not probe the target or establish that a future restart will succeed.
+    pub(crate) fn pending_database_source_error(
+        &self,
+        policy: &Policy,
+        env: Env,
+    ) -> Option<String> {
+        // The active CLI flag still wins over the edited policy with the same invocation.
+        if self.sources.contains(&("database.url", "flag")) {
+            return None;
+        }
+        let (url, missing) = resolve_database_url(&policy.database, None, env);
+        url.is_none().then_some(missing)
+    }
+
     /// The DBOS runtime identity bound to the policy's home and this database.
     pub fn runtime_config(&self, policy: &Policy) -> Result<crate::dbos::RuntimeConfig> {
         let id = &policy.home_id;
@@ -1029,6 +1054,47 @@ mod tests {
             Path::new("/u/.local/share/forge")
         );
         assert!(resolve_home(None, &env_of(&[])).is_err());
+    }
+
+    #[test]
+    fn pending_database_source_considers_startup_override_precedence() {
+        let loaded = policy(r#","database":{"url_env":"QA_DB_PRESENT"}"#);
+        let pending = policy(r#","database":{"url_env":"QA_DB_MISSING"}"#);
+        let present = env_of(&[("QA_DB_PRESENT", "fixture-value")]);
+        let runtime = Settings::resolve(
+            PathBuf::from("/h"),
+            &loaded,
+            &Overrides::default(),
+            &present,
+        )
+        .unwrap();
+        let failure = runtime
+            .pending_database_source_error(&pending, &present)
+            .unwrap();
+        assert!(failure.contains("QA_DB_MISSING") && !failure.contains("fixture-value"));
+        assert_eq!(
+            runtime.pending_database_source_error(
+                &pending,
+                &env_of(&[("QA_DB_MISSING", "fixture-value"),])
+            ),
+            None
+        );
+        assert_eq!(
+            runtime.pending_database_source_error(
+                &pending,
+                &env_of(&[(ENV_DATABASE_URL, "fixture-value"),])
+            ),
+            None
+        );
+        let flag = Overrides {
+            database_url: Some("fixture-value".into()),
+            ..Default::default()
+        };
+        let runtime = Settings::resolve(PathBuf::from("/h"), &loaded, &flag, &present).unwrap();
+        assert_eq!(
+            runtime.pending_database_source_error(&pending, &|_| None),
+            None
+        );
     }
 
     #[test]
