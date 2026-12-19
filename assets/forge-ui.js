@@ -683,8 +683,17 @@ function runTable(runs) {
 }
 
 async function runList(query) {
-  const body = $("runs-body");
-  snapshot = snapshot || (await F.call("snapshot"));
+  const body = $("runs-body"), diag = $("runs-alert");
+  const generation = routeGeneration, filters = query.toString();
+  const showing = () => {
+    const route = parseHash();
+    return generation === routeGeneration && route.view === "runs" && !route.id && route.query.toString() === filters;
+  };
+  let nextSnapshot;
+  try { nextSnapshot = snapshot || (await F.call("snapshot")); }
+  catch (error) { if (showing()) throw error; return; }
+  if (!showing()) return;
+  snapshot = nextSnapshot;
   const requestedWork = query.get("work") || "";
   const workIds = new Set(snapshot.work.map((w) => w.id));
   if (requestedWork) workIds.add(requestedWork);
@@ -693,27 +702,54 @@ async function runList(query) {
   const limit = h("input", { name: "limit", type: "number", min: 1, max: 100, value: query.get("limit") || 25 });
   work.value = requestedWork; status.value = query.get("status") || "";
   const results = h("div", { id: "runs-results" });
-  const more = h("div");
+  const moreButton = h("button", { type: "button", id: "runs-more", hidden: true, "aria-disabled": "false",
+    text: "Older runs", onclick: () => { if (nextBefore) return page(nextBefore); } });
+  const more = h("div", {}, moreButton);
   const form = h("form", { id: "runs-filter", onsubmit: (e) => { e.preventDefault(); const q = new URLSearchParams(); if (work.value) q.set("work", work.value); if (status.value) q.set("status", status.value); if (limit.value) q.set("limit", limit.value); go("#/runs?" + q); } },
     h("label", {}, "Work", work), h("label", {}, "Status", status), h("label", {}, "Limit", limit), h("button", { text: "Search" }));
   body.replaceChildren(h("h2", { text: "Runs" }), h("p", { text: "Newest first. Choose a run to see each step's state, output and the reason for any failure." }), form, results, more);
   const params = { limit: Number(limit.value) || 25 };
   if (work.value) params.work_id = work.value;
   if (status.value) params.status = status.value;
-  const all = [];
-  let unreadableRecovery = false;
-  const page = async (before) => guarded($("runs-alert"), async () => {
-    const r = await F.call("runs", before ? { ...params, before } : params);
-    all.push(...r.runs);
-    const recovery = params.status === "RECOVERY_REQUIRED";
-    unreadableRecovery ||= recovery && r.unreadable > 0;
-    const note = recovery && (r.coverage !== "complete" || unreadableRecovery)
-      ? r.coverage === "unavailable" ? "This recovery page is unavailable." : "Recovery information is incomplete. More runs may need reconciliation."
-      : "";
-    results.replaceChildren(h("p", { class: "hint", text: `${all.length} run(s) shown · checked ${r.scanned} ${recovery ? "recovery candidates" : "admissions"} in this page` }),
-      note ? h("p", { class: "hint", text: note }) : "", all.length || !note ? runTable(all) : "");
-    more.replaceChildren(r.next_before ? h("button", { type: "button", id: "runs-more", text: "Older runs", onclick: () => page(r.next_before) }) : "");
-  });
+  const all = [], seenRuns = new Set(), seenCursors = new Set();
+  let nextBefore = null, paging = false, unreadableRecovery = false;
+  async function page(before) {
+    if (!showing() || paging || (before && seenCursors.has(before))) return;
+    paging = true;
+    if (before) {
+      // Keep the same button focused. A native disabled button can drop focus.
+      moreButton.setAttribute("aria-disabled", "true");
+      moreButton.textContent = "Loading older runs…";
+    }
+    alertBox(diag, "");
+    try {
+      const r = await F.call("runs", before ? { ...params, before } : params);
+      if (!showing()) return;
+      if (before) seenCursors.add(before);
+      for (const run of r.runs) {
+        if (seenRuns.has(run.run_id)) continue;
+        seenRuns.add(run.run_id);
+        all.push(run);
+      }
+      nextBefore = r.next_before && !seenCursors.has(r.next_before) ? r.next_before : null;
+      const recovery = params.status === "RECOVERY_REQUIRED";
+      unreadableRecovery ||= recovery && r.unreadable > 0;
+      const note = recovery && (r.coverage !== "complete" || unreadableRecovery)
+        ? r.coverage === "unavailable" ? "This recovery page is unavailable." : "Recovery information is incomplete. More runs may need reconciliation."
+        : "";
+      const summary = h("p", { class: "hint", tabindex: "-1", text: `${all.length} run(s) shown · checked ${r.scanned} ${recovery ? "recovery candidates" : "admissions"} in this page` });
+      results.replaceChildren(summary, note ? h("p", { class: "hint", text: note }) : "", all.length || !note ? runTable(all) : "");
+      const focusSummary = !nextBefore && document.activeElement === moreButton;
+      moreButton.hidden = !nextBefore;
+      if (focusSummary) summary.focus();
+    } catch (error) {
+      if (showing()) alertBox(diag, error.message || String(error));
+    } finally {
+      paging = false;
+      moreButton.setAttribute("aria-disabled", "false");
+      moreButton.textContent = "Older runs";
+    }
+  }
   await page();
 }
 
