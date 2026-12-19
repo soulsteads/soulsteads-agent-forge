@@ -39,6 +39,7 @@ examples/release-readiness/import.json
 examples/rust-pr-review/README.md
 examples/rust-pr-review/import.json
 examples/rust-pr-review/review_packet.py
+install.sh
 public-source.allowlist
 public-source.exclusions.json
 scripts/build-deb.sh
@@ -62,8 +63,8 @@ scripts/qualify_harness_denial.py
 scripts/qualify_home_native_forge.py
 scripts/qualify_m3.py
 scripts/qualify_mcp.py
-scripts/qualify_network.py
 scripts/qualify_native_harness.py
+scripts/qualify_network.py
 scripts/qualify_plugins.py
 scripts/qualify_recovery.py
 scripts/qualify_recovery_browser.py
