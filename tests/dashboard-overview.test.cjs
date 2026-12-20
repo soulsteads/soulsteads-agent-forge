@@ -306,3 +306,17 @@ test("a current poll failure stays silent and does not rearm", async () => {
   assert.deepEqual(f.snapshot(), before);
   assert.deepEqual(f.timers(), []);
 });
+
+test("an empty upcoming work card offers a primary action to create a schedule", async () => {
+  const f = offlinePage(), opened = f.navigate("#/overview");
+  const data = sample("empty", 1, 0);
+  data.overview.upcoming = [];
+  respond(f, 0, data);
+  await opened;
+  const empty = f.$("ov-upcoming-empty");
+  assert.equal(empty.findAll(node => node.localName === "h4")[0].textContent, "No active schedules");
+  const action = empty.findAll(node => node.localName === "a")[0];
+  assert.equal(action.textContent, "Create schedule");
+  assert.equal(action.attributes.href, "#/schedules?create=1");
+  assert.match(action.className, /primary/);
+});

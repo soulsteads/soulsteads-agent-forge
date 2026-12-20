@@ -189,6 +189,8 @@ async function pluginPage(pluginId, page) {
 }
 const ALERT_IDS = { runs: "runs-alert", schedules: "sc-alert", queues: "q-alert", plugins: "pl-alert", x: "x-alert", workflows: "wf-alert" };
 let routeGeneration = 0;
+let onScheduleCreateRoute = false;
+let pendingScheduleEntryFocus = null;
 let stepPayloadObserver;
 const alertFor = (view) => $(ALERT_IDS[view] || view + "-alert");
 async function route() {
@@ -198,6 +200,11 @@ async function route() {
   const r = parseHash();
   show(r.view);
   const connected = F.connected();
+  const scheduleCreate = connected && r.view === "schedules" && !r.id && r.query.get("create") === "1";
+  if (scheduleCreate !== onScheduleCreateRoute) {
+    onScheduleCreateRoute = scheduleCreate;
+    pendingScheduleEntryFocus = scheduleCreate ? document.activeElement || document.body : null;
+  }
   if (!connected || r.view !== "runs" || !r.id) stepPayloadObserver?.disconnect();
   if (!connected) {
     const target = alertFor(r.view);
@@ -1400,6 +1407,12 @@ async function scheduleList(query, preserveDraft = false) {
   }
   draftFocus?.focus({ preventScroll: true });
   displayedScheduleQuery = requestedQuery;
+  if (pendingScheduleEntryFocus) {
+    const openingFocus = pendingScheduleEntryFocus;
+    pendingScheduleEntryFocus = null;
+    // A delayed read must not move focus after the operator has moved on.
+    if (active === openingFocus || active === document.body) ($("sc-name") || form).focus();
+  }
 }
 
 function scheduleTimingPreview(cron, tz, target, count) {

@@ -111,7 +111,10 @@ async function overview({ fromRoute = true, silent = false } = {}) {
     ? table(["Next due", "Schedule", "Work", "Cron · zone"], o.upcoming.map((u) => h("tr", {},
       td(U.iso(u.next_run)), td(h("a", { href: "#/schedules/" + encodeURIComponent(u.schedule_name), text: u.schedule_name })),
       td(u.work_id), td(h("code", { text: u.schedule }), " ", h("small", { text: u.cron_timezone || "UTC" })))), { id: "ov-upcoming" })
-    : h("p", { class: "empty", id: "ov-upcoming-empty", text: "No active schedules. Create one in Schedules." });
+    : h("div", { class: "empty", id: "ov-upcoming-empty" },
+      h("h4", { text: "No active schedules" }),
+      h("p", { text: "Choose enabled work and set when it should run." }),
+      h("a", { class: "action-link primary", href: "#/schedules?create=1", text: "Create schedule" }));
   body.replaceChildren(
     h("div", { class: "row-actions" }, h("h2", { text: "Overview" }), refreshButton(() => guarded($("overview-alert"), () => overview({ fromRoute: false })))),
     attentionCard(approvals, o.recovery),
