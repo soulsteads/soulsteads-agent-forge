@@ -47,6 +47,7 @@ public-source.allowlist
 public-source.exclusions.json
 scripts/build-deb.sh
 scripts/build-linux-bundle.sh
+scripts/build-release-bundle.sh
 scripts/check_agent_schedule_rejection.py
 scripts/check_notices.py
 scripts/check_public_source.py
@@ -72,12 +73,14 @@ scripts/qualify_plugins.py
 scripts/qualify_recovery.py
 scripts/qualify_recovery_browser.py
 scripts/qualify_upgrade.py
+scripts/release-manifest.py
 scripts/release-notices/agent-client-protocol.LICENSE
 scripts/release-notices/dbos.LICENSE
 scripts/release-notices/jsonschema.LICENSE
 scripts/release-notices/simd.LICENSE
 scripts/release-notices/upstream.json
 scripts/smoke-container.sh
+scripts/smoke-release-postgres.sh
 scripts/smoke_installed.py
 scripts/smoke_quickstart_guard.py
 skills/forge-operations/SKILL.md

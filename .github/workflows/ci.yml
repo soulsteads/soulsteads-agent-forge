@@ -62,8 +62,9 @@ jobs:
           prefix-key: forge-installed-ci-v1
           env-vars: CARGO CC CFLAGS CXX CMAKE RUST ImageOS
           cache-bin: 'false'
+          cache-workspace-crates: 'false'
           workspaces: . -> ${{ steps.cargo-target.outputs.directory }}
-          save-if: ${{ ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
+          save-if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
       - name: Locked static checks
         run: |
           cargo +1.100.0 fmt --all -- --check
