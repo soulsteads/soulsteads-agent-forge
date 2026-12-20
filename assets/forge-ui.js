@@ -905,8 +905,9 @@ function checkpointTime(step) {
 }
 
 function runStepsTable(run, previousSteps) {
-  const authored = new Map((run.definition?.input?.steps || []).map((step) => [step.id, step.action]));
   const workflow = run.workflow;
+  const authoredSteps = workflow && run.definition_matches_run === true ? run.definition?.input?.steps : null;
+  const authored = Array.isArray(authoredSteps) ? new Map(authoredSteps.map((step) => [step.id, step.action])) : null;
   const steps = workflow ? workflow.steps : run.steps;
   const previousGroups = new Map(Array.from(previousSteps?.querySelectorAll("tbody") || [], (group) => [group.dataset.stepId, group]));
   return h("table", { id: "run-steps" },
@@ -918,7 +919,7 @@ function runStepsTable(run, previousSteps) {
       const nameId = "run-step-name-" + index;
       const key = String(workflow ? step.id : step.function_id);
       const previous = previousGroups.get(key);
-      const action = authored.get(step.id);
+      const action = authored?.get(step.id);
       const input = action?.input ?? action?.params;
       const failed = workflow ? step.state === "failed" : Boolean(step.error);
       const output = failed
@@ -980,6 +981,9 @@ async function runDetail(id) {
   const refreshRun = h("button", { type: "button", id: "run-refresh", text: "Refresh", onclick: () => runDetail(id) });
   const retryDiag = run.actions.retry ? h("div", { id: "run-retry-diag" }) : null;
   const wf = run.workflow;
+  const workflowInputsNotice = !(wf || run.type === "workflow") ? ""
+    : run.definition_matches_run !== true ? "Historical authored inputs are unavailable. Forge could not verify the workflow definition used by this run."
+    : run.definition?.summary === true ? "The authored inputs exceed this view’s preview limit." : "";
   const header = h("div", { class: "card run-head", id: "run-head", "data-run-id": id },
     h("h2", {}, "Run ", h("code", { text: shortId })),
     h("div", { class: "run-meta" }, chip(run.status), h("a", { href: (run.type === "workflow" ? "#/workflows/" : "#/runs?work=") + encodeURIComponent(run.work_id), text: run.work_id }),
@@ -1018,8 +1022,7 @@ async function runDetail(id) {
     h("h3", { text: "Steps" }),
     h("p", { class: "hint run-checkpoint-coverage", id: "run-checkpoint-coverage",
       text: "Checkpoint time uses recorded start and end timestamps and may omit waits. A dash means timing is unavailable. Per-step attempt counts are unavailable." }),
-    ...(wf && run.definition?.summary === true ? [h("p", { class: "hint" }, "For authored inputs, open the ",
-      h("a", { href: "#/workflows/" + encodeURIComponent(run.work_id), text: "workflow definition" }), ".")] : []),
+    ...(workflowInputsNotice ? [h("p", { class: "hint", text: workflowInputsNotice })] : []),
     stepsRegion,
     h("h3", { text: "Final output" }), finalOutput === null || finalOutput === undefined ? h("p", { class: "empty", text: ACTIVE.includes(run.status) ? "Not finished yet." : "No published output." }) : pre(finalOutput, { role: "region", "aria-label": "Final output", tabindex: "0" }),
     h("details", {}, h("summary", { text: "Parameters" }), pre(run.params)),
@@ -1883,13 +1886,13 @@ function queueCard(q, diag, reload) {
   const out = h("div", { class: "card q-card", id: "q-" + q.key, "data-saturated": cap.saturated === null ? "unknown" : String(!!cap.saturated) },
     h("h3", {}, "Queue ", h("code", { text: q.key }), " ", cap.saturated === true ? chip("SATURATED") : "", h("small", { text: "  " + q.name })),
     h("p", { class: "q-summary", text: q.summary }),
-    h("table", { class: "q-facts" }, h("tbody", {},
+    scrollTable("Queue details", h("table", { class: "q-facts" }, h("tbody", {},
       [["Slots", cap.slots == null ? `${cap.running} running · no global limit` : cap.free == null ? `at least ${cap.running} of ${cap.slots} running · free slots unknown: native scan incomplete (${cap.kind})` : `${q.counts.complete ? "" : "at least "}${cap.running} of ${cap.slots} running · ${cap.free} free (${cap.kind})`],
        ["Waiting", `${q.counts.waiting} waiting · ${q.counts.delayed} delayed` + (q.counts.complete ? "" : ` (at least; first ${q.counts.scan_limit} records read)`)],
        ["Outside your scope", `${q.counts.outside_your_scope.running} running · ${q.counts.outside_your_scope.waiting} waiting (counted, not identified)`],
        ["Native policy", policyText(q)],
        ["Home policy", q.home_policy ? JSON.stringify(q.home_policy) : "DBOS-owned"],
-       ["Role", q.role]].map(([k, v]) => h("tr", {}, h("th", { text: k }), h("td", { text: v }))))));
+       ["Role", q.role]].map(([k, v]) => h("tr", {}, h("th", { text: k }), h("td", { text: v })))))));
   if (q.key === "internal") return out;
   out.append(h("h4", { text: "Running — yours" }), running.length ? scrollTable(q.key + " queue running", h("table", { class: "q-running" },
     h("thead", {}, h("tr", {}, ["Run", "Work", "Params", "Started", "Doing", ""].map((t) => h("th", { text: t })))),

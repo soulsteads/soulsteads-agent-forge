@@ -54,6 +54,8 @@ def main():
         fixture = Path(__file__).resolve().parents[1] / 'tests/fixtures/demo-plugin'
         shutil.copytree(fixture, plugin_source)
         config['actors']['operator']['types'].append('plugin.demo-fixture')
+        config['runners']['browser-layout-runner'] = {
+            'adapter': 'acp', 'executable': shutil.which('true'), 'args': ['acp']}
     if recovery_mode or studio_mode:
         observer_token = secrets.token_hex(32)
         config['actors']['observer'] = {'token': observer_token, 'capabilities': ['read'], 'types': []}
@@ -640,7 +642,42 @@ def main():
                     text.selectNodeContents(node.querySelector(selector));
                     return text.getClientRects().length === 1;
                 })"""), 'log type wraps at 320 px'
+                with page.expect_response(is_method('snapshot')):
+                    page.locator('#refresh').click()
+                for width in (320, 390, 768):
+                    page.set_viewport_size({'width': width, 'height': 850})
+                    for view, ready_selector in (
+                        ('overview', '#ov-health tr[data-runner="browser-layout-runner"]'),
+                        ('queues', '.q-facts'),
+                        ('providers', '#pv-model-url'),
+                        ('settings', '#st-table'),
+                        ('operations', '#run-list'),
+                    ):
+                        page.evaluate("(view) => { location.hash = '#/' + view; }", view)
+                        expect(page.locator(ready_selector).first).to_be_visible()
+                        if view == 'operations':
+                            expect(page.locator('#run-list')).to_contain_text(run_id)
+                            runner_row = page.locator('#runners tr').filter(has_text='browser-layout-runner')
+                            work_row = page.locator('#works tr').filter(has_text=work_id)
+                            for cell in (
+                                *(page.locator('#runner-panel').get_by_role('columnheader', name=name, exact=True)
+                                  for name in ('Adapter', 'Permission', 'Available')),
+                                runner_row.get_by_role('cell', name='acp', exact=True),
+                                page.get_by_role('columnheader', name='Enabled', exact=True),
+                                work_row.get_by_role('cell', name='workflow', exact=True),
+                            ):
+                                expect(cell).to_be_visible()
+                                lines = cell.evaluate('''cell => {
+                                    const range = document.createRange();
+                                    range.selectNodeContents(cell);
+                                    return new Set([...range.getClientRects()].filter(rect => rect.width > 0)
+                                        .map(rect => Math.round(rect.top))).size;
+                                }''')
+                                assert lines == 1, f'{cell.text_content()} splits across {lines} lines at {width}px'
+                        assert page.evaluate('document.documentElement.scrollWidth === innerWidth'), f'{view} overflows at {width}px'
                 page.set_viewport_size({'width': 1280, 'height': 720})
+                page.evaluate("(run) => { location.hash = '#/runs/' + run; }", run_id)
+                expect(page.locator('#run-head')).to_be_visible()
                 validated, mcp_work, mcp_run = mcp_calls(
                     ('forge_validate', {'definition': definition}),
                     ('forge_work', {'work_id': work_id}),

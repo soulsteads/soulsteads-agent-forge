@@ -927,6 +927,17 @@ impl Core {
                 json!({"run_id":id,"work_id":work["id"],"status":if unknown&&!active{"RECOVERY_REQUIRED"}else{status},"step":step}),
             );
         }
+        let is_workflow = iv["plugin"] == "workflow";
+        let workflow_definition = if is_workflow {
+            matching_workflow_definition(&iv["definition_sha256"], &work["definition"], &steps)?
+        } else {
+            None
+        };
+        let definition = if is_workflow {
+            workflow_definition.as_ref()
+        } else {
+            Some(&work["definition"])
+        };
         for step in &mut steps {
             step["output"] = crate::inspection::preview(&step["output"]);
         }
@@ -935,7 +946,7 @@ impl Core {
             effect["action"] = crate::inspection::preview(&effect["action"]);
         }
         let params = self.invocation_params(&e)?;
-        let mut run = json!({"run_id":id,"work_id":work["id"],"definition":crate::inspection::preview(&work["definition"]),"summary":true,"parent":iv["parameters"]["parent"]["object_id"],"created":row.map(|r|r.created_at),"status":if unknown&&!active{"RECOVERY_REQUIRED"}else{status},"output":row.and_then(|r|r.output.as_deref()).and_then(|v|serde_json::from_str::<Value>(v).ok()).or_else(||lost.as_ref().map(|l|l.output.clone()).filter(|o|!o.is_null())),"steps":steps,"logs":logs,"effect":effect,"effects":effects,"params":crate::inspection::preview(&params),"error":row.filter(|r|r.error.is_some()).map(|_|"Execution failed; inspect scoped step timeline and effect state."),"diagnostic":diagnostic});
+        let mut run = json!({"run_id":id,"work_id":work["id"],"definition":definition.map(crate::inspection::preview),"summary":true,"parent":iv["parameters"]["parent"]["object_id"],"created":row.map(|r|r.created_at),"status":if unknown&&!active{"RECOVERY_REQUIRED"}else{status},"output":row.and_then(|r|r.output.as_deref()).and_then(|v|serde_json::from_str::<Value>(v).ok()).or_else(||lost.as_ref().map(|l|l.output.clone()).filter(|o|!o.is_null())),"steps":steps,"logs":logs,"effect":effect,"effects":effects,"params":crate::inspection::preview(&params),"error":row.filter(|r|r.error.is_some()).map(|_|"Execution failed; inspect scoped step timeline and effect state."),"diagnostic":diagnostic});
         // Additive operator projections; existing fields keep their meaning.
         // invocation_params verified this reference against the full stored payload.
         // Omit its digest if disclosing it would fingerprint redacted input.
@@ -945,9 +956,15 @@ impl Core {
         {
             run["params_sha256"] = json!(digest);
         }
-        run["type"] = work["definition"]["type"].clone();
+        if is_workflow {
+            run["definition_matches_run"] = json!(workflow_definition.is_some());
+        }
+        run["type"] = iv["plugin"].clone();
         run["actions"] = crate::run_views::actions(&run);
-        if let Some(workflow) = crate::run_views::workflow_steps(&work["definition"], &run) {
+        if let Some(workflow) = workflow_definition
+            .as_ref()
+            .and_then(|definition| crate::run_views::workflow_steps(definition, &run))
+        {
             run["workflow"] = workflow;
         }
         Ok(run)
@@ -1838,6 +1855,32 @@ impl Core {
         )
     }
 }
+
+/// Prefer the current definition when it matches the admission. After a
+/// replacement, the root admission checkpoint can still supply the exact source.
+/// Compare full values before creating previews or applying redactions.
+fn matching_workflow_definition(
+    admitted_sha256: &Value,
+    current: &Value,
+    steps: &[Value],
+) -> Result<Option<Value>> {
+    let matches = |definition: &Value| -> Result<bool> {
+        Ok(definition["type"] == "workflow"
+            && hash(crate::canonical::to_vec(definition)?) == *admitted_sha256)
+    };
+    if matches(current)? {
+        return Ok(Some(current.clone()));
+    }
+    if let Some(checkpoint) = steps.iter().find(|step| {
+        step["function_id"] == 0
+            && step["function_name"] == "forge.admit"
+            && step["error"].is_null()
+    }) && matches(&checkpoint["output"])?
+    {
+        return Ok(Some(checkpoint["output"].clone()));
+    }
+    Ok(None)
+}
 /// A cron expression read in DBOS's own dialect: the same `croner` options, name
 /// spellings and `jiff` time-zone database the DBOS scheduler fires with, so weekday
 /// numbering (0 or 7 = Sunday), DST handling and validity agree with actual firing.
@@ -1961,6 +2004,45 @@ fn contains_configured_secret(value: &Value, secrets: &[String]) -> bool {
             .iter()
             .any(|(key, item)| matches(key) || contains_configured_secret(item, secrets)),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn replaced_workflow_uses_only_a_matching_root_admission_checkpoint() {
+    let make_definition = |marker: &str| {
+        let text = format!("{}{marker}", "a".repeat(2300));
+        json!({"type":"workflow","input":{"steps":[{"id":"same-step","action":{"type":"echo","input":{"text":text}}}]}})
+    };
+    let old = make_definition("old");
+    let replacement = make_definition("new");
+    assert_eq!(
+        crate::inspection::preview(&old),
+        crate::inspection::preview(&replacement)
+    );
+    let admitted = json!(hash(crate::canonical::to_vec(&old).unwrap()));
+    assert_eq!(
+        matching_workflow_definition(&admitted, &old, &[]).unwrap(),
+        Some(old.clone())
+    );
+    assert_eq!(
+        matching_workflow_definition(&admitted, &replacement, &[]).unwrap(),
+        None
+    );
+    for (id, name, output, error, eligible) in [
+        (0, "forge.admit", &old, Value::Null, true),
+        (0, "forge.admit", &replacement, Value::Null, false),
+        (9, "forge.admit", &old, Value::Null, false),
+        (0, "forge.action", &old, Value::Null, false),
+        (0, "forge.admit", &old, json!("WorkFault"), false),
+    ] {
+        let steps = [json!({"function_id":id,"function_name":name,"output":output,"error":error})];
+        assert_eq!(
+            matching_workflow_definition(&admitted, &replacement, &steps)
+                .unwrap()
+                .as_ref(),
+            eligible.then_some(&old)
+        );
     }
 }
 

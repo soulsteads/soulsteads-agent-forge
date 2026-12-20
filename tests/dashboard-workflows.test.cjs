@@ -206,18 +206,75 @@ test("publication with an outstanding selected read keeps the authoritative load
   assert.deepEqual(JSON.parse(after.querySelector("pre").textContent), published);
 });
 
-test("terminal timelines omit missing workflow hints and preserve the definition link when available", async () => {
+test("a standalone plugin with a scalar steps input still shows its native checkpoints", async () => {
+  const receipt = { ...runReceipt("plugin-run", "SUCCESS"), type: "plugin.fixture",
+    definition: { type: "plugin.fixture", input: { steps: "plugin setting" } },
+    steps: [{ function_id: 1, function_name: "forge.execute", started_at: 1000, completed_at: 1003,
+      output: { text: "plugin checkpoint output" } }] };
+  const f = page("", async () => receipt);
+  await f.run(receipt.run_id);
+  const nodes = walk(f.byId("run-steps"));
+  assert.ok(nodes.some((node) => node.textContent === "Native step"));
+  assert.ok(nodes.some((node) => node.textContent === "forge.execute"));
+  assert.ok(nodes.some((node) => node.textContent === "3 ms"));
+  assert.ok(nodes.some((node) => node.tag === "pre" && node.textContent.includes("plugin checkpoint output")));
+  assert.equal(f.byId("run-steps").querySelector('[data-step-control="input"]'), null);
+  assert.ok(!walk(f.body).some((node) => node.textContent.includes("Historical authored inputs are unavailable")));
+});
+
+test("authored inputs on a workflow timeline require a verified definition match", async () => {
+  const original = { text: "admitted input" };
+  const replacement = { text: "replacement input" };
+  const makeReceipt = (input) => ({ ...runReceipt("workflow-run", "SUCCESS"), type: "workflow",
+    definition: { type: "workflow", input: { steps: [
+      { id: "same-step", action: { type: "echo", input } },
+    ] } }, workflow: { steps: [
+      { index: 1, id: "same-step", state: "completed", output: original },
+    ] } });
+  const matched = { ...makeReceipt(original), definition_matches_run: true };
+  const positive = page("", async () => matched);
+  await positive.run(matched.run_id);
+  assert.deepEqual(JSON.parse(positive.byId("run-steps").querySelector('[data-step-control="input-value"]').textContent), original);
+  assert.ok(!walk(positive.body).some((node) => node.textContent.includes("Historical authored inputs are unavailable")));
+
+  for (const receipt of [{ ...makeReceipt(replacement), definition_matches_run: false }, makeReceipt(original)]) {
+    const f = page("", async () => receipt);
+    await f.run(receipt.run_id);
+    const table = f.byId("run-steps");
+    assert.equal(table.querySelector('[data-step-control="input"]'), null);
+    assert.deepEqual(JSON.parse(table.querySelector('[data-step-control="output-value"]').textContent), original);
+    assert.ok(walk(f.body).some((node) => node.textContent.includes("Historical authored inputs are unavailable")));
+    assert.ok(!walk(f.body).some((node) => node.textContent.includes(replacement.text)));
+  }
+});
+
+test("summarized workflow inputs never link to the mutable workflow definition", async () => {
   for (const status of ["SUCCESS", "ERROR"]) {
-    const receipt = { ...runReceipt("fixture-run", status), workflow: { steps: [] } };
+    const receipt = { ...runReceipt("fixture-run", status), type: "workflow", workflow: { steps: [] },
+      definition: { summary: true }, definition_matches_run: false };
     const f = page("", async () => receipt);
     await f.run("fixture-run");
     assert.ok(!f.body.children.includes(null));
     assert.ok(!walk(f.body).some((node) => node.textContent === "workflow definition"));
-    receipt.definition = { summary: true };
+    assert.ok(walk(f.body).some((node) => node.textContent.includes("Historical authored inputs are unavailable")));
+    receipt.definition_matches_run = true;
     const linked = page("", async () => receipt);
     await linked.run("fixture-run");
-    assert.equal(walk(linked.body).find((node) => node.textContent === "workflow definition").attrs.href, "#/workflows/fixture");
+    assert.ok(!walk(linked.body).some((node) => node.textContent === "workflow definition"));
+    assert.ok(walk(linked.body).some((node) => node.textContent === "The authored inputs exceed this view’s preview limit."));
   }
+});
+
+test("a workflow with no verified definition still exposes its native checkpoints", async () => {
+  const receipt = { ...runReceipt("historical-run", "SUCCESS"), type: "workflow", definition_matches_run: false,
+    steps: [{ function_id: 1, function_name: "forge.flow.root/step:recorded", output: { text: "recorded output" } }] };
+  const f = page("", async () => receipt);
+  await f.run(receipt.run_id);
+  const nodes = walk(f.byId("run-steps"));
+  assert.ok(nodes.some((node) => node.textContent === "Native step"));
+  assert.ok(nodes.some((node) => node.textContent === "forge.flow.root/step:recorded"));
+  assert.ok(nodes.some((node) => node.tag === "pre" && node.textContent.includes("recorded output")));
+  assert.ok(walk(f.body).some((node) => node.textContent.includes("Historical authored inputs are unavailable")));
 });
 
 test("an earlier active observation cannot replace the terminal run after navigating away and back", async () => {
