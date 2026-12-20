@@ -11,67 +11,99 @@ function section(start, end) {
   return asset.slice(from, to);
 }
 class Element {
-  constructor(tag) { this.tag = tag; this.children = []; this.textContent = ""; this.listeners = {}; this.attrs = {}; this.value = ""; this.dataset = {}; this.classList = { add() {}, remove() {} }; }
-  setAttribute(name, value) { this.attrs[name] = value; if (name === "value") this.value = value; if (name === "disabled") this.disabled = true; }
+  constructor(tag) { this.tag = tag; this.children = []; this.textContent = ""; this.listeners = {}; this.attrs = {}; this.value = ""; this.classList = { add() {}, remove() {} }; }
+  setAttribute(name, value) { this.attrs[name] = value; if (name === "value") this.value = String(value); if (name === "disabled") this.disabled = true; }
+  getAttribute(name) { return this.attrs[name] ?? null; }
+  removeAttribute(name) { delete this.attrs[name]; }
   addEventListener(event, listener) { this.listeners[event] = listener; }
-  append(...children) { this.children.push(...children); }
-  replaceChildren(...children) { this.children = children; }
-  querySelector(selector) { return walk(this).find((el) => `#${el.attrs.id}` === selector) || null; }
-  querySelectorAll(selector) {
-    assert.ok(["input", "input:checked"].includes(selector));
-    return walk(this).filter(el => el.tag === "input" && (selector === "input" || el.checked));
+  append(...children) {
+    for (const child of children) if (child instanceof Element) child.parentElement = this;
+    this.children.push(...children);
   }
+  replaceChildren(...children) {
+    this.children = [];
+    this.append(...children);
+  }
+  matches(selector) {
+    const attr = /^\[([^=]+)="([^"]+)"\]$/.exec(selector);
+    if (attr) return this.attrs[attr[1]] === attr[2];
+    const present = /^\[([^=]+)\]$/.exec(selector);
+    if (present) return Object.hasOwn(this.attrs, present[1]);
+    return selector.startsWith("#") ? this.attrs.id === selector.slice(1) : this.tag === selector;
+  }
+  querySelector(selector) { return walk(this).slice(1).find((el) => el.matches(selector)) || null; }
+  querySelectorAll(selector) { return walk(this).slice(1).filter((el) => el.matches(selector)); }
+  closest(selector) { return this.matches(selector) ? this : this.parentElement?.closest(selector) || null; }
   reportValidity() { return Boolean(this.value); }
+  get dataset() { return { runId: this.attrs["data-run-id"], stepId: this.attrs["data-step-id"] }; }
+  get open() { return Object.hasOwn(this.attrs, "open"); }
 }
 const walk = (el) => [el, ...el.children.filter((c) => c instanceof Element).flatMap(walk)];
 
 function page(query = "", read, openingSnapshot = { version: "opening" }) {
   const body = new Element("div"), diag = new Element("div");
-  const calls = [], statuses = [];
+  const calls = [], statuses = [], polls = [];
   const views = new Map();
   const route = { view: "workflows", query: new URLSearchParams(query) };
   const context = vm.createContext({
-    Node: Element, views, pollTimer: null, clearTimeout() {}, show() {}, cleanupPlugin() {},
+    Node: Element, URLSearchParams, views, pollTimer: null, clearTimeout() {}, show() {}, cleanupPlugin() {},
+    setTimeout(fn) { polls.push(fn); return polls.length; },
+    window: { addEventListener() {}, removeEventListener() {} },
     document: { createElement: (tag) => new Element(tag), createTextNode: (text) => Object.assign(new Element("text"), { textContent: text }) },
-    $: (id) => id.endsWith("-body") ? body : id === "sc-create" ? body.querySelector("#sc-create") : diag,
+    $: (id) => id.endsWith("-body") ? body : ["sc-create", "run-head"].includes(id) ? body.querySelector("#" + id) : diag,
     parseHash: () => route,
-    when: String, newKey: () => "test-key", runTable: () => new Element("run-table"), iso: String,
+    when: String, newKey: () => "test-key", runTable: runs => Object.assign(new Element("run-table"), { value: runs.map(row => row.run_id).join(",") }), iso: String,
     builder: () => Object.assign(new Element("builder"), { value: "new draft", attrs: { id: "wf-create" } }),
     go() {}, guarded: (_diag, fn) => fn(),
-    F: { connected: () => true, status: (message) => statuses.push(message), call: read || ((method) => {
+    F: { parseJson: JSON.parse, connected: () => true, status: (message) => statuses.push(message), call: read || ((method) => {
       assert.equal(method, "snapshot");
       return new Promise((resolve, reject) => calls.push({ resolve, reject }));
     }) },
-    snapshot: openingSnapshot, STATUSES: [],
+    snapshot: openingSnapshot, STATUSES: [], ACTIVE: ["ADMITTED", "PENDING", "ENQUEUED", "DELAYED"],
   });
   const start = asset.includes("let workflowListRead =") ? "let workflowListRead =" : "async function workflowList()";
-  vm.runInContext(section("function h(", "const when =") + section("const chip =", "function newKey()") + section("function alertBox(", "function go(") + section(start, "const EXAMPLE =") + section("async function workflowDetail(", "// ------------------------------------------------------------------ runs") + section("async function runList(", "async function runDetail(") + section("let scheduleListRead =", "function scheduleEditCard(") + section("const ALERT_IDS =", 'registerView("workflows"'), context);
-  return { body, diag, calls, statuses, route, dispatch: () => context.route(), load: () => context.workflowList(), snapshot: () => context.snapshot,
+  vm.runInContext(section("function h(", "const when =") + section("const chip =", "function newKey()") + section("function alertBox(", "function go(") + section(start, "const EXAMPLE =") + section("async function workflowDetail(", "// ------------------------------------------------------------------ runs") + section("async function runList(", "// ------------------------------------------------------------------ schedules") + section("let scheduleListRead =", "function scheduleEditCard(") + section("const ALERT_IDS =", 'registerView("workflows"'), context);
+  return { body, diag, calls, statuses, polls, route, dispatch: () => context.route(), load: () => context.workflowList(), snapshot: () => context.snapshot,
     detail: (id) => { route.id = id; return context.workflowDetail(id); },
-    history: () => context.runList(route.query),
+    run: (id) => { route.view = "runs"; route.id = id; return context.runDetail(id); },
+    history: () => { route.view = "runs"; return context.runList(route.query); },
     schedules: () => { route.view = "schedules"; return context.scheduleList(route.query); },
     byId: (id) => walk(body).find((el) => el.attrs.id === id),
-    error: () => diag.children[0]?.textContent || "" };
+    error: () => diag.children[0]?.textContent || "", renderSteps: (run, previous) => context.runStepsTable(run, previous) };
 }
 function builderFixture() {
   const calls = [];
+  const route = { view: "workflows", query: new URLSearchParams("mode=new") };
   const context = vm.createContext({
     Node: Element,
-    document: { createElement: (tag) => new Element(tag), createTextNode: (text) => Object.assign(new Element("text"), { textContent: text }) },
+    document: {
+      createElement: (tag) => new Element(tag),
+      createTextNode: (text) => Object.assign(new Element("text"), { textContent: text }),
+    },
+    window: { addEventListener() {}, removeEventListener() {} },
+    parseHash: () => route,
     snapshot: { types: { echo: {} }, work: [] },
     pluginDraft: null,
-    F: { call: (method, params) => {
-      assert.equal(method, "validate");
-      return new Promise((resolve, reject) => calls.push({ definition: params.definition, resolve, reject }));
-    } },
+    F: {
+      parseJson: JSON.parse,
+      call(method, { definition }) {
+        assert.equal(method, "validate");
+        return new Promise((resolve, reject) => calls.push({ definition, resolve, reject }));
+      },
+    },
   });
-  vm.runInContext(section("function h(", "const when =") + section("function alertBox(", "function go(") +
-    section("const EXAMPLE =", "async function workflowDetail("), context);
-  const body = context.builder();
+  vm.runInContext(
+    section("function h(", "const when =") + section("function alertBox(", "function go(") +
+    "let workflowDraft = null;" +
+    section("const EXAMPLE =", "async function workflowDetail(") +
+    "\nworkflowDraft = builder();",
+    context,
+  );
+  const body = vm.runInContext("workflowDraft", context);
   return {
     calls,
     edit(text) {
-      const input = walk(body).find(el => el.className === "step-input");
+      const input = walk(body).find((element) => element.className === "step-input");
       input.value = text;
       input.listeners.input();
     },
@@ -95,6 +127,7 @@ test("editing the workflow clears validation, even while a request is in flight"
   f.calls[2].resolve({ steps: [{}, {}] }); await latest;
   f.calls[1].resolve({ steps: [{}] }); await stale;
   assert.match(f.result(), /^Valid: 2 /);
+  assert.equal(f.calls.length, 3);
 });
 
 test("a stale validation failure cannot replace the current draft diagnostic", async () => {
@@ -103,12 +136,248 @@ test("a stale validation failure cannot replace the current draft diagnostic", a
   f.edit('{"text":');
   await f.validate();
   const invalid = f.result();
-  assert.ok(invalid);
+  assert.match(invalid, /^Check input for step step1\./);
+  assert.equal(f.calls.length, 1, "invalid draft must stay local");
   f.calls[0].reject(new Error("Old server validation failed")); await stale;
   assert.equal(f.result(), invalid);
 });
 
 const reply = (call, version) => call.resolve({ version, work: [{ id: version, definition: { type: "workflow" } }], types: {} });
+
+const runReceipt = (id, status) => ({ run_id: id, work_id: "fixture", type: "echo",
+  actions: {}, status, steps: [], output: status === "SUCCESS" ? { text: "verified output" } : null });
+
+test("the timeline reports checkpoint milliseconds and keeps missing evidence and failures visible", () => {
+  const f = page();
+  const table = f.renderSteps({ steps: [], workflow: { steps: [
+    { index: 1, id: "gate", state: "completed", action: "approval", started_at: 1000, completed_at: 1003,
+      output: { decision: "approved", note: "independent check" } },
+    { index: 2, id: "review", state: "unknown", output: null, note: "Evidence unavailable" },
+    { index: 3, id: "submit", state: "failed", reason: "Refused before execution" },
+    { index: 4, id: "publish", state: "not_reached" },
+  ] } });
+  const nodes = walk(table);
+  assert.ok(nodes.some((node) => node.tag === "th" && node.textContent === "Checkpoint time"));
+  assert.ok(nodes.some((node) => node.className === "run-step-duration" && node.textContent === "3 ms"));
+  assert.equal(nodes.filter((node) => node.className === "run-step-duration" && node.textContent === "—").length, 3);
+  assert.ok(nodes.some((node) => node.tag === "p" && node.textContent === "Evidence unavailable"));
+  assert.ok(nodes.some((node) => node.tag === "p" && node.textContent === "Refused before execution"));
+  assert.ok(nodes.some((node) => node.tag === "p" && node.textContent === "No recorded output"));
+  const disclosure = nodes.find((node) => node.tag === "details");
+  assert.equal(disclosure.getAttribute("open"), null);
+  assert.equal(disclosure.children[0].textContent, "Output · approved");
+  assert.deepEqual(JSON.parse(disclosure.children[1].textContent), { decision: "approved", note: "independent check" });
+});
+
+test("bounded output opens on demand and never substitutes a nested leaf for the published output", async () => {
+  const calls = [];
+  const nativeOutput = { text: "<exact checkpoint>" };
+  const f = page("", async (method, params) => {
+    calls.push([method, { ...params }]);
+    return { step: { output: nativeOutput } };
+  });
+  const preview = { summary: true, preview: "bounded", bytes: 3060 };
+  const published = { text: "<exact published aggregate>".repeat(100) };
+  const table = f.renderSteps({
+    run_id: "fixture-run", output: { steps: { group: { output: published } } },
+    steps: [
+      { function_id: 1, function_name: "forge.flow.root/step:group/step:leaf" },
+      { function_id: 2, function_name: "forge.flow.root/step:read" },
+    ],
+    workflow: { steps: [
+      { index: 1, id: "group", state: "completed", output: preview, native_steps: [1] },
+      { index: 2, id: "read", state: "completed", output: preview, native_steps: [2] },
+      { index: 3, id: "missing", state: "completed", output: preview, native_steps: [1] },
+    ] },
+  });
+  const nodes = walk(table);
+  const buttons = nodes.filter((node) => node.textContent === "Load complete");
+  assert.equal(buttons.length, 2);
+  assert.equal(calls.length, 0);
+  await buttons[0].listeners.click();
+  assert.equal(calls.length, 0);
+  assert.ok(walk(table).some((node) => node.tag === "pre" && node.textContent === JSON.stringify(published, null, 2)));
+  await buttons[1].listeners.click();
+  assert.deepEqual(calls, [["inspect", { run_id: "fixture-run", step_id: 2 }]]);
+  assert.ok(walk(table).some((node) => node.tag === "pre" && node.textContent === JSON.stringify(nativeOutput, null, 2)));
+  assert.equal(walk(table).filter((node) => node.tag === "summary" && node.textContent === "Complete output").length, 2);
+  assert.equal(walk(table).filter((node) => node.tag === "pre" && node.attrs["aria-label"] === "Output preview").length, 1);
+  assert.equal(walk(table).filter((node) => node.textContent === "Load complete").length, 0);
+  assert.ok(nodes.some((node) => node.textContent === "Complete step output is unavailable."));
+});
+
+test("a checkpoint with no complete payload retains its preview and offers a retry", async () => {
+  let reads = 0;
+  const f = page("", async () => ({ step: { output: ++reads === 1 ? null : { text: "recorded output" } } }));
+  const table = f.renderSteps({
+    run_id: "fixture-run",
+    steps: [{ function_id: 1, output: { summary: true, preview: "bounded", bytes: 3060 } }],
+  });
+  const load = table.querySelector("button");
+  await load.listeners.click();
+  assert.equal(table.querySelector("summary").textContent, "Output preview");
+  assert.equal(table.querySelector('[role="alert"]').textContent, "Complete step output is unavailable.");
+  assert.equal(load.getAttribute("aria-disabled"), null);
+  await load.listeners.click();
+  assert.equal(table.querySelector("summary").textContent, "Complete output");
+  assert.deepEqual(JSON.parse(table.querySelector("pre").textContent), { text: "recorded output" });
+});
+
+test("publishing a step retains the loaded pane only when its full output agrees", async () => {
+  const prefix = "evidence\n".repeat(300);
+  const preview = { summary: true, preview: prefix.slice(0, 512), bytes: 3000 };
+  const active = { run_id: "fixture-run", status: "PENDING", steps: [
+    { function_id: 1, function_name: "forge.flow.root/step:capture" },
+  ], workflow: { steps: [{ id: "capture", state: "completed", output: preview, native_steps: [1] }] } };
+  const terminal = (output) => ({ ...active, status: "SUCCESS", output: { steps: { capture: { output } } } });
+  for (const [selected, published, retain] of [
+    [{ text: prefix + "A" }, { text: prefix + "A" }, true],
+    [{ text: prefix + "A" }, { text: prefix + "B" }, false],
+    [{ text: prefix, number: 9007199254740992 }, { text: prefix, number: 9007199254740992 }, false],
+    [{ text: prefix, number: -0 }, { text: prefix, number: 0 }, false],
+  ]) {
+    const f = page("", async () => ({ step: { output: selected } }));
+    const before = f.renderSteps(active);
+    const disclosure = before.querySelector("details");
+    disclosure.setAttribute("open", "");
+    await before.querySelector("button").listeners.click();
+    const pane = before.querySelector('[data-step-control="output-value"]');
+    if (retain) disclosure.removeAttribute("open");
+
+    const after = f.renderSteps(terminal(published), before);
+    assert.equal(after.querySelector("details").open, !retain);
+    assert.equal(after.querySelector("summary").textContent, retain ? "Complete output" : "Output preview");
+    assert.equal(after.querySelector("[data-output-source]").getAttribute("data-output-source"), "published");
+    if (retain) {
+      assert.equal(after.querySelector('[data-step-control="output-value"]'), pane);
+      assert.equal(after.querySelector("button"), null);
+    } else {
+      assert.equal(after.querySelector('[data-step-control="output-value"]'), null);
+      await after.querySelector("button").listeners.click();
+      assert.deepEqual(JSON.parse(after.querySelector("pre").textContent), published);
+    }
+  }
+});
+
+test("publication with an outstanding selected read keeps the authoritative load available", async () => {
+  let finishRead;
+  const f = page("", () => new Promise((resolve) => { finishRead = resolve; }));
+  const preview = { summary: true, preview: "bounded", bytes: 3000 };
+  const active = { run_id: "fixture-run", status: "PENDING", steps: [
+    { function_id: 1, function_name: "forge.flow.root/step:capture" },
+  ], workflow: { steps: [{ id: "capture", state: "completed", output: preview, native_steps: [1] }] } };
+  const before = f.renderSteps(active);
+  const pending = before.querySelector("button").listeners.click();
+  const published = { text: "authoritative value" };
+  const after = f.renderSteps({ ...active, status: "SUCCESS", output: { steps: { capture: { output: published } } } }, before);
+  finishRead({ step: { output: { text: "old checkpoint" } } });
+  await pending;
+  assert.equal(after.querySelector("summary").textContent, "Output preview");
+  await after.querySelector("button").listeners.click();
+  assert.deepEqual(JSON.parse(after.querySelector("pre").textContent), published);
+});
+
+test("a standalone plugin with a scalar steps input still shows its native checkpoints", async () => {
+  const receipt = { ...runReceipt("plugin-run", "SUCCESS"), type: "plugin.fixture",
+    definition: { type: "plugin.fixture", input: { steps: "plugin setting" } },
+    steps: [{ function_id: 1, function_name: "forge.execute", started_at: 1000, completed_at: 1003,
+      output: { text: "plugin checkpoint output" } }] };
+  const f = page("", async () => receipt);
+  await f.run(receipt.run_id);
+  const nodes = walk(f.byId("run-steps"));
+  assert.ok(nodes.some((node) => node.textContent === "Native step"));
+  assert.ok(nodes.some((node) => node.textContent === "forge.execute"));
+  assert.ok(nodes.some((node) => node.textContent === "3 ms"));
+  assert.ok(nodes.some((node) => node.tag === "pre" && node.textContent.includes("plugin checkpoint output")));
+  assert.equal(f.byId("run-steps").querySelector('[data-step-control="input"]'), null);
+  assert.ok(!walk(f.body).some((node) => node.textContent.includes("Historical authored inputs are unavailable")));
+});
+
+test("authored inputs on a workflow timeline require a verified definition match", async () => {
+  const original = { text: "admitted input" };
+  const replacement = { text: "replacement input" };
+  const makeReceipt = (input) => ({ ...runReceipt("workflow-run", "SUCCESS"), type: "workflow",
+    definition: { type: "workflow", input: { steps: [
+      { id: "same-step", action: { type: "echo", input } },
+    ] } }, workflow: { steps: [
+      { index: 1, id: "same-step", state: "completed", output: original },
+    ] } });
+  const matched = { ...makeReceipt(original), definition_matches_run: true };
+  const positive = page("", async () => matched);
+  await positive.run(matched.run_id);
+  assert.deepEqual(JSON.parse(positive.byId("run-steps").querySelector('[data-step-control="input-value"]').textContent), original);
+  assert.ok(!walk(positive.body).some((node) => node.textContent.includes("Historical authored inputs are unavailable")));
+
+  for (const receipt of [{ ...makeReceipt(replacement), definition_matches_run: false }, makeReceipt(original)]) {
+    const f = page("", async () => receipt);
+    await f.run(receipt.run_id);
+    const table = f.byId("run-steps");
+    assert.equal(table.querySelector('[data-step-control="input"]'), null);
+    assert.deepEqual(JSON.parse(table.querySelector('[data-step-control="output-value"]').textContent), original);
+    assert.ok(walk(f.body).some((node) => node.textContent.includes("Historical authored inputs are unavailable")));
+    assert.ok(!walk(f.body).some((node) => node.textContent.includes(replacement.text)));
+  }
+});
+
+test("summarized workflow inputs never link to the mutable workflow definition", async () => {
+  for (const status of ["SUCCESS", "ERROR"]) {
+    const receipt = { ...runReceipt("fixture-run", status), type: "workflow", workflow: { steps: [] },
+      definition: { summary: true }, definition_matches_run: false };
+    const f = page("", async () => receipt);
+    await f.run("fixture-run");
+    assert.ok(!f.body.children.includes(null));
+    assert.ok(!walk(f.body).some((node) => node.textContent === "workflow definition"));
+    assert.ok(walk(f.body).some((node) => node.textContent.includes("Historical authored inputs are unavailable")));
+    receipt.definition_matches_run = true;
+    const linked = page("", async () => receipt);
+    await linked.run("fixture-run");
+    assert.ok(!walk(linked.body).some((node) => node.textContent === "workflow definition"));
+    assert.ok(walk(linked.body).some((node) => node.textContent === "The authored inputs exceed this view’s preview limit."));
+  }
+});
+
+test("a workflow with no verified definition still exposes its native checkpoints", async () => {
+  const receipt = { ...runReceipt("historical-run", "SUCCESS"), type: "workflow", definition_matches_run: false,
+    steps: [{ function_id: 1, function_name: "forge.flow.root/step:recorded", output: { text: "recorded output" } }] };
+  const f = page("", async () => receipt);
+  await f.run(receipt.run_id);
+  const nodes = walk(f.byId("run-steps"));
+  assert.ok(nodes.some((node) => node.textContent === "Native step"));
+  assert.ok(nodes.some((node) => node.textContent === "forge.flow.root/step:recorded"));
+  assert.ok(nodes.some((node) => node.tag === "pre" && node.textContent.includes("recorded output")));
+  assert.ok(walk(f.body).some((node) => node.textContent.includes("Historical authored inputs are unavailable")));
+});
+
+test("an earlier active observation cannot replace the terminal run after navigating away and back", async () => {
+  const reads = [];
+  const f = page("", (method, params) => {
+    assert.equal(method, "inspect");
+    return new Promise((resolve) => reads.push({ id: params.run_id, resolve }));
+  });
+  const first = f.run("same-run");
+  f.route.view = "workflows";
+  await f.dispatch();
+  const second = f.run("same-run");
+  reads[1].resolve(runReceipt("same-run", "SUCCESS"));
+  await second;
+  reads[0].resolve(runReceipt("same-run", "PENDING"));
+  await first;
+  assert.ok(walk(f.byId("run-head")).some((node) => node.textContent === "SUCCESS"));
+  assert.equal(f.polls.length, 0);
+});
+
+test("a latest refused timeline read is kept when an earlier same-route read succeeds", async () => {
+  const reads = [];
+  const f = page("", () => new Promise((resolve, reject) => reads.push({ resolve, reject })));
+  const first = f.run("same-run"), second = f.run("same-run");
+  reads[1].reject(new Error("current read unavailable"));
+  await second;
+  reads[0].resolve(runReceipt("same-run", "PENDING"));
+  await first;
+  assert.equal(f.byId("run-head"), undefined);
+  assert.equal(f.error(), "Could not open this run. current read unavailable");
+  assert.equal(f.polls.length, 0);
+});
 
 test("current workflow list renders and retains its snapshot", async () => {
   const f = page(), pending = f.load();
@@ -203,6 +472,45 @@ test("run history keeps an exact workflow filter outside the snapshot", async ()
   await f.history();
   assert.ok(walk(f.body).some(el => el.tag === "option" && el.attrs.value === "newly-registered"));
   assert.deepEqual(requests, [{ method: "runs", params: { work_id: "newly-registered", limit: 25 } }]);
+});
+
+test("rapid pagination appends one page per logical cursor", async () => {
+  const pending = [];
+  const f = page("limit=1", (method, params) => {
+    assert.equal(method, "runs");
+    if (!params.before) return Promise.resolve({ runs: [{ run_id: "newest" }], next_before: "older", scanned: 1 });
+    return new Promise(resolve => pending.push({ params, resolve }));
+  }, { work: [] });
+  await f.history();
+  const button = f.byId("runs-more");
+  const first = button.listeners.click(), second = button.listeners.click();
+  const pageData = { runs: [{ run_id: "newest" }, { run_id: "second" }], next_before: "later", scanned: 2 };
+  for (const request of pending) request.resolve(pageData);
+  await Promise.all([first, second]);
+  assert.equal(pending.length, 1, "One request even if the control is activated twice");
+  assert.equal(pending[0].params.before, "older");
+  assert.deepEqual(walk(f.byId("runs-results")).filter(el => el.tag === "run-table").map(el => el.value),
+    ["newest,second"]);
+  assert.equal(f.byId("runs-more"), button, "Retain the control that holds keyboard focus");
+});
+
+test("a failed older-page read can retry the same cursor", async () => {
+  const cursors = [];
+  const f = page("limit=1", async (method, params) => {
+    assert.equal(method, "runs");
+    if (!params.before) return { runs: [{ run_id: "newest" }], next_before: "older", scanned: 1 };
+    cursors.push(params.before);
+    if (cursors.length === 1) throw new Error("temporary queue delay");
+    return { runs: [{ run_id: "second" }], next_before: "older", scanned: 1 };
+  }, { work: [] });
+  await f.history();
+  const button = f.byId("runs-more");
+  await button.listeners.click();
+  assert.equal(f.error(), "temporary queue delay");
+  assert.equal(button.attrs["aria-disabled"], "false");
+  await button.listeners.click();
+  assert.deepEqual(cursors, ["older", "older"]);
+  assert.equal(button.hidden, true, "A repeated successful cursor cannot keep requesting the same page");
 });
 
 test("schedule creation resolves and submits the exact enabled workflow outside the snapshot", async () => {
