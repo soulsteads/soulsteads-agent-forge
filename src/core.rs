@@ -927,6 +927,17 @@ impl Core {
                 json!({"run_id":id,"work_id":work["id"],"status":if unknown&&!active{"RECOVERY_REQUIRED"}else{status},"step":step}),
             );
         }
+        let is_workflow = iv["plugin"] == "workflow";
+        let workflow_definition = if is_workflow {
+            matching_workflow_definition(&iv["definition_sha256"], &work["definition"], &steps)?
+        } else {
+            None
+        };
+        let definition = if is_workflow {
+            workflow_definition.as_ref()
+        } else {
+            Some(&work["definition"])
+        };
         for step in &mut steps {
             step["output"] = crate::inspection::preview(&step["output"]);
         }
@@ -934,11 +945,26 @@ impl Core {
             effect["output"] = crate::inspection::preview(&effect["output"]);
             effect["action"] = crate::inspection::preview(&effect["action"]);
         }
-        let mut run = json!({"run_id":id,"work_id":work["id"],"definition":crate::inspection::preview(&work["definition"]),"summary":true,"parent":iv["parameters"]["parent"]["object_id"],"created":row.map(|r|r.created_at),"status":if unknown&&!active{"RECOVERY_REQUIRED"}else{status},"output":row.and_then(|r|r.output.as_deref()).and_then(|v|serde_json::from_str::<Value>(v).ok()).or_else(||lost.as_ref().map(|l|l.output.clone()).filter(|o|!o.is_null())),"steps":steps,"logs":logs,"effect":effect,"effects":effects,"params":crate::inspection::preview(&self.invocation_params(&e)?),"error":row.filter(|r|r.error.is_some()).map(|_|"Execution failed; inspect scoped step timeline and effect state."),"diagnostic":diagnostic});
+        let params = self.invocation_params(&e)?;
+        let mut run = json!({"run_id":id,"work_id":work["id"],"definition":definition.map(crate::inspection::preview),"summary":true,"parent":iv["parameters"]["parent"]["object_id"],"created":row.map(|r|r.created_at),"status":if unknown&&!active{"RECOVERY_REQUIRED"}else{status},"output":row.and_then(|r|r.output.as_deref()).and_then(|v|serde_json::from_str::<Value>(v).ok()).or_else(||lost.as_ref().map(|l|l.output.clone()).filter(|o|!o.is_null())),"steps":steps,"logs":logs,"effect":effect,"effects":effects,"params":crate::inspection::preview(&params),"error":row.filter(|r|r.error.is_some()).map(|_|"Execution failed; inspect scoped step timeline and effect state."),"diagnostic":diagnostic});
         // Additive operator projections; existing fields keep their meaning.
-        run["type"] = work["definition"]["type"].clone();
+        // invocation_params verified this reference against the full stored payload.
+        // Omit its digest if disclosing it would fingerprint redacted input.
+        if let Some(digest) = iv["parameters"]["input"]["sha256"].as_str()
+            && self.redact_value(&params) == params
+            && !contains_configured_secret(&params, &self.redactions())
+        {
+            run["params_sha256"] = json!(digest);
+        }
+        if is_workflow {
+            run["definition_matches_run"] = json!(workflow_definition.is_some());
+        }
+        run["type"] = iv["plugin"].clone();
         run["actions"] = crate::run_views::actions(&run);
-        if let Some(workflow) = crate::run_views::workflow_steps(&work["definition"], &run) {
+        if let Some(workflow) = workflow_definition
+            .as_ref()
+            .and_then(|definition| crate::run_views::workflow_steps(definition, &run))
+        {
             run["workflow"] = workflow;
         }
         Ok(run)
@@ -1170,6 +1196,12 @@ impl Core {
         if context.home_id != self.policy.home_id {
             return Err(Invalid("scheduled invocation scope differs").into());
         }
+        self.validate_retained_schedule_context(context)?;
+        self.permit(&context.actor, "schedule", None)?;
+        self.work(&context.actor, &context.work_id)?;
+        Ok(())
+    }
+    fn validate_retained_schedule_context(&self, context: &ScheduleContext) -> Result<()> {
         // The immutable schedule definition is retained after deletion for queued occurrences.
         // Every revision of the schedule was authorized when it was made; an occurrence
         // queued before an in-place edit keeps the revision it was admitted under.
@@ -1184,8 +1216,6 @@ impl Core {
         if !retained.iter().any(|(raw, _, _)| matches(raw)) && !revisions.iter().any(matches) {
             return Err(Invalid("scheduled context mismatch").into());
         }
-        self.permit(&context.actor, "schedule", None)?;
-        self.work(&context.actor, &context.work_id)?;
         Ok(())
     }
     /// The idempotent admission handoff one due occurrence performs. Admission is
@@ -1660,26 +1690,28 @@ impl Core {
         }
         self.validate_schedule(&schedule)?;
         let status = schedule.status().as_str().to_owned();
+        const UNCONFIRMED: &str = "The manual run request could not be confirmed. It may have been enqueued and was not retried. Do not rerun it while the outcome is unknown. Check `soulsteads-forge schedules history NAME` for a manual occurrence.";
+        const READBACK_FAILED: &str = "The manual trigger was submitted, but Forge could not finish reading back its receipt. It was not retried. Check `soulsteads-forge schedules history NAME` for the manual occurrence instead of submitting again.";
         let handle = native
             .trigger_schedule::<Value, WorkFault>(name)
             .await
-            .map_err(|_| {
-                Invalid(
-                    "The manual run request could not be confirmed. It may or may not have been enqueued. It was not retried. Check `soulsteads-forge schedules history NAME` for a manual occurrence before running again.",
-                )
-            })?;
+            .map_err(|_| Invalid(UNCONFIRMED))?;
         drop(edit);
         let trigger_id = handle.workflow_id().to_owned();
         if !manual_trigger(name, &trigger_id) {
-            return Err(Invalid("native trigger returned an unexpected identity").into());
+            return Err(Invalid(UNCONFIRMED).into());
         }
-        self.record(actor, "schedule_trigger", name, &trigger_id)?;
+        self.record(actor, "schedule_trigger", name, &trigger_id)
+            .map_err(|_| Invalid(READBACK_FAILED))?;
         // Bounded readback: the native handoff admits the run shortly after. Never
         // re-trigger; report whatever is actually recorded.
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         let mut occurrence = Value::Null;
         loop {
-            let history = self.schedule_occurrences(actor, name, Some(20)).await?;
+            let history = self
+                .schedule_occurrences(actor, name, Some(20))
+                .await
+                .map_err(|_| Invalid(READBACK_FAILED))?;
             if let Some(o) = history["occurrences"]
                 .as_array()
                 .and_then(|l| l.iter().find(|o| o["occurrence_id"] == trigger_id.as_str()))
@@ -1694,7 +1726,10 @@ impl Core {
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
         let run_id = occurrence["run_id"].clone();
-        let after = native.get_schedule(name).await?;
+        let after = native
+            .get_schedule(name)
+            .await
+            .map_err(|_| Invalid(READBACK_FAILED))?;
         Ok(json!({
             "schedule_name": name,
             "kind": "manual",
@@ -1762,10 +1797,17 @@ impl Core {
                     .as_deref()
                     .ok_or(Invalid("scheduled input missing"))?,
             )?;
-            if input.context != context
+            let occurrence = &input.context;
+            if occurrence.name != name
+                || occurrence.actor != actor
+                || occurrence.work_id != context.work_id
+                || occurrence.home_id != context.home_id
                 || row.queue_name.as_deref() != Some(self.config.work_queue().as_str())
             {
                 return Err(Invalid("scheduled occurrence differs from retained schedule").into());
+            }
+            if occurrence != &context {
+                self.validate_retained_schedule_context(occurrence)?;
             }
             let scheduled_time = chrono::DateTime::<Utc>::from(input.scheduled_time).to_rfc3339();
             // The run is the durable admission of this occurrence's deterministic
@@ -1773,7 +1815,7 @@ impl Core {
             // is still in progress. The handoff output only acknowledges it.
             let manual = manual_trigger(name, &row.workflow_id);
             let run_id = self.scheduled_admission_for(
-                &context,
+                occurrence,
                 input.scheduled_time,
                 Some(&row.workflow_id),
             )?;
@@ -1850,6 +1892,32 @@ impl Core {
             json!({"limits":{"work":100,"runs":100},"health":{"database":"ok","engine":"DBOS Rust 0.6.0","scheduler":"running","plugins":self.plugins.keys().collect::<Vec<_>>(),"installed_plugins":self.plugins_view(),"time":Utc::now().to_rfc3339()},"types":self.types(),"models":self.policy.models.keys().collect::<Vec<_>>(),"runners":self.runners(actor).await?,"work":work,"schedules":self.schedules(actor).await?,"runs":runs}),
         )
     }
+}
+
+/// Prefer the current definition when it matches the admission. After a
+/// replacement, the root admission checkpoint can still supply the exact source.
+/// Compare full values before creating previews or applying redactions.
+fn matching_workflow_definition(
+    admitted_sha256: &Value,
+    current: &Value,
+    steps: &[Value],
+) -> Result<Option<Value>> {
+    let matches = |definition: &Value| -> Result<bool> {
+        Ok(definition["type"] == "workflow"
+            && hash(crate::canonical::to_vec(definition)?) == *admitted_sha256)
+    };
+    if matches(current)? {
+        return Ok(Some(current.clone()));
+    }
+    if let Some(checkpoint) = steps.iter().find(|step| {
+        step["function_id"] == 0
+            && step["function_name"] == "forge.admit"
+            && step["error"].is_null()
+    }) && matches(&checkpoint["output"])?
+    {
+        return Ok(Some(checkpoint["output"].clone()));
+    }
+    Ok(None)
 }
 /// A cron expression read in DBOS's own dialect: the same `croner` options, name
 /// spellings and `jiff` time-zone database the DBOS scheduler fires with, so weekday
@@ -1955,6 +2023,83 @@ pub fn occurrence_outcome(handoff: &str, run_status: Option<&str>) -> &'static s
             _ => "not_admitted",
         },
     }
+}
+
+// Inspect decoded keys and strings so JSON escaping cannot conceal a configured
+// secret from the digest guard. The preview still uses the existing redactor.
+fn contains_configured_secret(value: &Value, secrets: &[String]) -> bool {
+    let matches = |text: &str| {
+        secrets
+            .iter()
+            .any(|secret| secret.len() >= 8 && text.contains(secret.as_str()))
+    };
+    match value {
+        Value::String(text) => matches(text),
+        Value::Array(items) => items
+            .iter()
+            .any(|item| contains_configured_secret(item, secrets)),
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(key, item)| matches(key) || contains_configured_secret(item, secrets)),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn replaced_workflow_uses_only_a_matching_root_admission_checkpoint() {
+    let make_definition = |marker: &str| {
+        let text = format!("{}{marker}", "a".repeat(2300));
+        json!({"type":"workflow","input":{"steps":[{"id":"same-step","action":{"type":"echo","input":{"text":text}}}]}})
+    };
+    let old = make_definition("old");
+    let replacement = make_definition("new");
+    assert_eq!(
+        crate::inspection::preview(&old),
+        crate::inspection::preview(&replacement)
+    );
+    let admitted = json!(hash(crate::canonical::to_vec(&old).unwrap()));
+    assert_eq!(
+        matching_workflow_definition(&admitted, &old, &[]).unwrap(),
+        Some(old.clone())
+    );
+    assert_eq!(
+        matching_workflow_definition(&admitted, &replacement, &[]).unwrap(),
+        None
+    );
+    for (id, name, output, error, eligible) in [
+        (0, "forge.admit", &old, Value::Null, true),
+        (0, "forge.admit", &replacement, Value::Null, false),
+        (9, "forge.admit", &old, Value::Null, false),
+        (0, "forge.action", &old, Value::Null, false),
+        (0, "forge.admit", &old, json!("WorkFault"), false),
+    ] {
+        let steps = [json!({"function_id":id,"function_name":name,"output":output,"error":error})];
+        assert_eq!(
+            matching_workflow_definition(&admitted, &replacement, &steps)
+                .unwrap()
+                .as_ref(),
+            eligible.then_some(&old)
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn digest_guard_detects_configured_secrets_in_decoded_keys_and_values() {
+    let marker = "synthetic\"private\\value\nπ";
+    let secrets = vec![marker.to_owned(), "short".to_owned()];
+    let key = format!("prefix {marker} suffix");
+    let value = json!({"long": "a".repeat(2100), "z": [null, {"nested": [key.clone()]}]});
+    assert!(!value.to_string().contains(marker));
+    assert!(contains_configured_secret(&value, &secrets));
+    let object_key = json!({"long": "a".repeat(2100), "z": [{(key): 42}]});
+    assert!(!object_key.to_string().contains(marker));
+    assert!(contains_configured_secret(&object_key, &secrets));
+    assert!(!contains_configured_secret(
+        &json!({"short": ["short", null, 42, true], "safe": "ordinary packet"}),
+        &secrets
+    ));
 }
 
 #[cfg(test)]

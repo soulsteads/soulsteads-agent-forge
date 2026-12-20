@@ -10,6 +10,11 @@ const base = fs.readFileSync(path.join(root, "assets/forge-base.css"), "utf8");
 const ui = fs.readFileSync(path.join(root, "assets/forge-ui.css"), "utf8");
 const page = fs.readFileSync(path.join(root, "assets/dashboard.html"), "utf8");
 
+test("dashboard header reuses the tab icon as decorative artwork", () => {
+  assert.match(page, /rel="icon" type="image\/svg\+xml" href="\/assets\/favicon\.svg"/);
+  assert.match(page, /<img class="brand-mark" src="\/assets\/favicon\.svg" width="38" height="38" alt="">/);
+});
+
 function cssToken(css, name) {
   const match = css.match(new RegExp(`${name}:\\s*(#[0-9a-f]{6})`, "i"));
   assert.ok(match, `expected ${name} to be a six-digit hex token`);
