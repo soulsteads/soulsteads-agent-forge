@@ -38,6 +38,26 @@ pub(crate) fn is_ledgered(definition: &Value) -> bool {
 pub(crate) fn accepts_params(definition: &Value) -> bool {
     is_ledgered(definition)
 }
+/// Check the work-kind restriction used by schedule create, edit, and import.
+pub(crate) fn check_schedule_params_kind(definition: &Value, value: &Value) -> Result<()> {
+    if !accepts_params(definition) && value.as_object().is_none_or(|object| !object.is_empty()) {
+        return Err(Invalid("scheduled params require agent, workflow or harness work").into());
+    }
+    Ok(())
+}
+
+/// Validate invocation parameters without storing or admitting them.
+pub(crate) fn canonical_invocation_params(value: &Value) -> Result<String> {
+    if !value.is_object() {
+        return Err(Invalid("invocation params must be a JSON object").into());
+    }
+    let raw = crate::canonical::to_string(value)?;
+    if raw.len() > 1024 * 1024 {
+        return Err(Invalid("invocation params exceed 1 MiB").into());
+    }
+    Ok(raw)
+}
+
 impl Core {
     pub(crate) fn validate_leaf(
         &self,
@@ -214,13 +234,7 @@ impl Core {
         )?)?))
     }
     pub(crate) fn params_reference(&self, actor: &str, value: &Value) -> Result<Value> {
-        if !value.is_object() {
-            return Err(Invalid("invocation params must be a JSON object").into());
-        }
-        let raw = crate::canonical::to_string(value)?;
-        if raw.len() > 1024 * 1024 {
-            return Err(Invalid("invocation params exceed 1 MiB").into());
-        }
+        let raw = canonical_invocation_params(value)?;
         let digest = hash(&raw);
         self.store.write(|c| {
             c.execute(

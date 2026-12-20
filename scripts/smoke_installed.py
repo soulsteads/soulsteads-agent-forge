@@ -293,26 +293,31 @@ def main():
                     return lambda response: response.url == url + '/api' and (
                         response.request.post_data_json.get('method') == method)
 
-                def release_after_current(method, start, change_view):
+                def release_after_current(method, start, change_view, matches=None):
                     """Hold the real response until the later operator action has rendered."""
                     held = []
 
+                    def expected_request(request):
+                        if request.url != url + '/api':
+                            return False
+                        payload = request.post_data_json
+                        return payload.get('method') == method and (matches is None or matches(payload))
+
                     def intercept(route):
-                        if route.request.post_data_json.get('method') == method and not held:
+                        if expected_request(route.request) and not held:
                             held.append((route, route.fetch()))
                         else:
                             route.continue_()
 
                     page.route('**/api', intercept)
                     try:
-                        with page.expect_request(lambda request: request.url == url + '/api' and
-                                                 request.post_data_json.get('method') == method):
+                        with page.expect_request(expected_request):
                             start()
                         change_view()
                         assert len(held) == 1
-                        route, response = held.pop()
+                        route, response = held[0]
                         assert response.ok and response.json()['ok']
-                        with page.expect_response(is_method(method)) as delivered:
+                        with page.expect_response(lambda received: received.request == route.request) as delivered:
                             route.fulfill(response=response)
                         assert delivered.value.finished() is None
                         page.evaluate('() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
@@ -502,11 +507,14 @@ def main():
                 # The active schedule refreshes in the background. A draft belongs
                 # to the operator, not to the next occurrence/history response.
                 tags = page.locator('#sc-edit-tags')
-                with page.expect_response(lambda response: response.url == url + '/api'
-                                          and response.request.post_data_json.get('method') == 'schedule_show',
-                                          timeout=12000):
+                def enter_schedule_draft():
                     tags.fill('unsaved-tag')
                     tags.press('Tab')
+
+                release_after_current(
+                    'schedule_show', lambda: None, enter_schedule_draft,
+                    matches=lambda request: request['params']['name'] == 'operator.studio-annual',
+                )
                 expect(page.locator('#sc-alert')).to_contain_text('Unsaved schedule edits')
                 expect(tags).to_have_value('unsaved-tag')
                 page.locator('#sc-pause').click()
@@ -870,6 +878,23 @@ def main():
         if recovery_mode:
             result.update(effect_recovery())
             return
+        # A schedule rejected during import must not leave its new work behind.
+        bad_import = {
+            'format': 'forge-definitions/v1',
+            'work': [{'id': 'reject-import', 'definition': {'type': 'echo', 'input': {'text': 'fixture'}}}],
+            'schedules': [{'name': 'reject-import-timer', 'work_id': 'reject-import',
+                           'cron': '0 12 * * *', 'tz': 'UTC', 'enabled': False,
+                           'params': {'unsupported': True}}],
+        }
+        for flags in [('--dry-run',), ()]:
+            cli('definitions', 'import', '-', *flags, data=bad_import, refused=True)
+            rejected = json.loads(commands[-1]['stdout'])
+            assert rejected['applied'] is False
+            assert rejected['issues'] == [
+                'schedule reject-import-timer: scheduled params require agent, workflow or harness work']
+            exported = cli('definitions', 'export')
+            assert exported['work'] == [] and exported['schedules'] == []
+
         definition = {'type': 'workflow', 'input': {'params': {'task': 'release checklist ready'},
             'steps': [
                 {'id': 'produce', 'action': {'type': 'echo', 'input': {'text': {'$ref': '/params/task'}}}},

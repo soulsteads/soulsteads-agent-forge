@@ -1494,14 +1494,8 @@ impl Core {
         self.permit(actor, "schedule", None)?;
         let definition = self.admitted(actor, id)?;
         self.validate_definition(actor, &definition, "execute")?;
-        if !crate::flow_core::accepts_params(&definition)
-            && input
-                .as_ref()
-                .is_some_and(|v| !v.is_object() || v.as_object().is_some_and(|o| !o.is_empty()))
-        {
-            return Err(Invalid("scheduled params require agent, workflow or harness work").into());
-        }
         if let Some(input) = &input {
+            crate::flow_core::check_schedule_params_kind(&definition, input)?;
             self.params_reference(actor, input)?;
         }
         let _edit = self.lock_schedule(&format!("{actor}.{name}")).await?;
