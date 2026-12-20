@@ -46,6 +46,7 @@ On Linux, start with a disposable PostgreSQL database and run:
 
 [Run the sample workflow](docs/first-workflow.md#quick-start) to create a release-readiness report, put it on a schedule, and open the run to see what each step returned.
 
+<a name="1-install-and-start-forge"></a><a name="2-run-a-two-step-workflow"></a><a name="3-put-it-on-a-schedule"></a>
 <a name="start-with-one-bash-script"></a><a name="manual-setup-from-source"></a>
 [Bash setup](docs/first-workflow.md#start-with-one-bash-script) · [Manual setup from source](docs/first-workflow.md#manual-setup-from-source)
 
