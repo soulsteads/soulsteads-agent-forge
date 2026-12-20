@@ -54,6 +54,8 @@ def main():
         fixture = Path(__file__).resolve().parents[1] / 'tests/fixtures/demo-plugin'
         shutil.copytree(fixture, plugin_source)
         config['actors']['operator']['types'].append('plugin.demo-fixture')
+        config['runners']['browser-layout-runner'] = {
+            'adapter': 'acp', 'executable': shutil.which('true'), 'args': ['acp']}
     if recovery_mode or studio_mode:
         observer_token = secrets.token_hex(32)
         config['actors']['observer'] = {'token': observer_token, 'capabilities': ['read'], 'types': []}
@@ -222,6 +224,12 @@ def main():
                     attention.get_by_role('link', name='Check runs that need reconciliation').click()
                     page.locator('#runs-results').get_by_role('link', name=admitted, exact=True).click()
                     expect(page.locator('.run-head')).to_contain_text('RECOVERY_REQUIRED')
+                    jump = page.get_by_role('button', name='Reconcile unknown effect', exact=True)
+                    jump.press('Enter')
+                    panel = page.get_by_role('region', name='Reconcile an unknown effect')
+                    expect(panel).to_be_focused()
+                    expect(panel).to_contain_text('owning provider')
+                    expect(page.get_by_role('button', name='Retry', exact=True)).to_have_count(0)
                 finally:
                     browser.close()
 
@@ -249,6 +257,7 @@ def main():
 
         assert Path(os.environ['TMPDIR']).is_dir()
         work_id = 'nested-ui-report'
+        nested_id = 'collect_approved_review_evidence_for_nested_report'
         def ref(path):
             return {'$ref': path}
 
@@ -256,17 +265,17 @@ def main():
             'params': {'topic': 'checklist ready', 'facts': [3, False, 'reviewed']},
             'steps': [
                 {'id': 'seed', 'action': {'type': 'echo', 'input': {'text': ref('/params/topic')}}},
-                {'id': 'nested', 'needs': ['seed'], 'action': {'type': 'workflow', 'input': {
+                {'id': nested_id, 'needs': ['seed'], 'action': {'type': 'workflow', 'input': {
                     'params': {'topic': ref('/steps/seed/output/text'), 'facts': ref('/params/facts')},
                     'steps': [
                         {'id': 'prepare', 'action': {'type': 'echo', 'input': {'text': ref('/params/topic')}}},
                         {'id': 'review', 'needs': ['prepare'], 'action': {'type': 'echo', 'input': {
                             'text': 'Reviewed: ${/steps/prepare/output/text}'}}}],
                     'output': {'text': ref('/steps/review/output/text'), 'facts': ref('/params/facts')}}}},
-                {'id': 'report', 'needs': ['nested'], 'action': {'type': 'echo', 'input': {
-                    'text': 'Delivered: ${/steps/nested/output/output/text}'}}}],
+                {'id': 'report', 'needs': [nested_id], 'action': {'type': 'echo', 'input': {
+                    'text': 'Delivered: ${/steps/' + nested_id + '/output/output/text}'}}}],
             'output': {'report': ref('/steps/report/output/text'),
-                       'facts': ref('/steps/nested/output/output/facts')}}}
+                       'facts': ref(f'/steps/{nested_id}/output/output/facts')}}}
         expected = {'report': 'Delivered: Reviewed: checklist ready', 'facts': [3, False, 'reviewed']}
 
         with sync_playwright() as pw:
@@ -280,7 +289,65 @@ def main():
                     tab.get_by_role('button', name='Connect', exact=True).click()
                     expect(tab.locator('#status')).to_contain_text('Current as of')
 
+                def is_method(method):
+                    return lambda response: response.url == url + '/api' and (
+                        response.request.post_data_json.get('method') == method)
+
+                def release_after_current(method, start, change_view, matches=None):
+                    """Hold the real response until the later operator action has rendered."""
+                    held = []
+
+                    def expected_request(request):
+                        if request.url != url + '/api':
+                            return False
+                        payload = request.post_data_json
+                        return payload.get('method') == method and (matches is None or matches(payload))
+
+                    def intercept(route):
+                        if expected_request(route.request) and not held:
+                            held.append((route, route.fetch()))
+                        else:
+                            route.continue_()
+
+                    page.route('**/api', intercept)
+                    try:
+                        with page.expect_request(expected_request):
+                            start()
+                        change_view()
+                        assert len(held) == 1
+                        route, response = held[0]
+                        assert response.ok and response.json()['ok']
+                        with page.expect_response(lambda received: received.request == route.request) as delivered:
+                            route.fulfill(response=response)
+                        assert delivered.value.finished() is None
+                        page.evaluate('() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
+                    finally:
+                        page.unroute('**/api', intercept)
+
+                def lose_schedule_response(tab, expected_status):
+                    seen = []
+
+                    def intercept(route):
+                        if route.request.post_data_json.get('method') == 'schedule':
+                            response = route.fetch()
+                            seen.append(response.status)
+                            route.abort('connectionfailed')
+                        else:
+                            route.continue_()
+
+                    tab.route('**/api', intercept)
+                    try:
+                        tab.locator('#sc-submit').click()
+                        expect(tab.locator('#sc-form-diag')).to_contain_text('Creation was not confirmed')
+                    finally:
+                        tab.unroute('**/api', intercept)
+                    assert seen == [expected_status], seen
+
                 page.goto(url)
+                page.locator('#token').fill('fixture-invalid-token')
+                page.get_by_role('button', name='Connect', exact=True).press('Enter')
+                expect(page.locator('#status')).to_contain_text('Could not sign in')
+                expect(page.locator('#token')).to_be_focused()
                 connect()
                 nav_links = page.locator('#forge-navigation a[data-view]:not([data-plugin-nav])')
                 icons = nav_links.locator('.nav-icon[aria-hidden="true"]')
@@ -289,7 +356,11 @@ def main():
                            for link in nav_links.all()), 'each core link needs one decorative icon'
                 glyphs = icons.all_text_contents()
                 assert all(glyphs) and len(set(glyphs)) == len(glyphs), 'expected distinct nonempty icons'
-                page.get_by_role('link', name='Workflows', exact=True).click()
+                page.get_by_role('link', name='Schedules', exact=True).click()
+                expect(page.get_by_role('link', name='Create a workflow', exact=True)).to_be_visible()
+                expect(page.locator('#sc-body')).to_contain_text('No schedules yet.')
+                expect(page.locator('#sc-body')).not_to_contain_text('null')
+                page.get_by_role('link', name='Open workflow library', exact=True).click()
                 expect(page.locator('#wf-empty')).to_contain_text('Create a workflow')
                 expect(page.locator('#wf-builder')).to_have_count(0)
                 page.get_by_role('link', name='+ New workflow', exact=True).click()
@@ -321,9 +392,48 @@ def main():
                 save('nested-refusal.json', {'diagnostic': diag.inner_text()})
 
                 assert apply(definition) == definition
-                page.get_by_role('button', name='Validate', exact=True).click()
+                validate = page.get_by_role('button', name='Validate', exact=True)
+                validate.click()
                 expect(diag).to_contain_text('Valid: 3 step(s)')
-                page.locator('#wf-id').fill(work_id)
+                params = page.locator('#wf-params')
+                params.fill('{"topic":0.10000000000000001}')
+                expect(page.locator('#wf-preview')).to_contain_text('Check parameter defaults')
+                validate.click()
+                expect(diag).to_contain_text('The browser would change a JSON number')
+                expect(params).to_have_value('{"topic":0.10000000000000001}')
+                params.fill('{"topic":"second draft"}')
+                expect(diag).to_be_empty()
+
+                def change_during_validation():
+                    params.fill('{"topic":')
+                    validate.click()
+                    expect(diag.get_by_role('alert')).to_be_visible()
+
+                release_after_current('validate', validate.click, change_during_validation)
+                expect(diag.get_by_role('alert')).to_be_visible()
+                assert 'Valid:' not in diag.inner_text()
+                assert apply(definition) == definition
+                draft_id = page.locator('#wf-id')
+                draft_id.fill(work_id)
+                with page.expect_response(is_method('snapshot')):
+                    page.locator('#refresh').click()
+                page.get_by_role('link', name='Queues', exact=True).click()
+                expect(page.get_by_role('link', name='Work queue only')).to_be_visible()
+
+                def open_work_queue():
+                    page.get_by_role('link', name='Work queue only').click()
+                    expect(page.get_by_role('link', name='All queues')).to_be_visible()
+                    expect(page.locator('#q-observed')).to_be_visible()
+
+                release_after_current('queues', page.locator('#q-body').get_by_role('button', name='Refresh').click,
+                                      open_work_queue)
+                expect(page).to_have_url(re.compile(r'/#/queues/work$'))
+                expect(page.get_by_role('link', name='All queues')).to_be_visible()
+                expect(page.get_by_role('link', name='Work queue only')).to_have_count(0)
+                page.go_back()
+                page.go_back()
+                expect(draft_id).to_have_value(work_id)
+                assert json.loads(page.locator('#wf-preview').text_content()) == definition
                 page.get_by_role('button', name='Create workflow', exact=True).click()
                 expect(page.get_by_role('heading', name=work_id, exact=True)).to_be_visible()
                 work = cli('workflows', 'show', work_id, '--json')
@@ -332,23 +442,79 @@ def main():
                 page.get_by_role('link', name='+ Add schedule', exact=True).click()
                 expect(page.locator('#sc-work')).to_have_value(work_id)
                 page.locator('#sc-name').fill('studio-annual')
+                with page.expect_response(is_method('schedule_stats')):
+                    page.locator('#refresh').click()
+                expect(page.locator('#sc-name')).to_have_value('studio-annual')
+                expect(page.locator('#sc-work')).to_have_value(work_id)
+                repeat = page.get_by_role('combobox', name='Repeat', exact=True)
+                repeat.select_option('daily')
+                page.get_by_label('Time of day', exact=True).fill('09:30')
+                page.locator('#sc-tz').fill('UTC')
+                page.locator('#sc-check').click()
+                expect(page.locator('#sc-preview')).to_contain_text('0 30 9 * * *')
+                expect(page.locator('#sc-preview')).to_contain_text('Timing preview')
+                repeat.select_option('weekly')
+                expect(page.locator('#sc-preview')).to_be_empty()
+                page.get_by_role('combobox', name='Day of week', exact=True).select_option('6')
+                page.locator('#sc-check').click()
+                expect(page.locator('#sc-preview')).to_contain_text('0 30 9 * * 6')
+                repeat.select_option('advanced')
                 # Target a date months away, so this UI test never executes the schedule.
-                page.locator('#sc-cron').fill('0 0 1 1 *' if time.gmtime().tm_mon != 1 else '0 0 1 7 *')
+                annual = '0 0 1 1 *' if time.gmtime().tm_mon != 1 else '0 0 1 7 *'
+                page.locator('#sc-cron').fill(annual)
+                repeat.select_option('hourly')
+                repeat.select_option('advanced')
+                expect(page.locator('#sc-cron')).to_have_value(annual)
                 page.locator('#sc-tz').fill('UTC')
                 page.locator('#sc-check').click()
                 expect(page.locator('#sc-preview')).to_contain_text('Next due ticks')
-                page.locator('#sc-submit').click()
+                lose_schedule_response(page, 200)
+                page.get_by_role('button', name='Check saved schedules', exact=True).click()
+                expect(page.locator('#sc-form-diag')).to_contain_text('matches the submitted values')
+                expect(page.locator('#sc-form-diag')).to_contain_text('creation request remains unconfirmed')
+                expect(page.locator('#sc-name')).to_have_value('studio-annual')
+                page.get_by_role('link', name='Open saved schedule', exact=True).click()
                 page.wait_for_url('**/#/schedules/operator.studio-annual')
                 item = cli('schedules', 'show', 'operator.studio-annual', '--json')
                 assert item['context']['work_id'] == work_id
+                candidate_cron = '0 3 1 2 *'
+                for duplicate_cron in (item['schedule'], candidate_cron):
+                    duplicate = browser.new_page()
+                    try:
+                        duplicate.goto(url + '/#/schedules?work=' + work_id)
+                        connect(duplicate)
+                        duplicate.locator('#sc-name').fill('studio-annual')
+                        duplicate.get_by_role('combobox', name='Repeat', exact=True).select_option('advanced')
+                        duplicate.locator('#sc-cron').fill(duplicate_cron)
+                        duplicate.locator('#sc-tz').fill('UTC')
+                        lose_schedule_response(duplicate, 400)
+                        duplicate.get_by_role('button', name='Check saved schedules', exact=True).click()
+                        collision = duplicate.locator('#sc-form-diag')
+                        expected_message = 'matches the submitted values' if duplicate_cron == item['schedule'] else 'differs in cron'
+                        expect(collision).to_contain_text(expected_message)
+                        expect(duplicate.locator('#sc-submit')).to_be_disabled()
+                        expect(duplicate.locator('#sc-cron')).to_have_value(duplicate_cron)
+                        expect(duplicate).to_have_url(re.compile(r'/#/schedules\?work='))
+                        duplicate.get_by_role('link', name='Open saved schedule', exact=True).click()
+                        expect(duplicate.locator('#sc-head')).to_contain_text(item['schedule'])
+                        duplicate.go_back()
+                        expect(duplicate.locator('#sc-cron')).to_have_value(duplicate_cron)
+                    finally:
+                        duplicate.close()
+                schedules = cli('schedules', 'list')
+                assert [schedule['schedule_name'] for schedule in schedules] == ['operator.studio-annual']
+                assert cli('schedules', 'show', 'operator.studio-annual', '--json') == item
                 # The active schedule refreshes in the background. A draft belongs
                 # to the operator, not to the next occurrence/history response.
                 tags = page.locator('#sc-edit-tags')
-                with page.expect_response(lambda response: response.url == url + '/api'
-                                          and response.request.post_data_json.get('method') == 'schedule_show',
-                                          timeout=12000):
+                def enter_schedule_draft():
                     tags.fill('unsaved-tag')
                     tags.press('Tab')
+
+                release_after_current(
+                    'schedule_show', lambda: None, enter_schedule_draft,
+                    matches=lambda request: request['params']['name'] == 'operator.studio-annual',
+                )
                 expect(page.locator('#sc-alert')).to_contain_text('Unsaved schedule edits')
                 expect(tags).to_have_value('unsaved-tag')
                 page.locator('#sc-pause').click()
@@ -437,10 +603,89 @@ def main():
                 assert run['work_id'] == work_id and run['status'] == 'SUCCESS'
                 assert run['output']['output'] == expected and not run.get('effects')
                 assert run['output']['output']['facts'][1] is False
-                nested = run['output']['steps']['nested']['output']
+                nested = run['output']['steps'][nested_id]['output']
                 assert nested['steps']['review']['output']['text'] == 'Reviewed: checklist ready'
-                assert any('nested/step:review' in step['function_name'] for step in run['steps'])
+                assert any(f'{nested_id}/step:review' in step['function_name'] for step in run['steps'])
                 expect(page.locator('#run-logs').get_by_label('Source')).to_be_visible()
+                steps_panel = page.get_by_role('region', name='Run steps', exact=True)
+                step = steps_panel.locator(f'tbody[data-step-id="{nested_id}"]')
+                authored = step.get_by_text('Authored input', exact=True)
+                page.set_viewport_size({'width': 320, 'height': 850})
+                expect(step.get_by_role('cell', name='COMPLETED', exact=True)).to_be_visible()
+                expect(steps_panel.get_by_role('columnheader', name='Checkpoint time', exact=True)).to_be_visible()
+                expect(step.locator('.run-evidence-action')).to_have_text('workflow')
+                output = step.get_by_text('Output', exact=True)
+                expect(output).to_be_visible()
+                output.press('Enter')
+                exact = output.locator('..').locator('pre')
+                expect(exact).to_be_visible()
+                assert json.loads(exact.text_content()) == nested
+                assert steps_panel.evaluate('node => node.scrollWidth === node.clientWidth'), 'timeline overflows at 320 px'
+                authored.press('Enter')
+                expect(authored.locator('..')).to_have_attribute('open', '')
+                identity = page.locator('#run-identity summary')
+                identity.press('Enter')
+                expect(page.locator('#run-identity code')).to_have_text(run_id)
+                expect(page.locator('#run-identity code')).to_be_visible()
+                previous = identity.element_handle()
+                with page.expect_response(is_method('inspect')):
+                    page.locator('#run-refresh').evaluate('button => button.click()')
+                page.wait_for_function('node => !node.isConnected', arg=previous)
+                expect(identity).to_be_focused()
+                expect(page.locator('#run-identity code')).to_be_visible()
+                authored.focus()
+                previous = authored.element_handle()
+                with page.expect_response(is_method('inspect')):
+                    page.locator('#run-refresh').evaluate('button => button.click()')
+                page.wait_for_function('node => !node.isConnected', arg=previous)
+                expect(authored).to_be_focused()
+                expect(authored.locator('..')).to_contain_text('/steps/seed/output/text')
+                expect(exact).to_be_visible()
+                assert steps_panel.evaluate('node => node.scrollWidth === node.clientWidth'), 'expanded input widens the timeline'
+                logs = page.locator('#log-entries')
+                expect(logs.get_by_role('columnheader', name='Type', exact=True)).to_be_visible()
+                expect(logs.get_by_role('rowheader', name='run', exact=True)).to_be_visible()
+                assert logs.evaluate("""node => ['thead th:last-child', 'tbody th code'].every(selector => {
+                    const text = document.createRange();
+                    text.selectNodeContents(node.querySelector(selector));
+                    return text.getClientRects().length === 1;
+                })"""), 'log type wraps at 320 px'
+                with page.expect_response(is_method('snapshot')):
+                    page.locator('#refresh').click()
+                for width in (320, 390, 768):
+                    page.set_viewport_size({'width': width, 'height': 850})
+                    for view, ready_selector in (
+                        ('overview', '#ov-health tr[data-runner="browser-layout-runner"]'),
+                        ('queues', '.q-facts'),
+                        ('providers', '#pv-model-url'),
+                        ('settings', '#st-table'),
+                        ('operations', '#run-list'),
+                    ):
+                        page.evaluate("(view) => { location.hash = '#/' + view; }", view)
+                        expect(page.locator(ready_selector).first).to_be_visible()
+                        if view == 'operations':
+                            expect(page.locator('#run-list')).to_contain_text(run_id)
+                            runner_row = page.locator('#runners tr').filter(has_text='browser-layout-runner')
+                            work_row = page.locator('#works tr').filter(has_text=work_id)
+                            for cell in (
+                                *(page.locator('#runner-panel').get_by_role('columnheader', name=name, exact=True)
+                                  for name in ('Adapter', 'Permission', 'Available')),
+                                runner_row.get_by_role('cell', name='acp', exact=True),
+                                page.get_by_role('columnheader', name='Enabled', exact=True),
+                                work_row.get_by_role('cell', name='workflow', exact=True),
+                            ):
+                                expect(cell).to_be_visible()
+                                lines = cell.evaluate('''cell => {
+                                    const range = document.createRange();
+                                    range.selectNodeContents(cell);
+                                    return new Set([...range.getClientRects()].filter(rect => rect.width > 0)
+                                        .map(rect => Math.round(rect.top))).size;
+                                }''')
+                                assert lines == 1, f'{cell.text_content()} splits across {lines} lines at {width}px'
+                        assert page.evaluate('document.documentElement.scrollWidth === innerWidth'), f'{view} overflows at {width}px'
+                page.set_viewport_size({'width': 1280, 'height': 720})
+                page.evaluate("(run) => { location.hash = '#/runs/' + run; }", run_id)
+                expect(page.locator('#run-head')).to_be_visible()
                 validated, mcp_work, mcp_run = mcp_calls(
                     ('forge_validate', {'definition': definition}),
                     ('forge_work', {'work_id': work_id}),
@@ -460,7 +705,9 @@ def main():
                     'work': work, 'run': run, 'mcp': {'validate': validated, 'work': mcp_work, 'run': mcp_run}})
 
                 def read_browser():
-                    expect(page.locator('.run-head')).to_contain_text(run_id)
+                    page.locator('#run-identity summary').press('Enter')
+                    expect(page.locator('#run-identity code')).to_have_text(run_id)
+                    expect(page.locator('#run-identity code')).to_be_visible()
                     expect(page.locator('#runs-body')).to_contain_text(expected['report'])
 
                 page.reload()
@@ -655,6 +902,16 @@ def main():
                     'text': 'Observed: ${/steps/produce/output/text}'}}}],
             'output': {'report': {'$ref': '/steps/consume/output/text'}}}}
         cli('work', 'register', 'report', '--definition', '-', data=definition)
+        distant_cron = f'0 {(time.gmtime().tm_hour + 4) % 24} * * *'
+        cli('schedules', 'create', 'smoke-refused-run', '--work-id', 'report',
+            '--cron', distant_cron, '--tz', 'UTC')
+        deleted = 'operator.smoke-refused-run'
+        cli('schedules', 'delete', deleted)
+        refusal = cli('schedules', 'run', deleted, '--json', refused=True)
+        assert refusal.strip() == 'schedule is deleted; its history stays readable, but it cannot be run'
+        assert commands[-1]['stdout'] == ''
+        assert cli('schedules', 'history', deleted, '--json')['occurrences'] == []
+        assert cli('runs', 'list') == []
         rid = cli('work', 'run', 'report', '--key', 'first-report')['run_id']
         manual = wait(rid)
         expected = {'report': 'Observed: release checklist ready'}
@@ -680,6 +937,16 @@ def main():
         observed = wait(due['run_id'])
         assert observed['output']['output'] == expected
         save('due.json', {'occurrence': due, 'inspection': observed})
+        # A due run keeps the parameters of its occurrence after an in-place edit.
+        replacement = {'task': 'next checklist'}
+        cli('schedules', 'edit', schedule, '--params', '-', data=replacement)
+        edited = cli('schedules', 'show', schedule, '--json')
+        assert edited['status'] == 'PAUSED' and edited['params'] == replacement
+        assert edited['revision'] > paused['revision']
+        assert any(row['occurrence_id'] == due['occurrence_id'] and
+                   row['run_id'] == due['run_id'] and row['run']['output'] == observed['output']
+                   for row in edited['occurrences']), 'edit lost the previous occurrence'
+        save('edited-schedule.json', edited)
         # Real MCP call against the running service; compare with the CLI/API records
         # created earlier in this smoke (identity, work, status and output, not output alone).
         mcp_due = mcp_read(due['run_id'])
@@ -706,12 +973,14 @@ def main():
                     page.locator('#token').fill(token)
                     page.get_by_role('button', name='Connect', exact=True).click()
                     page.wait_for_function("() => document.querySelector('#status').textContent.startsWith('Current as of')")
-                    page.locator('#token').fill('')
+                    expect(page.locator('#token')).to_have_value('')
                     # Follow the same Runs list and detail links as an operator.
                     page.get_by_role('link', name='Runs', exact=True).click()
                     page.locator('#runs-results').get_by_role('link', name=due['run_id'], exact=True).click()
                     detail = page.locator('#runs-body')
-                    expect(detail.locator('.run-head')).to_contain_text(due['run_id'])
+                    detail.locator('#run-identity summary').press('Enter')
+                    expect(detail.locator('#run-identity code')).to_have_text(due['run_id'])
+                    expect(detail.locator('#run-identity code')).to_be_visible()
                     expect(detail.locator('.run-head')).to_contain_text('SUCCESS')
                     expect(detail).to_contain_text('Observed: release checklist ready')
                     text = detail.inner_text()
