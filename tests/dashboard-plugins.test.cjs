@@ -76,6 +76,7 @@ test("enabled extension links keep their route and label beside a decorative ico
   assert.equal(icon?.className, "nav-icon");
   assert.equal(icon.attrs["aria-hidden"], "true");
   assert.equal(icon.children[0]?.tag, "svg");
+  assert.equal(icon.children[0]?.attrs.focusable, "false");
   assert.equal(label.textContent, "Fixture & reports");
 });
 

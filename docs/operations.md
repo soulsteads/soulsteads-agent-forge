@@ -237,7 +237,41 @@ Enter an actor token at the service URL. The dashboard keeps it in tab memory, n
 | **Providers**, **Settings** | Edit validated configuration and see where each effective setting comes from, with secrets redacted. Restart Forge yourself to apply changes. |
 | **Transfer** | Start an online backup and list archives. [Restore](recovery.md#explicit-restore) is CLI-only. |
 
+On a run's **Steps** timeline, **Checkpoint time** is the elapsed span from the
+earliest recorded checkpoint start to the latest recorded checkpoint completion
+for that step. It can omit waits such as a durable delay before a checkpoint.
+A dash means the service lacks usable timestamps, and the timeline has no
+per-step attempt counts. See **Native step checkpoints** for the underlying
+records. Open **Authored input** or **Output** on a step to inspect the recorded
+payload. In a bounded **Output preview**, choose **Load complete** when
+available. A successful load replaces the preview with **Complete output**.
+
+### First workflow and schedule
+
+1. Open the dashboard URL from the foreground `serve` command. Use the scoped actor token from your administrator or from `actors.<actor>.token` in your Forge home’s `config.json`.
+2. Open **Schedules**. In an empty home, choose **Create a workflow**, then **Load example**. Give it an ID and choose **Validate**, then **Create workflow**. Validation checks the current definition without registering it.
+3. Open **Add schedule** on the workflow and name the schedule. Choose hourly, daily, weekdays or weekly timing, or choose **Advanced cron** for an expression. Select the IANA time zone that should govern the schedule and choose **Check timing**. The scheduler preview shows the next ticks in the schedule’s time zone and in UTC, including any offset change among those ticks. Choose **Create schedule** and use **Occurrence history** to verify execution.
+
+Workflow and new schedule drafts stay in the current tab when you switch views, use Back, or press the dashboard’s **Refresh** button. Choose **Discard draft** to start over. The browser asks before a full reload or sign-out would remove either unsaved draft.
+
+#### Operator checks
+
+Use an empty disposable PostgreSQL database and a disposable Forge home. Follow the steps above through the installed dashboard. Repeat at 320 and 390 CSS pixels, a tablet width and a desktop width, using keyboard and touch where available. Check focus on the connection form, builder controls and the queue navigation.
+
+1. Submit a rejected token, then a valid token. The rejected attempt should return focus to the empty token field and leave the requested view available after a successful sign-in.
+2. Validate an example definition, change its parameters and confirm the success message clears. Hold a validation response, enter invalid JSON, and validate again. When the held response arrives, the current error should remain. The installed browser smoke test exercises the delay using a real Forge response.
+3. Edit the workflow and schedule forms, navigate away, use Back, and press the dashboard’s **Refresh**. Check that the values survive. Decline **Discard draft** and check them again. Confirm discard and check that the form resets.
+4. Delay an all-queues refresh while opening **Work queue only**. When the refresh arrives, the work-queue URL, heading and results should agree. Compare the work queue with `soulsteads-forge queues show work --json` or MCP `forge_queues`.
+5. Create a schedule for one imminent synthetic echo run in the disposable home. Check the exact occurrence and its run ID through the browser, CLI and MCP. Stop the fixture and confirm it left no active service.
+6. Preview each recurrence preset and an advanced expression. Use a time zone that differs from your browser’s, and an expression whose next ticks cross that zone’s daylight-saving change. Compare the local and UTC timestamps with `soulsteads-forge schedules check --cron EXPR --tz IANA --json` and observe that changing the time or time zone clears the earlier preview.
+
+If the dashboard cannot confirm creation, choose **Check saved schedules**. Forge compares the submitted values with its saved record. A matching or conflicting record stays available for inspection while the request remains unconfirmed and your draft stays open.
+
+The dashboard preserves the draft if a JSON number would change when the browser sends it. Submit the original JSON through Forge CLI or MCP. If saved schedule parameters contain a number the browser cannot display exactly, those interfaces can show the original values. Timing and tag changes in the dashboard preserve the saved parameters.
+
 For a run in `RECOVERY_REQUIRED`, **Runs** offers reconciliation. Record `applied` (API `completed`) or `not_applied` only after independently verifying the outcome. Provide an evidence note and confirm the effect has settled. Reconciliation does not replay the call.
+
+In **Runs**, expand **Full run ID** to select the exact identifier for CLI or MCP lookup. Each step shows its state and duration when available, with its action and recorded output or failure beneath it. Expand **Authored input** to see what a workflow step was defined to receive. Use **External effect receipts** for recorded effect states. **Reconcile unknown effect** moves keyboard focus to the evidence form when the actor can reconcile the run.
 
 **Live events.** `POST /api/stream` with body `{"run_id":...}` and the `Authorization: Bearer` header returns server-sent events (`state`, `effect`, `approval`, and the harness `agent_message_chunk`, `tool_call`, `tool_call_update`, `permission` events, then `end`), each with a stable id, redacted and bounded. The token is never accepted in a URL. A connection lasts at most ten minutes; the dashboard falls back to polling the paginated `run_logs` if the stream is unavailable.
 

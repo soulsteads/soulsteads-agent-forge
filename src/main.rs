@@ -146,6 +146,10 @@ async fn main() -> std::process::ExitCode {
             if let Some(status) = error.downcast_ref::<agent_forge::client::ExitStatus>() {
                 return std::process::ExitCode::from(status.0);
             }
+            if let Some(refusal) = error.downcast_ref::<agent_forge::backup::RestoreRefusal>() {
+                eprintln!("{refusal}");
+                return std::process::ExitCode::FAILURE;
+            }
             let denied = error
                 .downcast_ref::<agent_forge::core::Denied>()
                 .map(|_| error.to_string());

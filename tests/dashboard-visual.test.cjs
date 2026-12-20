@@ -22,8 +22,14 @@ test("core navigation pairs every visible label with a distinct decorative vecto
   for (const [,view,body] of links) {
     const path = /<svg class="nav-icon" aria-hidden="true"[^>]*><path d="([^"]+)"\/><\/svg><span>[^<]+<\/span>/.exec(body);
     assert.ok(path && !marks.has(path[1]), view);
+    assert.match(body, /focusable="false"/);
     marks.add(path[1]);
   }
+});
+
+test("overview tables can wrap when extension navigation is present at phone width", () => {
+  assert.match(ui, /@media \(max-width: 380px\) \{[\s\S]*?#view-overview \.card table \{ overflow-wrap: anywhere; \}/);
+  assert.match(ui, /#x-body > h2 \{ overflow-wrap: anywhere; \}/);
 });
 
 function cssToken(css, name) {
@@ -45,13 +51,13 @@ function contrastRatio(first, second) {
 
 test("dashboard keeps a light operator workspace with visible keyboard focus", () => {
   for (const token of [
-    "--ss-canvas: #f3f5f7",
+    "--ss-canvas: #f5f7fb",
     "--ss-surface: #ffffff",
-    "--ss-ink: #152333",
-    "--ss-muted: #526274",
-    "--ss-border: #d8e0e8",
-    "--ss-primary: #146254",
-    "--ss-focus: #146254",
+    "--ss-ink: #14213a",
+    "--ss-muted: #4c5c75",
+    "--ss-border: #dbe4f0",
+    "--ss-primary: #4338ca",
+    "--ss-focus: #4338ca",
   ]) assert.match(base, new RegExp(token));
 
   assert.match(base, /color-scheme:\s*light/);
@@ -63,10 +69,10 @@ test("dashboard keeps a light operator workspace with visible keyboard focus", (
 
 test("sidebar keyboard focus has a light outline with at least 3:1 contrast", () => {
   const sidebarFocus = cssToken(base, "--ss-sidebar-focus");
-  assert.equal(cssToken(base, "--ss-focus"), "#146254", "light canvas focus matches the primary action");
+  assert.equal(cssToken(base, "--ss-focus"), "#4338ca", "light canvas focus remains indigo");
   assert.ok(
-    contrastRatio(sidebarFocus, "#132131") >= 3,
-    `sidebar focus ${sidebarFocus} must contrast at least 3:1 against #132131`,
+    contrastRatio(sidebarFocus, "#14213a") >= 3,
+    `sidebar focus ${sidebarFocus} must contrast at least 3:1 against #14213a`,
   );
   assert.match(
     ui,
@@ -81,7 +87,15 @@ test("sidebar keyboard focus has a light outline with at least 3:1 contrast", ()
 test("dashboard asset contract preserves local styles and responsive navigation", () => {
   assert.match(page, /<link rel="stylesheet" href="\/assets\/forge-base\.css">/);
   assert.match(page, /<link rel="stylesheet" href="\/assets\/forge-ui\.css">/);
-  assert.doesNotMatch(page, /https?:\/\//);
-  assert.match(ui, /\.app-sidebar\s*\{[\s\S]*?background:\s*#132131/);
+  const helpLink = 'href="https://github.com/soulsteads/soulsteads-agent-forge#quick-start"';
+  assert.doesNotMatch(page.replace(helpLink, ""), /https?:\/\//);
+  assert.match(ui, /\.app-sidebar\s*\{[\s\S]*?background:\s*#14213a/);
   assert.match(ui, /\.connection-bar\s*\{[\s\S]*?border-radius:\s*16px/);
+});
+
+test("the disconnected console describes how to find the token without changing the input", () => {
+  assert.match(page, /<input id="token" type="password" autocomplete="off" required aria-describedby="token-help">/);
+  assert.match(page, /<summary>Where do I find my token\?<\/summary>/);
+  assert.match(page, /<code>actors\.operator\.token<\/code> in its private <code>config\.json<\/code>/);
+  assert.match(page, /href="https:\/\/github\.com\/soulsteads\/soulsteads-agent-forge#quick-start" target="_blank" rel="noopener noreferrer"/);
 });

@@ -1,17 +1,17 @@
 :root {
   color-scheme: light;
-  --ss-canvas: #f3f5f7;
+  --ss-canvas: #f5f7fb;
   --ss-surface: #ffffff;
-  --ss-inset: #f6f9fa;
-  --ss-ink: #152333;
-  --ss-muted: #526274;
-  --ss-border: #d8e0e8;
-  --ss-border-strong: #637986;
-  --ss-primary: #146254;
-  --ss-primary-hover: #0d5146;
-  --ss-selected: #e8f3ef;
-  --ss-focus: #146254;
-  --ss-sidebar-focus: #a6f0d7;
+  --ss-inset: #f8faff;
+  --ss-ink: #14213a;
+  --ss-muted: #4c5c75;
+  --ss-border: #dbe4f0;
+  --ss-border-strong: #7889a3;
+  --ss-primary: #4338ca;
+  --ss-primary-hover: #3730a3;
+  --ss-selected: #eeedff;
+  --ss-focus: #4338ca;
+  --ss-sidebar-focus: #c7d2fe;
   --ss-shadow: 0 10px 26px rgb(20 33 58 / 8%);
   --canvas: var(--ss-canvas);
   --panel: var(--ss-surface);
@@ -50,7 +50,7 @@ a { color: var(--accent); text-underline-offset: .18em; }
 table { border-collapse: collapse; width: 100%; }
 td, th { text-align: left; padding: 11px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
 thead th { color: var(--muted); font-size: .83rem; font-weight: 700; }
-tbody tr:hover { background: var(--ss-inset); }
+tbody tr:hover { background: #f3f4ff; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--inset); border: 1px solid var(--line); border-radius: 8px; padding: 12px; max-height: 500px; overflow: auto; }
 .scroll { overflow: auto; }
 .danger { color: #b42318; }
@@ -59,9 +59,3 @@ summary { cursor: pointer; }
 [hidden] { display: none !important; }
 @media (forced-colors: active) { :focus-visible { outline: 3px solid Highlight; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; } }
-
-/* Keep step identifiers readable while comparing runs. */
-th { text-align: start; font-size: .875rem; font-weight: 650; }
-td, output { font-variant-numeric: tabular-nums; }
-:where(pre, code) { font-family: ui-monospace, monospace; }
-@media (pointer: coarse) { button, input:not([type=checkbox]), select { min-height: 44px; } }
