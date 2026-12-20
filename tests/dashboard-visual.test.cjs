@@ -10,6 +10,11 @@ const base = fs.readFileSync(path.join(root, "assets/forge-base.css"), "utf8");
 const ui = fs.readFileSync(path.join(root, "assets/forge-ui.css"), "utf8");
 const page = fs.readFileSync(path.join(root, "assets/dashboard.html"), "utf8");
 
+test("dashboard header reuses the tab icon as decorative artwork", () => {
+  assert.match(page, /rel="icon" type="image\/svg\+xml" href="\/assets\/favicon\.svg"/);
+  assert.match(page, /<img class="brand-mark" src="\/assets\/favicon\.svg" width="38" height="38" alt="">/);
+});
+
 function cssToken(css, name) {
   const match = css.match(new RegExp(`${name}:\\s*(#[0-9a-f]{6})`, "i"));
   assert.ok(match, `expected ${name} to be a six-digit hex token`);
@@ -65,7 +70,8 @@ test("sidebar keyboard focus has a light outline with at least 3:1 contrast", ()
 test("dashboard asset contract preserves local styles and responsive navigation", () => {
   assert.match(page, /<link rel="stylesheet" href="\/assets\/forge-base\.css">/);
   assert.match(page, /<link rel="stylesheet" href="\/assets\/forge-ui\.css">/);
-  assert.doesNotMatch(page, /\bsrc="https?:\/\/|<link\b[^>]*\bhref="https?:\/\//);
+  const helpLink = 'href="https://github.com/soulsteads/soulsteads-agent-forge#quick-start"';
+  assert.doesNotMatch(page.replace(helpLink, ""), /https?:\/\//);
   assert.match(ui, /\.app-sidebar\s*\{[\s\S]*?background:\s*#14213a/);
   assert.match(ui, /\.connection-bar\s*\{[\s\S]*?border-radius:\s*16px/);
 });

@@ -12,6 +12,13 @@ function section(source, start, end) {
 const root = require("node:path").resolve(__dirname, "..");
 const ui = fs.readFileSync(process.env.FORGE_SCHEDULES_UI || root + "/assets/forge-ui.js", "utf8");
 const core = fs.readFileSync(root + "/assets/forge-core.js", "utf8");
+const parseJson = vm.runInNewContext(
+  section(core, "function parseAuthoringJson(", "async function act(") + "\nparseAuthoringJson"
+);
+const compareIntent = vm.runInNewContext(
+  section(ui, "function hasInexactReadbackNumber(", "function scheduleForm(") + "\ncompareScheduleIntent"
+);
+const presetCron = vm.runInNewContext(section(ui, "function presetCron(", "function schedulePresetFields(") + "\npresetCron");
 const source = [
   section(ui, "function h(", "const when = "),
   section(ui, "const chip = ", "function newKey("),
@@ -38,6 +45,7 @@ class Element {
   setAttribute(key, value) { this.attributes[key] = String(value); }
   get dataset() { return { name: this.attributes["data-name"] }; }
   addEventListener(event, listener) { this.listeners[event] = listener; }
+  reportValidity() { return !Object.hasOwn(this.attributes, "required") || this.value !== ""; }
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; }
   findAll(predicate) {
@@ -68,13 +76,13 @@ function offlinePage({ schedulePolling = false } = {}) {
   let nextTimer = 0;
   const $ = id => roots.get(id) ?? body.findAll(node => node.attributes.id === id)[0];
   const read = (method, params) => {
-    assert(["snapshot", "schedules", "schedule_stats", "schedule_show", "schedule_action", "schedule_update"].includes(method),
+    assert(["snapshot", "schedules", "schedule_stats", "schedule_show", "schedule_preview", "schedule_action", "schedule_update"].includes(method),
       "only fixture schedule calls are permitted");
     return new ContextPromise((resolve, reject) => calls.push({
       method, params: params === undefined ? undefined : JSON.parse(JSON.stringify(params)), resolve, reject,
     }));
   };
-  const F = { call: read, connected: () => true, onConnect: [],
+  const F = { call: read, parseJson, connected: () => true, onConnect: [],
     status(message) { globals.push(message); status.textContent = message; } };
   const context = vm.createContext({
     document: {
@@ -118,6 +126,57 @@ function offlinePage({ schedulePolling = false } = {}) {
   };
 }
 const afterReads = () => new Promise(resolve => setImmediate(resolve));
+
+test("schedule recovery compares canonical timing, complete parameters and normalized tags", () => {
+  const requested = { work_id: "report", cron: "30 9 * * MON-FRI", tz: "America/New_York",
+    params: { report: { b: [1, 2], a: false }, date: "today" }, tags: [" Review ", "review", "Daily"] };
+  const timing = { schedule: "0 30 9 * * MON-FRI", cron_timezone: "America/New_York" };
+  const saved = { context: { work_id: "report", params: { summary: true, preview: "bounded" } },
+    schedule: timing.schedule, cron_timezone: timing.cron_timezone, status: "ACTIVE", pending_edit: null,
+    params: { date: "today", report: { a: false, b: [1, 2] } }, tags: ["daily", "review"] };
+  assert.deepEqual(Array.from(compareIntent(saved, requested, timing).differences), []);
+  assert.deepEqual(Array.from(compareIntent({ ...saved, params: { date: "today", report: { a: false, b: [2, 1] } } },
+    requested, timing).differences), ["parameters"]);
+});
+
+test("a same-name schedule with changed intent or state cannot qualify as a matching readback", () => {
+  const requested = { work_id: "report", cron: "30 9 * * *", tz: "UTC", params: {}, tags: ["report"] };
+  const timing = { schedule: "0 30 9 * * *", cron_timezone: "UTC" };
+  const saved = { context: { work_id: "other" }, schedule: "0 0 9 * * *", cron_timezone: "America/Chicago",
+    params: null, tags: ["other"], status: "ACTIVE", pending_edit: { revision: 1 } };
+  assert.deepEqual(Array.from(compareIntent(saved, requested, timing).differences),
+    ["work", "cron", "time zone", "parameters", "tags", "state"]);
+});
+
+test("authoring preserves equivalent decimals, exponents, large exact numbers and number-like strings", () => {
+  assert.equal(JSON.stringify(parseJson('{"n":[0.100,12e-3,9007199254740992,1e100],"text":"9007199254740993\\\"1e999"}')),
+    '{"n":[0.1,0.012,9007199254740992,1e+100],"text":"9007199254740993\\\"1e999"}');
+});
+
+test("authoring refuses JSON whose numeric meaning would change in the browser", () => {
+  for (const input of ["9007199254740993", "-9007199254740993", "0.10000000000000001", "1e400", "1e-400", "-0.0"]) {
+    assert.throws(() => parseJson('[{"amount":' + input + '}]'), /browser would change a JSON number/, input);
+  }
+});
+
+test("rounded readback of an adjacent i64 stays indeterminate after JSON decoding", () => {
+  const requested = { work_id: "report", params: { counter: 9007199254740992 }, tags: [] };
+  const saved = { context: { work_id: "report" }, schedule: "0 30 9 * * *", cron_timezone: "UTC",
+    params: JSON.parse('{"counter":9007199254740993}'), tags: [], status: "ACTIVE", pending_edit: null };
+  const timing = { schedule: saved.schedule, cron_timezone: saved.cron_timezone };
+  const comparison = compareIntent(saved, requested, timing);
+  assert.deepEqual(Array.from(comparison.differences), []);
+  assert.equal(comparison.exactParams, false);
+});
+
+test("schedule presets generate minute-first cron for each supported frequency", () => {
+  assert.equal(presetCron("hourly", "0"), "0 * * * *");
+  assert.equal(presetCron("hourly", "25"), "25 * * * *");
+  assert.equal(presetCron("daily", "", "00:05"), "5 0 * * *");
+  assert.equal(presetCron("weekdays", "", "17:30"), "30 17 * * MON-FRI");
+  assert.equal(presetCron("weekly", "", "09:15", "0"), "15 9 * * 0");
+  assert.equal(presetCron("weekly", "", "", "6"), "");
+});
 
 function sample(label, count) {
   const work = label + ".echo", name = "operator.team." + label;
@@ -266,6 +325,23 @@ test("a retired list result cannot replace the actual detail and its occurrence 
   await older;
   assert.equal(f.detailMounted(), true);
   assert.deepEqual(f.detail(), before);
+});
+
+test("occurrence history has a labelled keyboard scroll region with native column headers", async () => {
+  const f = await mounted();
+  const detail = f.navigate("#/schedules/operator.team.latest");
+  answer(f, 2, "schedule_show", latest.detail, { name: "operator.team.latest", limit: 20 });
+  await detail;
+  const table = f.node("sc-occurrences");
+  const [region] = f.node("sc-body").findAll(n => n.attributes["aria-label"] === "Occurrence history");
+  assert.ok(region, "the occurrence table needs a named scroll region");
+  assert.equal(region.attributes.role, "region");
+  assert.equal(region.attributes.tabindex, "0");
+  assert.match(region.className, /\bscroll\b/);
+  assert.deepEqual(region.children, [table]);
+  assert.deepEqual(table.findAll(n => n.localName === "th").map(n => [n.textContent, n.attributes.scope]),
+    ["Time", "Kind", "Handoff", "Outcome", "Run", "Result"].map(name => [name, "col"]));
+  assert.deepEqual(f.detail().links, ["#/runs/latest%2Ffinal"]);
 });
 
 test("opening schedule detail retires the create form but keeps the list on refusal", async () => {
@@ -503,4 +579,54 @@ test("an interrupted edit retains the draft and requires a read before another s
   assert.equal(save.disabled, true);
   await save.listeners.click();
   assert.equal(f.calls.filter(call => call.method === "schedule_update").length, 1);
+});
+
+const timingResult = {
+  schedule: "0 0 * * * *", cron_timezone: "UTC", upcoming: [{ local: "next", utc: "next UTC" }],
+};
+test("changing create timing clears the previous success, including on a failed check", async () => {
+  const f = await mounted();
+  const box = f.node("sc-preview"), cron = f.node("sc-cron"), tz = f.node("sc-tz");
+  const check = f.node("sc-check").listeners.click;
+  const valid = check();
+  answer(f, 2, "schedule_preview", timingResult, { cron: cron.value, tz: tz.value });
+  await valid;
+  assert.match(text(box), /Valid expression .*UTC/);
+
+  cron.value = "not a cron expression";
+  cron.listeners.input();
+  assert.equal(text(box), "");
+  const invalid = check();
+  f.calls[3].reject(new Error("Invalid cron"));
+  await invalid;
+  assert.match(text(box), /Invalid cron/);
+  assert.doesNotMatch(text(box), /Valid:/);
+  assert.equal(box.children[0].attributes.role, "alert");
+});
+
+test("edit timing ignores late preview responses after input changes or a newer check", async () => {
+  const f = offlinePage(), name = initial.detail.schedule_name;
+  const open = f.navigate("#/schedules/" + name);
+  answer(f, 0, "schedule_show", { ...initial.detail, actions: { edit: true }, edit_snapshot: "test" }, { name, limit: 20 });
+  await open;
+  const box = f.node("sc-edit-preview"), tz = f.node("sc-edit-tz");
+  const check = f.node("sc-edit-check").listeners.click;
+
+  const older = check();
+  tz.value = "UTC";
+  tz.listeners.input();
+  const newer = check();
+  answer(f, 2, "schedule_preview", timingResult, { cron: initial.detail.schedule, tz: "UTC", count: 6 });
+  await newer;
+  f.calls[1].reject(new Error("Superseded error"));
+  await older;
+  assert.match(text(box), /Valid expression .*UTC/);
+  assert.doesNotMatch(text(box), /Superseded/);
+
+  const beforeEdit = check();
+  tz.value = "America/Chicago";
+  tz.listeners.input();
+  answer(f, 3, "schedule_preview", timingResult, { cron: initial.detail.schedule, tz: "UTC", count: 6 });
+  await beforeEdit;
+  assert.equal(text(box), "");
 });
