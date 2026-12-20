@@ -23,6 +23,18 @@ use tokio::process::Command;
 
 const INCOMPLETE: &str = settings::RESTORE_MARKER;
 
+/// Known preflight refusals safe to report to an operator without exposing
+/// archive names, database identifiers, connection details, or error sources.
+#[derive(Debug, thiserror::Error)]
+pub enum RestoreRefusal {
+    #[error("Cannot restore an incomplete backup; select a completed backup.")]
+    IncompleteBackup,
+    #[error("Backup digest inventory mismatch; select an intact backup.")]
+    DigestMismatch,
+    #[error("Restore requires an empty target PostgreSQL database; select a fresh database.")]
+    NonemptyDestination,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
@@ -709,16 +721,17 @@ pub async fn restore(
         !parent.canonicalize()?.starts_with(source.canonicalize()?),
         "Restore destination must be outside its backup archive"
     );
-    ensure!(
-        !source.join("INCOMPLETE").exists(),
-        "Cannot restore an incomplete backup"
-    );
+    if source.join("INCOMPLETE").exists() {
+        return Err(RestoreRefusal::IncompleteBackup.into());
+    }
     let manifest: Manifest =
         serde_json::from_slice(&safety::read_private(&source.join("manifest.json"))?)?;
     ensure!(manifest.format_version == 1, "Unsupported backup format");
     let mut files = BTreeMap::new();
     inventory(&source, &source, &mut files)?;
-    ensure!(files == manifest.files, "Backup digest inventory mismatch");
+    if files != manifest.files {
+        return Err(RestoreRefusal::DigestMismatch.into());
+    }
     let source_home = source.join("home");
     let policy = crate::core::load_policy(&source_home)?;
     let settings = Settings::resolve(home.clone(), &policy, overrides, env)?;
@@ -755,10 +768,9 @@ pub async fn restore(
     );
     let empty = query(&database_url,"SELECT count(*) FROM pg_namespace WHERE nspname NOT IN ('public','information_schema') AND nspname !~ '^pg_'").await?;
     let public_empty = query(&database_url,"SELECT (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid WHERE n.nspname='public') + (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON p.pronamespace=n.oid WHERE n.nspname='public') + (SELECT count(*) FROM pg_type t JOIN pg_namespace n ON t.typnamespace=n.oid WHERE n.nspname='public')").await?;
-    ensure!(
-        empty == "0" && public_empty == "0",
-        "Restore requires an empty target PostgreSQL database"
-    );
+    if empty != "0" || public_empty != "0" {
+        return Err(RestoreRefusal::NonemptyDestination.into());
+    }
     // This fails on an existing destination, even an empty directory. Never
     // merge a snapshot into another identity or overwrite its lock.
     new_dir(&home)?;

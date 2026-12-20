@@ -41,8 +41,19 @@ For systemd setup or migration from `agent-forge`, see the
 
 ### Start with one Bash script
 
-On Linux x86-64, with Bash, curl, jq, timeout, tar, and sha256sum installed,
-set `FORGE_DATABASE_URL` privately to a **dedicated, empty PostgreSQL database**.
+On Linux x86-64, install Bash, curl, jq, timeout, tar, sha256sum, and the
+PostgreSQL client `psql`. Set `FORGE_DATABASE_URL` privately to a **dedicated,
+empty PostgreSQL database**. For a local fixture, the URL can look like
+`postgresql://forge:fixture-password@127.0.0.1:5432/forge_demo`. The script
+checks the database before it starts Forge. Use a fresh database without user
+objects, including objects outside schemas such as large objects, publications
+and foreign-data wrappers. The check applies to the configured database.
+
+Use one numeric IPv4 address, an explicit port, database name, user, and password.
+URL-encode special characters in the password. For a non-loopback address,
+include `sslmode=verify-full&sslrootcert=/absolute/path/to/ca.pem` and use a
+server certificate valid for that address. The quickstart accepts only these
+connection options. Use the manual setup below for other connection forms.
 Never use a production database for this example. Run:
 
 ```bash

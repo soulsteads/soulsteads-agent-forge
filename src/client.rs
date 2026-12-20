@@ -77,13 +77,18 @@ impl ApiClient {
             .send()
             .await
             .map_err(|_| error(&uncertain(method, "Forge request could not be confirmed.")))?;
+        let response_limit = || {
+            if method == "schedule_trigger" {
+                error(&uncertain(method, "Forge response exceeds 4 MiB limit."))
+            } else {
+                error("Forge response exceeds 4 MiB limit; inspect a specific run")
+            }
+        };
         if response
             .content_length()
             .is_some_and(|v| v > MAX_RESPONSE as u64)
         {
-            return Err(error(
-                "Forge response exceeds 4 MiB limit; inspect a specific run",
-            ));
+            return Err(response_limit());
         }
         let status = response.status();
         let mut bytes = Vec::new();
@@ -93,9 +98,7 @@ impl ApiClient {
             .map_err(|_| error(&uncertain(method, "Forge response was interrupted.")))?
         {
             if bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE {
-                return Err(error(
-                    "Forge response exceeds 4 MiB limit; inspect a specific run",
-                ));
+                return Err(response_limit());
             }
             bytes.extend_from_slice(&chunk);
         }
@@ -106,6 +109,14 @@ impl ApiClient {
                 error("Forge returned an invalid response. Inspect service health before retrying.")
             }
         })?;
+        if method == "schedule_trigger"
+            && (status.is_server_error() || body.get("ok").and_then(Value::as_bool).is_none())
+        {
+            return Err(error(&uncertain(
+                method,
+                "Forge did not return a confirmed receipt.",
+            )));
+        }
         if !status.is_success() || body.get("ok") != Some(&Value::Bool(true)) {
             let message = body
                 .get("error")
@@ -116,7 +127,19 @@ impl ApiClient {
                 );
             return Err(ClientError(message.replace(&self.token, "[redacted]")));
         }
-        body.get("result")
+        let result = body.get("result");
+        if method == "schedule_trigger"
+            && result
+                .and_then(|r| r.get("trigger_id"))
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty)
+        {
+            return Err(error(&uncertain(
+                method,
+                "Forge response did not include a trigger receipt.",
+            )));
+        }
+        result
             .cloned()
             .ok_or_else(|| error("Forge response has no canonical result"))
     }
@@ -128,6 +151,15 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     async fn exchange(
+        status: &str,
+        body: &str,
+        extra: &str,
+    ) -> (Result<Value, ClientError>, String) {
+        exchange_method("snapshot", status, body, extra).await
+    }
+
+    async fn exchange_method(
+        method: &str,
         status: &str,
         body: &str,
         extra: &str,
@@ -169,7 +201,7 @@ mod tests {
         });
         let result = ApiClient::new(&format!("http://{address}"), "test-secret".into())
             .unwrap()
-            .invoke("snapshot", json!({}))
+            .invoke(method, json!({}))
             .await;
         (result, server.await.unwrap())
     }
@@ -190,6 +222,33 @@ mod tests {
         let (result, _) = exchange("200 OK", "private raw body", "").await;
         assert!(!result.unwrap_err().to_string().contains("private raw body"));
     }
+    #[tokio::test]
+    async fn trigger_refusal_is_distinct_from_an_unknown_receipt() {
+        let refusal = "schedule is deleted; its history stays readable, but it cannot be run";
+        let (result, _) = exchange_method(
+            "schedule_trigger",
+            "400 Bad Request",
+            &json!({"ok":false,"error":refusal}).to_string(),
+            "",
+        )
+        .await;
+        assert_eq!(result.unwrap_err().to_string(), refusal);
+        for (status, body) in [
+            ("200 OK", r#"{"ok":true,"result":null}"#),
+            ("200 OK", "not JSON"),
+            (
+                "504 Gateway Timeout",
+                r#"{"ok":false,"error":"upstream timeout"}"#,
+            ),
+        ] {
+            let (result, _) = exchange_method("schedule_trigger", status, body, "").await;
+            let message = result.unwrap_err().to_string();
+            assert!(message.contains("outcome is unknown") && message.contains("not retried"));
+            assert!(message.contains("Check the schedule's history"));
+            assert!(!message.contains("always") && !message.contains("starts another run"));
+        }
+    }
+
     #[tokio::test]
     async fn redirects_are_not_followed_and_responses_bounded() {
         let (result, _) = exchange(
@@ -226,12 +285,12 @@ mod tests {
 }
 
 /// Guidance after a transport failure, when the request's outcome is unknown.
-/// Keyed operations are safe to repeat with the same key; a schedule trigger has
-/// no request key, and every call starts another run.
+/// Keyed operations are safe to repeat with the same key. A schedule trigger has
+/// no request key, so an accepted repeat can enqueue separate work.
 fn uncertain(method: &str, what: &str) -> String {
     if method == "schedule_trigger" {
         format!(
-            "{what} The manual schedule run may or may not have started; its outcome is unknown. It was not retried, and a schedule run has no request key: running it again starts another run. Check the schedule's history for a manual occurrence (soulsteads-forge schedules history NAME, or MCP forge_schedule_show) and the run list before deciding."
+            "{what} The manual schedule run may or may not have started; its outcome is unknown. It was not retried. A schedule run has no request key: an accepted repeat could start a separate run. Do not rerun it while the outcome is unknown. Check the schedule's history for a manual occurrence (soulsteads-forge schedules history NAME, or MCP forge_schedule_show) and the run list."
         )
     } else {
         format!("{what} Inspect state before retrying; keep the same request key.")
@@ -246,7 +305,8 @@ mod uncertainty_tests {
         let t = uncertain("schedule_trigger", "Forge request could not be confirmed.");
         assert!(!t.contains("same request key") && t.contains("no request key"));
         assert!(t.contains("may or may not have started") && t.contains("not retried"));
-        assert!(t.contains("starts another run") && t.contains("schedules history"));
+        assert!(t.contains("could start a separate run") && t.contains("schedules history"));
+        assert!(t.contains("Do not rerun it while the outcome is unknown"));
         let k = uncertain("run", "Forge request could not be confirmed.");
         assert!(k.ends_with("Inspect state before retrying; keep the same request key."));
     }

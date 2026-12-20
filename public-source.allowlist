@@ -76,6 +76,7 @@ scripts/release-notices/simd.LICENSE
 scripts/release-notices/upstream.json
 scripts/smoke-container.sh
 scripts/smoke_installed.py
+scripts/smoke_quickstart_guard.py
 skills/forge-operations/SKILL.md
 src/approvals.rs
 src/backup.rs
@@ -137,6 +138,7 @@ tests/admission_effects.rs
 tests/dashboard-overview.test.cjs
 tests/dashboard-plugins.test.cjs
 tests/dashboard-schedules.test.cjs
+tests/dashboard-settings.test.cjs
 tests/dashboard-skills.test.cjs
 tests/dashboard-visual.test.cjs
 tests/dashboard-workflows.test.cjs
@@ -157,6 +159,7 @@ tests/test_debian_package.py
 tests/test_export_source.py
 tests/test_network_qualification.py
 tests/test_publication_checks.py
+tests/test_quickstart_db_guard.py
 tests/test_release_assets.py
 tests/test_workflow_examples.py
 tests/workflow_credentials.rs
