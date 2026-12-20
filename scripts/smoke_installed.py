@@ -949,7 +949,9 @@ def main():
         assert cli('work', 'run', 'report', '--key', 'first-report')['run_id'] == rid
         save('manual.json', manual)
         schedule = 'operator.smoke-due'
-        cli('schedules', 'create', 'smoke-due', '--work-id', 'report', '--cron', '*/5 * * * * *', '--tz', 'UTC')
+        tick = time.gmtime(time.time() + 8)
+        due_cron = f'{tick.tm_sec} {tick.tm_min} {tick.tm_hour} * * *'
+        cli('schedules', 'create', 'smoke-due', '--work-id', 'report', '--cron', due_cron, '--tz', 'UTC')
         due = None
         for _ in range(120):
             occurrences = cli('schedules', 'occurrences', schedule)
@@ -963,15 +965,22 @@ def main():
         cli('schedules', 'pause', schedule)
         paused = cli('schedules', 'show', schedule, '--json')
         assert paused['status'] == 'PAUSED', ('schedule not paused after pause', paused['status'])
+        assert due['kind'] == 'due' and paused['last_fired_at'] is not None
+        assert paused['last_fired_at'] == due['scheduled_time']
         observed = wait(due['run_id'])
         assert observed['output']['output'] == expected
         save('due.json', {'occurrence': due, 'inspection': observed})
         # A due run keeps the parameters of its occurrence after an in-place edit.
         replacement = {'task': 'next checklist'}
-        cli('schedules', 'edit', schedule, '--params', '-', data=replacement)
+        update = cli('schedules', 'edit', schedule, '--params', '-', data=replacement)
         edited = cli('schedules', 'show', schedule, '--json')
+        assert update['changed'] == ['params']
         assert edited['status'] == 'PAUSED' and edited['params'] == replacement
-        assert edited['revision'] > paused['revision']
+        assert edited['revision'] == paused['revision'] + 1
+        assert edited['last_fired_at'] == paused['last_fired_at']
+        retry = cli('schedules', 'edit', schedule, '--params', '-', data=replacement)
+        assert retry['changed'] == [] and retry['revision'] == edited['revision']
+        assert retry['last_fired_at'] == edited['last_fired_at']
         assert any(row['occurrence_id'] == due['occurrence_id'] and
                    row['run_id'] == due['run_id'] and row['run']['output'] == observed['output']
                    for row in edited['occurrences']), 'edit lost the previous occurrence'
