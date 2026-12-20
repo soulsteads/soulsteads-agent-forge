@@ -34,6 +34,7 @@ class Element {
   querySelector(selector) { return walk(this).slice(1).find((el) => el.matches(selector)) || null; }
   querySelectorAll(selector) { return walk(this).slice(1).filter((el) => el.matches(selector)); }
   closest(selector) { return this.matches(selector) ? this : this.parentElement?.closest(selector) || null; }
+  contains(node) { return walk(this).includes(node); }
   reportValidity() { return Boolean(this.value); }
   get dataset() { return { runId: this.attrs["data-run-id"], stepId: this.attrs["data-step-id"] }; }
   get open() { return Object.hasOwn(this.attrs, "open"); }
@@ -770,4 +771,74 @@ test("the Workflow library offers to resume only a dirty draft and reuses its bu
   reply(f.calls[3], "clean");
   await cleanLibrary;
   assert.equal(action().textContent, "+ New workflow");
+});
+
+function queuePage() {
+  const body = new Element("div");
+  const requests = [], timers = new Set();
+  const location = { hash: "" };
+  const query = new URLSearchParams();
+  const byId = id => body.querySelector("#" + id);
+  const context = vm.createContext({
+    Node: Element,
+    document: { createElement: tag => new Element(tag), createTextNode: text => Object.assign(new Element("text"), { textContent: text }) },
+    $: id => (id === "q-body" ? body : byId(id)),
+    routeGeneration: 0,
+    pollTimer: null,
+    location,
+    stamp: String,
+    pre: () => new Element("pre"),
+    setTimeout(fn) { timers.add(fn); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+    queueCard: q => Object.assign(new Element("article"), { textContent: q.key }),
+    F: { call(method, params) {
+      assert.equal(method, "queues");
+      return new Promise((resolve, reject) => requests.push({ params, resolve, reject }));
+    } },
+  });
+  vm.runInContext(section("function h(", "const when =") + section("function alertBox(", "function go(") +
+    section("let displayedQueue;", "\nroute();"), context);
+  return { requests, timers,
+    visit(id) {
+      ++context.routeGeneration;
+      location.hash = id ? "#/queues/" + id : "#/queues";
+      return context.queueView(id, query);
+    },
+    refresh: () => byId("q-refresh").onclick(),
+    diagnostics: () => byId("q-diag"),
+    cards: () => walk(body).filter(el => el.tag === "article").map(el => el.textContent),
+  };
+}
+const queues = (...keys) => ({
+  queues: keys.map(key => ({ key, capacity: { running: 1 }, counts: {} })),
+  admitted_not_on_queue: { yours: [] }, observed_at: 1, observation: {},
+});
+test("a late All queues read cannot repaint a returned Work-only route", async () => {
+  const f = queuePage(), older = f.visit(undefined), current = f.visit("work");
+  assert.equal(f.requests[1].params.queue, "work");
+  f.requests[1].resolve(queues("work")); await current;
+  assert.equal(f.timers.size, 1);
+  const [latestPoll] = f.timers;
+  f.requests[0].resolve(queues("work", "models", "internal")); await older;
+  assert.deepEqual(f.cards(), ["work"]);
+  assert.deepEqual([...f.timers], [latestPoll]);
+});
+test("a stale queue refresh cannot replace a newer read on the same route", async () => {
+  const f = queuePage(), work = f.visit("work");
+  f.requests[0].resolve(queues("work")); await work;
+  const older = f.refresh(), current = f.refresh();
+  f.requests[2].resolve(queues("newer")); await current;
+  f.requests[1].resolve(queues("older")); await older;
+  assert.deepEqual(f.cards(), ["newer"]);
+});
+test("a read error from a departed queue route does not escape", async () => {
+  const f = queuePage(), older = f.visit(undefined);
+  const departedDiagnostics = f.diagnostics();
+  const current = f.visit("work");
+  f.requests[1].resolve(queues("work")); await current;
+  f.requests[0].reject(new Error("Old queue read failed"));
+  await older;
+  assert.deepEqual(f.cards(), ["work"]);
+  assert.equal(departedDiagnostics.children.length, 0);
+  assert.equal(f.diagnostics().children.length, 0);
 });
