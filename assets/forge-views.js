@@ -23,20 +23,32 @@ function refreshButton(fn) { return h("button", { type: "button", class: "refres
 const DOCTOR_CHIP = { ok: "SUCCESS", warn: "PENDING", fail: "ERROR", skip: "CANCELLED" };
 function doctorCard() {
   const out = h("div", { id: "ov-doctor-result" }, h("p", { class: "empty", text: "Not run yet. Doctor changes nothing." }));
-  const run = h("button", { type: "button", id: "ov-doctor-run", class: "primary", text: "Run doctor" });
-  run.onclick = () => guarded($("overview-alert"), async () => {
-    run.disabled = true; run.textContent = "Running…";
-    try {
-      const r = await F.call("doctor");
-      out.replaceChildren(
-        h("p", { id: "ov-doctor-status" }, chip(DOCTOR_CHIP[r.status] === "SUCCESS" ? "SUCCESS" : DOCTOR_CHIP[r.status]), " ",
-          r.status.toUpperCase() + ": " + r.summary.ok + " ok, " + r.summary.warn + " warn, " + r.summary.fail + " fail, " + r.summary.skip + " skipped"),
-        table(["Check", "Status", "Detail"], r.checks.map((c) => h("tr", { "data-check": c.id, "data-status": c.status },
-          td(h("code", { text: c.id })), td(chip(DOCTOR_CHIP[c.status])), td(c.detail, c.fix ? h("pre", { class: "doctor-fix", text: c.fix }) : ""))), { id: "ov-doctor-table" }));
-    } finally { run.disabled = false; run.textContent = "Run doctor"; }
-  });
+  const diag = h("div");
+  const run = h("button", { type: "button", id: "ov-doctor-run", class: "primary", text: "Run doctor", "aria-disabled": "false" });
+  let pending = false;
+  run.onclick = () => {
+    if (pending) return;
+    pending = true;
+    // Keep the native button in the focus order while ignoring repeat activation.
+    run.setAttribute("aria-disabled", "true");
+    run.textContent = "Running…";
+    return guarded(diag, async () => {
+      try {
+        const r = await F.call("doctor");
+        out.replaceChildren(
+          h("p", { id: "ov-doctor-status", role: "status" }, chip(DOCTOR_CHIP[r.status]), " ",
+            r.status.toUpperCase() + ": " + r.summary.ok + " ok, " + r.summary.warn + " warn, " + r.summary.fail + " fail, " + r.summary.skip + " skipped"),
+          table(["Check", "Status", "Detail"], r.checks.map((c) => h("tr", { "data-check": c.id, "data-status": c.status },
+            td(h("code", { text: c.id })), td(chip(DOCTOR_CHIP[c.status])), td(c.detail, c.fix ? h("pre", { class: "doctor-fix", text: c.fix }) : ""))), { id: "ov-doctor-table" }));
+      } finally {
+        pending = false;
+        run.setAttribute("aria-disabled", "false");
+        run.textContent = "Run doctor";
+      }
+    });
+  };
   return h("div", { class: "card", id: "ov-doctor" }, h("div", { class: "row-actions" }, h("h3", { text: "Doctor" }), run),
-    h("p", { class: "hint", text: "Checks config, database, DBOS schema, runners, plugin integrity, every work definition and schedule, lost runs and missing authority for newer operations. Read-only." }), out);
+    h("p", { class: "hint", text: "Checks config, database, DBOS schema, runners, plugin integrity, every work definition and schedule, lost runs and missing authority for newer operations. Read-only." }), diag, out);
 }
 
 // ------------------------------------------------------------------ overview
@@ -115,7 +127,14 @@ async function overview({ fromRoute = true, silent = false } = {}) {
       h("h4", { text: "No active schedules" }),
       h("p", { text: "Choose enabled work and set when it should run." }),
       h("a", { class: "action-link primary", href: "#/schedules?create=1", text: "Create schedule" }));
-  body.replaceChildren(
+  let healthRegion = $("ov-health-region"), activityRegion = $("ov-activity-region");
+  if (!healthRegion || !activityRegion) {
+    healthRegion = h("div", { id: "ov-health-region" });
+    activityRegion = h("div", { id: "ov-activity-region" });
+    // Only the surrounding live data is repainted. Doctor stays mounted.
+    body.replaceChildren(healthRegion, doctorCard(), activityRegion);
+  }
+  healthRegion.replaceChildren(
     h("div", { class: "row-actions" }, h("h2", { text: "Overview" }), refreshButton(() => guarded($("overview-alert"), () => overview({ fromRoute: false })))),
     attentionCard(approvals, o.recovery),
     h("div", { class: "card", id: "ov-health" },
@@ -135,8 +154,8 @@ async function overview({ fromRoute = true, silent = false } = {}) {
       h("h4", { text: "Plugins" }),
       health.plugins.length ? table(["Plugin", "Version", "State", "Health"], health.plugins.map((p) => h("tr", {},
         td(p.id), td(p.version), td(p.state), td(p.problem ? h("span", { class: "danger", text: p.problem }) : "ok")))) : h("p", { class: "empty", text: "No plugins installed." }),
-      h("p", { class: "hint", text: "Checked " + health.time })),
-    doctorCard(),
+      h("p", { class: "hint", text: "Checked " + health.time })));
+  activityRegion.replaceChildren(
     h("div", { class: "card" }, h("h3", { text: "Upcoming work" }), o.upcoming.length ? U.scrollTable("Upcoming work", upcoming) : upcoming),
     h("div", { class: "card" }, h("h3", { text: "Recent failures" }), ordinaryFailures.length ? U.scrollTable("Recent failures", failures) : failures));
   U.setPoll(() => { if (onOverview()) overview({ fromRoute: false, silent: true }).catch(() => {}); }, 8000);
@@ -550,6 +569,11 @@ function definitionsCard() {
 }
 
 registerView("overview", () => overview());
+// A new credential submission starts fresh, even if a previous diagnosis is pending.
+$("connect").addEventListener("submit", () => {
+  ++overviewRead;
+  $("ov-doctor")?.replaceWith(doctorCard());
+}, { capture: true });
 registerView("agents", () => agents());
 registerView("approvals", (r) => approvals(r.query));
 registerView("skills", () => skills());
