@@ -78,7 +78,7 @@ jobs:
         continue-on-error: true
         with:
           prefix-key: forge-release-native-v2
-          key: ${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
+          key: ${{ matrix.target }}
           env-vars: CARGO CC CFLAGS CXX CMAKE RUST ImageOS
           workspaces: . -> target
           cache-bin: 'false'

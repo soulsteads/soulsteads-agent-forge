@@ -61,7 +61,6 @@ jobs:
         with:
           prefix-key: forge-installed-ci-v1
           env-vars: CARGO CC CFLAGS CXX CMAKE RUST ImageOS
-          key: x86_64-unknown-linux-gnu-${{ hashFiles('Cargo.lock') }}
           cache-bin: 'false'
           cache-workspace-crates: 'false'
           workspaces: . -> ${{ steps.cargo-target.outputs.directory }}
