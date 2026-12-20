@@ -934,8 +934,17 @@ impl Core {
             effect["output"] = crate::inspection::preview(&effect["output"]);
             effect["action"] = crate::inspection::preview(&effect["action"]);
         }
-        let mut run = json!({"run_id":id,"work_id":work["id"],"definition":crate::inspection::preview(&work["definition"]),"summary":true,"parent":iv["parameters"]["parent"]["object_id"],"created":row.map(|r|r.created_at),"status":if unknown&&!active{"RECOVERY_REQUIRED"}else{status},"output":row.and_then(|r|r.output.as_deref()).and_then(|v|serde_json::from_str::<Value>(v).ok()).or_else(||lost.as_ref().map(|l|l.output.clone()).filter(|o|!o.is_null())),"steps":steps,"logs":logs,"effect":effect,"effects":effects,"params":crate::inspection::preview(&self.invocation_params(&e)?),"error":row.filter(|r|r.error.is_some()).map(|_|"Execution failed; inspect scoped step timeline and effect state."),"diagnostic":diagnostic});
+        let params = self.invocation_params(&e)?;
+        let mut run = json!({"run_id":id,"work_id":work["id"],"definition":crate::inspection::preview(&work["definition"]),"summary":true,"parent":iv["parameters"]["parent"]["object_id"],"created":row.map(|r|r.created_at),"status":if unknown&&!active{"RECOVERY_REQUIRED"}else{status},"output":row.and_then(|r|r.output.as_deref()).and_then(|v|serde_json::from_str::<Value>(v).ok()).or_else(||lost.as_ref().map(|l|l.output.clone()).filter(|o|!o.is_null())),"steps":steps,"logs":logs,"effect":effect,"effects":effects,"params":crate::inspection::preview(&params),"error":row.filter(|r|r.error.is_some()).map(|_|"Execution failed; inspect scoped step timeline and effect state."),"diagnostic":diagnostic});
         // Additive operator projections; existing fields keep their meaning.
+        // invocation_params verified this reference against the full stored payload.
+        // Omit its digest if disclosing it would fingerprint redacted input.
+        if let Some(digest) = iv["parameters"]["input"]["sha256"].as_str()
+            && self.redact_value(&params) == params
+            && !contains_configured_secret(&params, &self.redactions())
+        {
+            run["params_sha256"] = json!(digest);
+        }
         run["type"] = work["definition"]["type"].clone();
         run["actions"] = crate::run_views::actions(&run);
         if let Some(workflow) = crate::run_views::workflow_steps(&work["definition"], &run) {
@@ -1170,6 +1179,12 @@ impl Core {
         if context.home_id != self.policy.home_id {
             return Err(Invalid("scheduled invocation scope differs").into());
         }
+        self.validate_retained_schedule_context(context)?;
+        self.permit(&context.actor, "schedule", None)?;
+        self.work(&context.actor, &context.work_id)?;
+        Ok(())
+    }
+    fn validate_retained_schedule_context(&self, context: &ScheduleContext) -> Result<()> {
         // The immutable schedule definition is retained after deletion for queued occurrences.
         // Every revision of the schedule was authorized when it was made; an occurrence
         // queued before an in-place edit keeps the revision it was admitted under.
@@ -1184,8 +1199,6 @@ impl Core {
         if !retained.iter().any(|(raw, _, _)| matches(raw)) && !revisions.iter().any(matches) {
             return Err(Invalid("scheduled context mismatch").into());
         }
-        self.permit(&context.actor, "schedule", None)?;
-        self.work(&context.actor, &context.work_id)?;
         Ok(())
     }
     /// The idempotent admission handoff one due occurrence performs. Admission is
@@ -1729,10 +1742,17 @@ impl Core {
                     .as_deref()
                     .ok_or(Invalid("scheduled input missing"))?,
             )?;
-            if input.context != context
+            let occurrence = &input.context;
+            if occurrence.name != name
+                || occurrence.actor != actor
+                || occurrence.work_id != context.work_id
+                || occurrence.home_id != context.home_id
                 || row.queue_name.as_deref() != Some(self.config.work_queue().as_str())
             {
                 return Err(Invalid("scheduled occurrence differs from retained schedule").into());
+            }
+            if occurrence != &context {
+                self.validate_retained_schedule_context(occurrence)?;
             }
             let scheduled_time = chrono::DateTime::<Utc>::from(input.scheduled_time).to_rfc3339();
             // The run is the durable admission of this occurrence's deterministic
@@ -1740,7 +1760,7 @@ impl Core {
             // is still in progress. The handoff output only acknowledges it.
             let manual = manual_trigger(name, &row.workflow_id);
             let run_id = self.scheduled_admission_for(
-                &context,
+                occurrence,
                 input.scheduled_time,
                 Some(&row.workflow_id),
             )?;
@@ -1922,6 +1942,44 @@ pub fn occurrence_outcome(handoff: &str, run_status: Option<&str>) -> &'static s
             _ => "not_admitted",
         },
     }
+}
+
+// Inspect decoded keys and strings so JSON escaping cannot conceal a configured
+// secret from the digest guard. The preview still uses the existing redactor.
+fn contains_configured_secret(value: &Value, secrets: &[String]) -> bool {
+    let matches = |text: &str| {
+        secrets
+            .iter()
+            .any(|secret| secret.len() >= 8 && text.contains(secret.as_str()))
+    };
+    match value {
+        Value::String(text) => matches(text),
+        Value::Array(items) => items
+            .iter()
+            .any(|item| contains_configured_secret(item, secrets)),
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(key, item)| matches(key) || contains_configured_secret(item, secrets)),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn digest_guard_detects_configured_secrets_in_decoded_keys_and_values() {
+    let marker = "synthetic\"private\\value\nπ";
+    let secrets = vec![marker.to_owned(), "short".to_owned()];
+    let key = format!("prefix {marker} suffix");
+    let value = json!({"long": "a".repeat(2100), "z": [null, {"nested": [key.clone()]}]});
+    assert!(!value.to_string().contains(marker));
+    assert!(contains_configured_secret(&value, &secrets));
+    let object_key = json!({"long": "a".repeat(2100), "z": [{(key): 42}]});
+    assert!(!object_key.to_string().contains(marker));
+    assert!(contains_configured_secret(&object_key, &secrets));
+    assert!(!contains_configured_secret(
+        &json!({"short": ["short", null, 42, true], "safe": "ordinary packet"}),
+        &secrets
+    ));
 }
 
 #[cfg(test)]
