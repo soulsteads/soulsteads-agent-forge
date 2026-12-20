@@ -1,5 +1,7 @@
 # Recovery and backup
 
+**[Agent Forge](../README.md)**  /  [All guides](guide.md)
+
 Back up the **Forge home and its dedicated PostgreSQL database together**. The home contains configuration, local admissions, and effect receipts; PostgreSQL contains DBOS execution state. An offline backup requires Forge to be stopped. If you need to keep the source running during backup, use the [online backup command](#online-backup-consistency-and-lost-runs).
 
 Never run a restored executor alongside its source. Both retain the same workflow, schedule, and external-effect identities.

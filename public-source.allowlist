@@ -19,9 +19,11 @@ assets/forge-core.js
 assets/forge-ui.css
 assets/forge-ui.js
 assets/forge-views.js
+assets/masthead.svg
 docs/ARCHITECTURE.md
 docs/containers.md
 docs/flows.md
+docs/guide.md
 docs/harness.md
 docs/images/forge-dashboard.png
 docs/operations.md
@@ -39,6 +41,7 @@ examples/release-readiness/import.json
 examples/rust-pr-review/README.md
 examples/rust-pr-review/import.json
 examples/rust-pr-review/review_packet.py
+install.sh
 public-source.allowlist
 public-source.exclusions.json
 scripts/build-deb.sh
@@ -62,8 +65,8 @@ scripts/qualify_harness_denial.py
 scripts/qualify_home_native_forge.py
 scripts/qualify_m3.py
 scripts/qualify_mcp.py
-scripts/qualify_network.py
 scripts/qualify_native_harness.py
+scripts/qualify_network.py
 scripts/qualify_plugins.py
 scripts/qualify_recovery.py
 scripts/qualify_recovery_browser.py
@@ -75,6 +78,7 @@ scripts/release-notices/simd.LICENSE
 scripts/release-notices/upstream.json
 scripts/smoke-container.sh
 scripts/smoke_installed.py
+scripts/smoke_quickstart_guard.py
 skills/forge-operations/SKILL.md
 src/approvals.rs
 src/backup.rs
@@ -133,9 +137,11 @@ src/work_input.rs
 src/workflow_credentials.rs
 src/workflows.rs
 tests/admission_effects.rs
+tests/dashboard-onboarding-schedule.test.cjs
 tests/dashboard-overview.test.cjs
 tests/dashboard-plugins.test.cjs
 tests/dashboard-schedules.test.cjs
+tests/dashboard-settings.test.cjs
 tests/dashboard-skills.test.cjs
 tests/dashboard-visual.test.cjs
 tests/dashboard-workflows.test.cjs
@@ -156,6 +162,7 @@ tests/test_debian_package.py
 tests/test_export_source.py
 tests/test_network_qualification.py
 tests/test_publication_checks.py
+tests/test_quickstart_db_guard.py
 tests/test_release_assets.py
 tests/test_workflow_examples.py
 tests/workflow_credentials.rs

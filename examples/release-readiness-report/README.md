@@ -1,5 +1,7 @@
 # Pinned GitHub release-readiness report
 
+**[Agent Forge](../../README.md)**  /  [All guides](../../docs/guide.md)
+
 This is a separate example from `examples/release-readiness/`. It runs the
 configured Forge stdio plugin `plugin.release-readiness-report` against named,
 offline synthetic fixtures. `import.json` shows a pinned 40-character commit,

@@ -1,8 +1,6 @@
 # Soulsteads Agent Forge
 
-<h1 align="center">
-  <img src="assets/banner.svg" alt="Soulsteads Agent Forge" width="880" />
-</h1>
+![Agent Forge product mark](assets/masthead.svg)
 
 <p align="center">
   <strong>Run recurring workflows on your own machine. See exactly what happened.</strong>
@@ -10,25 +8,23 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License: Apache 2.0" /></a>
-  <a href="https://github.com/soulsteads/soulsteads-agent-forge/actions/workflows/ci.yml"><img src="https://github.com/soulsteads/soulsteads-agent-forge/actions/workflows/ci.yml/badge.svg?branch=main" alt="GitHub Actions checks" /></a>
   <a href="docs/support.md#requirements"><img src="https://img.shields.io/badge/Rust-1.97%2B-informational?logo=rust" alt="Requires Rust 1.97 or later" /></a>
   <a href="docs/support.md#tested-preview-path"><img src="https://img.shields.io/badge/status-early%20preview-yellow" alt="Status: early preview" /></a>
 </p>
-
-Start with the [safe quick start](#try-it), then browse the [documentation](docs/).
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/flows.md">Workflow guide</a> ·
   <a href="docs/operations.md">Operations</a> ·
-  <a href="docs/recovery.md">Backup and recovery</a>
+  <a href="docs/recovery.md">Backup and recovery</a> ·
+  <a href="docs/guide.md">All guides</a>
 </p>
 
-## What you can do
+## Why Agent Forge?
 
 Use Forge when a job needs to run repeatedly and you want more than a scheduler log. Forge gives operators and teams a record of each run: what started it, which steps finished, and what each step returned.
 
-**Forge runs workflows; [Workboard](https://github.com/soulsteads/soulsteads-agent-workboard) tracks work.** Use Workboard to assign a task and see who owns it. Use Forge to run a repeatable process, such as collecting a status report every morning, and check the outcome of each step.
+Use [Agent Workboard](https://github.com/soulsteads/soulsteads-agent-workboard) to assign tasks, see who owns them, and review submissions. Use Forge to run a process repeatedly, such as collecting a daily status report, and inspect the result of each step.
 
 - **Define the work once.** Write a workflow with explicit steps and inputs. Run it on demand or on a schedule in your chosen time zone.
 - **Inspect the outcome.** Follow a schedule occurrence to its run, read step output, and see where a failure or uncertain effect needs attention.
@@ -40,17 +36,50 @@ Use Forge when a job needs to run repeatedly and you want more than a scheduler 
 
 *The Workflows view showing the quick-start example, its daily schedule, and a successful manual run.*
 
-<a name="quick-start"></a>
-
-## Try it
+## Quick start
 
 Prefer Docker or Podman? See the [container deployment guide](docs/containers.md).
 For systemd setup or migration from `agent-forge`, see the
 [service installation guide](docs/operations.md#runner-probes-definitions-transfer-and-the-service-unit).
 
+### Start with one Bash script
+
+On Linux x86-64, install Bash, curl, jq, timeout, tar, sha256sum, and the
+PostgreSQL client `psql`. Set `FORGE_DATABASE_URL` privately to a **dedicated,
+empty PostgreSQL database**. For a local fixture, the URL can look like
+`postgresql://forge:fixture-password@127.0.0.1:5432/forge_demo`. The script
+checks the database before it starts Forge. Use a fresh database without user
+objects, including objects outside schemas such as large objects, publications
+and foreign-data wrappers. The check applies to the configured database.
+
+Use one numeric IPv4 address, an explicit port, database name, user, and password.
+URL-encode special characters in the password. For a non-loopback address,
+include `sslmode=verify-full&sslrootcert=/absolute/path/to/ca.pem` and use a
+server certificate valid for that address. The quickstart accepts only these
+connection options. Use the manual setup below for other connection forms.
+Never use a production database for this example. Run:
+
+```bash
+(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash -s -- --empty-database)
+```
+
+You can [inspect the script](install.sh) first, or run
+`bash install.sh --empty-database` from a checkout.
+
+The script verifies and downloads Forge v0.3.0, starts it on `127.0.0.1`,
+and runs the two-step example. No model, agent login, or other Soulsteads
+product is needed. It prints the local dashboard URL and the private
+configuration path, not the operator token. Press Ctrl-C to stop Forge.
+Use `--smoke` to stop automatically after the example passes, or
+`FORGE_BINARY=/absolute/path/to/soulsteads-forge` to use an already installed
+compatible executable instead of the pinned download. Use a fresh database
+for each new quickstart directory. The script does not provision PostgreSQL.
+
+### Manual setup from source
+
 You need **Rust 1.97 or later**, a **C compiler**, an **empty, dedicated PostgreSQL database**, and `jq` for the token command below. See the [tested setup](docs/support.md#tested-preview-path) for what has been exercised.
 
-### 1. Install and start Forge
+#### 1. Install and start Forge
 
 From the root of this checkout, with the Cargo bin directory on your `PATH`:
 
@@ -73,7 +102,7 @@ export FORGE_HOME="$HOME/.local/share/agent-forge-example"
 FORGE_TOKEN=$(jq -er '.actors.operator.token' "$FORGE_HOME/config.json") && export FORGE_TOKEN
 ```
 
-### 2. Run a two-step workflow
+#### 2. Run a two-step workflow
 
 Use the included [release-readiness import bundle](examples/release-readiness/import.json). The first step echoes a parameter; the second reads that step's output and returns a report. From the root of the Git checkout or the unpacked Cargo source package, preview, import, and run it:
 
@@ -87,7 +116,7 @@ A successful run returns `Observed: example checklist ready`. Open **Runs** in t
 
 See [runnable examples](examples/README.md) for more, including a [Rust PR reviewer](examples/rust-pr-review/README.md) with structured findings and a changed-line citation check.
 
-### 3. Put it on a schedule
+#### 3. Put it on a schedule
 
 This schedule runs `release-readiness` every day at 09:00 UTC:
 
@@ -104,7 +133,7 @@ The history can be empty until the first due time. After that, follow the occurr
 - **Permissions and extensions:** The dashboard, CLI, API, and MCP use the same actor policy. Models, native agent harnesses, and executable plugins are optional and must be configured explicitly. Only install plugins you trust: they run with the service user's permissions.
 - **Recovery:** A checkpoint is not proof that an external action happened exactly once. If a run stops with an uncertain effect, verify what happened at the provider before reconciling it. Forge cannot undo an external action.
 
-## Guides
+## Documentation
 
 | I want to… | Start here |
 | --- | --- |

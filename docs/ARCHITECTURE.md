@@ -1,5 +1,7 @@
 # Architecture
 
+**[Agent Forge](../README.md)**  /  [All guides](guide.md)
+
 Soulsteads Agent Forge is a native Rust service for admitting, executing, scheduling, and inspecting work. The design goal is for authorized agents on different machines to use the same Forge service at the same time. A shared service does not mean shared credentials or unrestricted access to each other's work. Forge owns the durable run lifecycle; agents use its interfaces rather than accessing its databases directly.
 
 ## Many agents, one execution owner
