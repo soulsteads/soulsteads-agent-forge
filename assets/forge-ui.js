@@ -22,7 +22,6 @@ function h(tag, attrs = {}, ...children) {
   return el;
 }
 const when = (ms) => (typeof ms === "number" ? new Date(ms < 1e12 ? ms * 1000 : ms).toLocaleString() : "-");
-const dur = (s) => (s.started_at != null && s.completed_at != null ? ((s.completed_at - s.started_at) / 1000).toFixed(2) + "s" : "-");
 const chip = (state) => h("span", { class: "chip st-" + String(state || "").toLowerCase(), text: state || "-" });
 function brief(v, n = 90) {
   if (v === null || v === undefined) return "-";
@@ -41,6 +40,18 @@ function alertBox(target, message, kind = "error") {
 async function guarded(target, fn) {
   try { alertBox(target, ""); return await fn(); }
   catch (e) { alertBox(target, e.message || String(e)); return undefined; }
+}
+const dirtyDrafts = new Set();
+function warnBeforeDiscard(event) {
+  event.preventDefault();
+  event.returnValue = true;
+}
+function setDraftDirty(draft, dirty) {
+  const hadDrafts = dirtyDrafts.size > 0;
+  if (dirty) dirtyDrafts.add(draft);
+  else dirtyDrafts.delete(draft);
+  if (!hadDrafts && dirtyDrafts.size) window.addEventListener("beforeunload", warnBeforeDiscard);
+  if (hadDrafts && !dirtyDrafts.size) window.removeEventListener("beforeunload", warnBeforeDiscard);
 }
 function go(hash) { if (location.hash === hash) route(); else location.hash = hash; }
 function parseHash() {
@@ -98,7 +109,7 @@ function markCurrentView(view) {
 }
 
 function show(view) {
-  for (const s of document.querySelectorAll("main > section.ops")) s.hidden = view !== "operations";
+  for (const s of document.querySelectorAll("main > section.ops")) s.hidden = view !== "operations" || !F.connected();
   for (const s of document.querySelectorAll('main > section[id^="view-"]')) s.hidden = s.id !== "view-" + view;
   markCurrentView(view);
 }
@@ -178,16 +189,19 @@ async function pluginPage(pluginId, page) {
 }
 const ALERT_IDS = { runs: "runs-alert", schedules: "sc-alert", queues: "q-alert", plugins: "pl-alert", x: "x-alert", workflows: "wf-alert" };
 let routeGeneration = 0;
+let stepPayloadObserver;
 const alertFor = (view) => $(ALERT_IDS[view] || view + "-alert");
 async function route() {
-  ++routeGeneration;
+  const generation = ++routeGeneration;
   cleanupPlugin();
   clearTimeout(pollTimer);
   const r = parseHash();
   show(r.view);
-  if (!F.connected()) {
+  const connected = F.connected();
+  if (!connected || r.view !== "runs" || !r.id) stepPayloadObserver?.disconnect();
+  if (!connected) {
     const target = alertFor(r.view);
-    if (r.view !== "operations" && target) alertBox(target, "Connect with a scoped bearer token above to load canonical state.", "info");
+    if (r.view !== "operations" && target) alertBox(target, "Sign in above to open this view.", "info");
     return;
   }
   const target = alertFor(r.view);
@@ -196,6 +210,7 @@ async function route() {
     const loader = views.get(r.view);
     if (loader) await loader(r);
   } catch (e) {
+    if (generation !== routeGeneration) return;
     if (target) alertBox(target, e.message || String(e));
     F.status("Failed / state may be stale: " + e.message);
   }
@@ -207,9 +222,7 @@ registerView("queues", (r) => queueView(r.id, r.query));
 registerView("plugins", (r) => pluginView(r.id));
 registerView("x", (r) => pluginPage(r.id, r.rest));
 window.addEventListener("hashchange", route);
-// A new credential must not inherit the previous connection's cached form.
-$("connect").addEventListener("submit", () => { discardWorkflowDraft(); pluginDraft = null; }, { capture: true });
-F.onConnect.push(async (s) => { snapshot = s; renderPluginNav(); if (parseHash().view !== "operations") await route(); });
+F.onConnect.push(async (s) => { snapshot = s; renderPluginNav(); await route(); });
 
 // ------------------------------------------------------------------ plugins
 // Minimal lifecycle management; the complete plugin UI belongs to a later milestone.
@@ -287,11 +300,10 @@ async function pluginView(kind) {
       await F.call("validate", { definition: { type: kind, input: value } });
       alertBox(validation, "Valid input under registration policy. Nothing stored or executed. Execution requires execute authority.", "ok");
       if (author) {
-        if (workflowDraft?.dataset.dirty) {
-          alertBox(validation, "A workflow draft is already open. Finish or discard it before using this plugin in a new workflow.", "info");
-          return;
-        }
-        discardWorkflowDraft();
+        if (workflowDraft?.dataset.submitting ||
+            (dirtyDrafts.has(workflowDraft) && !confirm("Replace the unsaved workflow draft with this step?"))) return;
+        setDraftDirty(workflowDraft, false);
+        workflowDraft = null;
         pluginDraft = { type: kind, input: value };
         go("#/workflows?mode=new");
       }
@@ -310,13 +322,8 @@ async function pluginView(kind) {
 
 // ------------------------------------------------------------------ workflows
 let workflowListRead = 0;
-// Keep the live form only in this tab's memory, including invalid or unapplied JSON.
-let workflowDraft = null;
-function discardWorkflowDraft() {
-  workflowDraft?.remove();
-  workflowDraft = null;
-}
 let workflowDetailRead = 0;
+let workflowDraft = null;
 const pendingWorkflowToggles = new Map();
 function workflowHeading(label, title, description, ...actions) {
   return h("header", { class: "wf-heading" }, h("div", {},
@@ -353,9 +360,11 @@ async function workflowList() {
   if (!isCurrent()) return;
   snapshot = nextSnapshot;
   if (author) {
+    if (workflowDraft && body.querySelector("#wf-builder") === workflowDraft) return;
+    workflowDraft ??= builder();
     body.replaceChildren(workflowHeading("Automations / Builder", "New workflow",
       "Compose a definition, validate it with Forge, then register it under a new ID.",
-      h("a", { class: "action-link", href: "#/workflows", text: "← Workflow library" })), workflowDraft ??= builder());
+      h("a", { class: "action-link", href: "#/workflows", text: "← Workflow library" })), workflowDraft);
     return;
   }
   const flows = snapshot.work.filter((w) => w.definition.type === "workflow");
@@ -391,7 +400,8 @@ async function workflowList() {
   render();
   body.replaceChildren(
     workflowHeading("Automations / Library", "Workflows", "Find, inspect, and operate your registered workflows.",
-      h("a", { class: "action-link primary", href: "#/workflows?mode=new", text: workflowDraft?.dataset.dirty ? "Resume workflow draft" : "+ New workflow" })),
+      h("a", { class: "action-link primary", href: "#/workflows?mode=new",
+        text: dirtyDrafts.has(workflowDraft) ? "Resume workflow draft" : "+ New workflow" })),
     h("dl", { class: "wf-metrics", "aria-label": "Workflows in this list" },
       metric("Workflows listed", flows.length), metric("Enabled", enabled), metric("Disabled", flows.length - enabled)),
     h("section", { class: "card wf-library", "aria-labelledby": "wf-library-title" },
@@ -412,157 +422,266 @@ const EXAMPLE = {
 };
 
 function builder() {
-  const stepTypes = Object.keys(snapshot.types).filter((t) => !["agent", "harness"].includes(t));
+  const stepTypes = Object.keys(snapshot.types);
   const works = snapshot.work.map((w) => w.id);
   const state = { steps: [] };
-  let validationGeneration = 0, draftRevision = 0;
-  let panel;
   const stepsBox = h("div", { id: "wf-steps" });
   const preview = h("pre", { id: "wf-preview" });
   const diag = h("div", { id: "wf-diag" });
+  const writeDiag = h("div", { id: "wf-write-diag" });
   const idInput = h("input", { id: "wf-id", required: true, pattern: "[a-zA-Z0-9][a-zA-Z0-9_.\\-]{0,79}", placeholder: "e.g. release-notes" });
   const params = h("textarea", { id: "wf-params", rows: 3, text: "{}" });
   const output = h("textarea", { id: "wf-output", rows: 2, placeholder: '{"summary":{"$ref":"/steps/LAST/output/text"}} — empty uses the last step output' });
-  const raw = h("textarea", { id: "wf-raw", rows: 12, hidden: true });
+  const raw = h("textarea", { id: "wf-raw", rows: 12, "aria-label": "Workflow definition JSON" });
+  const rawPanel = h("div", { id: "wf-advanced", hidden: true });
+  let form, revision = 0, validationRead = 0, rawDirty = false;
 
-  function markEdited() {
-    if (!panel) return;
-    ++draftRevision;
-    panel.dataset.dirty = "true";
+  function parseField(control, fallback, label) {
+    try { return F.parseJson(control.value || fallback); }
+    catch (error) { throw Error("Check " + label + ". " + error.message); }
   }
-
-  function invalidateValidation() {
-    ++validationGeneration;
-    alertBox(diag, "");
-  }
-
   function definition() {
-    const input = { params: JSON.parse(params.value || "{}"), steps: state.steps.map((s) => {
+    const input = { params: parseField(params, "{}", "parameter defaults"), steps: state.steps.map((s, i) => {
       const step = { id: s.id.value.trim() };
-      const needs = [...s.needs.querySelectorAll("input:checked")].map((c) => c.value);
+      const needs = [...s.dependencies].map((dependency) => dependency.id.value.trim());
       if (needs.length) step.needs = needs;
-      step.action = s.kind.value === "@work" ? { work_id: s.work.value, params: JSON.parse(s.input.value || "{}") } : { type: s.kind.value, input: JSON.parse(s.input.value || "{}") };
+      const data = parseField(s.input, "{}", "input for step " + (step.id || i + 1));
+      step.action = s.kind.value === "@work" ? { work_id: s.work.value, params: data } : { type: s.kind.value, input: data };
       return step;
     }) };
     if (!Object.keys(input.params).length) delete input.params;
-    if (output.value.trim()) input.output = JSON.parse(output.value);
+    if (output.value.trim()) input.output = parseField(output, "", "output mapping");
     return { type: "workflow", input };
   }
-  function refresh() {
-    markEdited();
-    invalidateValidation();
-    state.steps.forEach((s, i) => {
+  function refresh(relations = true) {
+    if (relations) state.steps.forEach((s, i) => {
       s.label.textContent = "Step " + (i + 1);
-      const earlier = state.steps.slice(0, i).map((x) => x.id.value.trim()).filter(Boolean);
-      const checked = new Set([...s.needs.querySelectorAll("input:checked")].map((c) => c.value));
-      s.needs.replaceChildren(h("span", { text: earlier.length ? "Reads from:" : "No earlier steps" }), ...earlier.map((id) => h("label", { class: "inline" }, h("input", { type: "checkbox", value: id, checked: checked.has(id), onchange: refresh }), id)));
-      s.work.hidden = s.kind.value !== "@work";
+      const earlier = state.steps.slice(0, i);
+      s.needs.replaceChildren(h("span", { text: earlier.length ? "Reads from:" : "No earlier steps" }),
+        ...earlier.map((dependency) => h("label", { class: "inline" },
+          h("input", { type: "checkbox", value: dependency.id.value.trim(), checked: s.dependencies.has(dependency), onchange: (event) => {
+            if (event.target.checked) s.dependencies.add(dependency);
+            else s.dependencies.delete(dependency);
+            edit(false);
+          } }), dependency.id.value.trim() || "Unnamed step " + (state.steps.indexOf(dependency) + 1))));
+      s.workLabel.hidden = s.kind.value !== "@work";
+      s.up.disabled = i === 0;
+      s.down.disabled = i === state.steps.length - 1;
     });
     try { preview.textContent = JSON.stringify(definition(), null, 2); preview.classList.remove("bad"); }
-    catch (e) { preview.textContent = "Not valid JSON yet: " + e.message; preview.classList.add("bad"); }
+    catch (e) { preview.textContent = "Definition preview unavailable. " + e.message; preview.classList.add("bad"); }
+  }
+  function edit(relations = true) {
+    revision++;
+    validationRead++;
+    alertBox(diag, "");
+    setDraftDirty(form, true);
+    refresh(relations);
   }
   function addStep(init = {}) {
-    const kind = h("select", { class: "step-kind", onchange: () => { if (!input.value.trim() || input.dataset.auto) { input.value = kind.value === "echo" ? '{"text":""}' : "{}"; input.dataset.auto = "1"; } refresh(); } },
+    const kind = h("select", { class: "step-kind", onchange: () => { if (!input.value.trim() || input.dataset.auto) { input.value = kind.value === "echo" ? '{"text":""}' : "{}"; input.dataset.auto = "1"; } edit(); } },
       stepTypes.map((t) => h("option", { value: t, text: t === "workflow" ? "nested workflow" : t })), h("option", { value: "@work", text: "saved work (by ID)" }));
-    const work = h("select", { class: "step-work", onchange: refresh }, works.map((w) => h("option", { value: w, text: w })));
-    const input = h("textarea", { class: "step-input", rows: 2, oninput: () => { delete input.dataset.auto; refresh(); } });
-    const s = { id: h("input", { class: "step-id", required: true, placeholder: "step id", oninput: refresh }), kind, work, input, needs: h("div", { class: "needs" }), label: h("strong") };
+    if (init.action && !stepTypes.includes(init.action)) kind.append(h("option", { value: init.action, text: init.action }));
+    const work = h("select", { class: "step-work", onchange: () => edit(false) }, works.map((w) => h("option", { value: w, text: w })));
+    if (init.work_id && !works.includes(init.work_id)) work.append(h("option", { value: init.work_id, text: init.work_id }));
+    const workLabel = h("label", {}, "Saved work", work);
+    const input = h("textarea", { class: "step-input", rows: 2, oninput: () => { delete input.dataset.auto; edit(false); } });
+    const s = { id: h("input", { class: "step-id", required: true, placeholder: "step id", oninput: () => edit() }), kind, work, workLabel,
+      input, dependencies: new Set(), needs: h("div", { class: "needs" }), label: h("strong") };
     s.id.value = init.id || "step" + (state.steps.length + 1);
     kind.value = init.work_id ? "@work" : init.action || "echo";
     if (init.work_id) work.value = init.work_id;
     input.value = JSON.stringify(Object.hasOwn(init, "input") && init.input !== undefined ? init.input : Object.hasOwn(init, "params") && init.params !== undefined ? init.params : (kind.value === "echo" ? { text: "" } : {}));
+    s.up = h("button", { type: "button", text: "Move up", onclick: () => move(s, -1) });
+    s.down = h("button", { type: "button", text: "Move down", onclick: () => move(s, 1) });
     const row = h("fieldset", { class: "step" }, h("legend", {}, s.label),
-      h("label", {}, "ID", s.id), h("label", {}, "Action", kind), h("label", {}, "Work", work),
-      h("label", { class: "wide" }, "Input JSON (use ${/params/x} or {\"$ref\":\"/steps/ID/output/..\"})", input), s.needs,
+      h("label", {}, "ID", s.id), h("label", {}, "Action", kind), workLabel,
+      h("label", { class: "wide" }, "Input JSON", input), s.needs,
       h("div", { class: "row-actions" },
-        h("button", { type: "button", text: "↑", title: "Move up", onclick: () => move(s, -1) }),
-        h("button", { type: "button", text: "↓", title: "Move down", onclick: () => move(s, 1) }),
-        h("button", { type: "button", class: "danger", text: "Remove", onclick: () => { state.steps.splice(state.steps.indexOf(s), 1); row.remove(); refresh(); } })));
+        s.up, s.down,
+        h("button", { type: "button", class: "danger", text: "Remove step", onclick: () => {
+          if (!confirm("Remove this step and its dependency links?")) return;
+          const index = state.steps.indexOf(s);
+          state.steps.splice(index, 1);
+          for (const step of state.steps) step.dependencies.delete(s);
+          row.remove();
+          edit();
+          (state.steps[index]?.id || state.steps.at(-1)?.id || $("wf-add-step")).focus();
+        } })));
     s.row = row;
     state.steps.push(s); stepsBox.append(row);
-    if (init.needs) { refresh(); for (const c of s.needs.querySelectorAll("input")) c.checked = init.needs.includes(c.value); }
-    refresh();
+    return s;
   }
   function move(s, d) {
     const i = state.steps.indexOf(s), j = i + d;
     if (j < 0 || j >= state.steps.length) return;
-    state.steps.splice(i, 1); state.steps.splice(j, 0, s);
-    stepsBox.replaceChildren(...state.steps.map((x) => x.row)); refresh();
+    const order = state.steps.slice();
+    order.splice(i, 1);
+    order.splice(j, 0, s);
+    if (order.some((step, index) => [...step.dependencies].some((dependency) => order.indexOf(dependency) >= index))) {
+      alertBox(diag, "This move would place a step before one it reads from. Change its dependencies first.");
+      return;
+    }
+    state.steps = order;
+    stepsBox.replaceChildren(...order.map((step) => step.row));
+    edit();
+    const button = d < 0 ? s.up : s.down;
+    (button.disabled ? s.id : button).focus();
   }
   function load(example) {
     state.steps = []; stepsBox.replaceChildren();
     params.value = JSON.stringify(example.params || {});
     output.value = example.output === undefined ? "" : JSON.stringify(example.output);
-    for (const st of example.steps) addStep(st);
-    refresh();
-  }
-  function fromRaw() {
-    const d = JSON.parse(raw.value);
-    const inp = d.type ? d.input : d;
-    load({ params: inp.params, output: inp.output, steps: inp.steps.map((s) => s.action.work_id ? { id: s.id, needs: s.needs, work_id: s.action.work_id, params: s.action.params } : { id: s.id, needs: s.needs, action: s.action.type, input: s.action.input }) });
-  }
-  params.addEventListener("input", refresh); output.addEventListener("input", refresh);
-  idInput.addEventListener("input", markEdited);
-  raw.addEventListener("input", () => { markEdited(); invalidateValidation(); });
-  async function validate() {
-    invalidateValidation();
-    const generation = validationGeneration;
-    try {
-      const result = await F.call("validate", { definition: definition() });
-      if (generation === validationGeneration) {
-        alertBox(diag, `Valid: ${result.steps.length} step(s) would be registered as written.`, "ok");
-      }
-    } catch (e) {
-      if (generation === validationGeneration) alertBox(diag, e.message || String(e));
+    const earlier = new Map();
+    for (const st of example.steps) {
+      const step = addStep(st);
+      for (const dependency of st.needs || []) step.dependencies.add(earlier.get(dependency));
+      earlier.set(st.id, step);
     }
   }
-  const create = () => {
-    invalidateValidation();
-    return guarded(diag, async () => {
-      const d = definition();
-      if (!idInput.reportValidity()) return;
-      const writingRevision = draftRevision;
-      const w = await F.call("register", { work_id: idInput.value, definition: d });
-      if (workflowDraft !== panel) return;
-      if (writingRevision !== draftRevision) {
-        alertBox(diag, "Workflow created. Edits made while it was saving remain in your draft.", "ok");
-        return;
+  function fromRaw() {
+    const d = parseField(raw, "", "advanced workflow JSON");
+    const fields = (value, known, label) => {
+      if (!value || typeof value !== "object" || Array.isArray(value) ||
+          Object.keys(value).some((key) => !known.includes(key))) throw Error(label + " has unsupported fields or is not a JSON object.");
+    };
+    const wrapped = d && Object.hasOwn(d, "type");
+    if (wrapped) {
+      fields(d, ["type", "input"], "Definition");
+      if (d.type !== "workflow") throw Error("Use a workflow definition in this editor.");
+    }
+    const inp = wrapped ? d.input : d;
+    fields(inp, ["params", "steps", "output"], "Workflow");
+    if (!Array.isArray(inp.steps)) throw Error("Workflow JSON needs a steps array.");
+    const earlier = new Set();
+    const steps = inp.steps.map((s, i) => {
+      const label = "Step " + (i + 1);
+      fields(s, ["id", "needs", "action"], label);
+      if (typeof s.id !== "string" || !s.id.trim() || earlier.has(s.id)) throw Error(label + " needs a unique ID.");
+      if (s.needs !== undefined && (!Array.isArray(s.needs) || new Set(s.needs).size !== s.needs.length ||
+          s.needs.some((id) => !earlier.has(id)))) throw Error(label + " can only read from unique earlier step IDs.");
+      earlier.add(s.id);
+      if (s.action && Object.hasOwn(s.action, "work_id")) {
+        fields(s.action, ["work_id", "params"], label + " action");
+        if (typeof s.action.work_id !== "string" || !s.action.work_id) throw Error(label + " needs a saved work ID.");
+        return { id: s.id, needs: s.needs, work_id: s.action.work_id, params: s.action.params };
       }
-      const current = parseHash();
-      discardWorkflowDraft();
-      if (current.view === "workflows" && !current.id && current.query?.get("mode") === "new") {
-        go("#/workflows/" + encodeURIComponent(w.id));
+      fields(s.action, ["type", "input"], label + " action");
+      if (typeof s.action.type !== "string" || !s.action.type || !Object.hasOwn(s.action, "input")) {
+        throw Error(label + " needs an action type and input.");
       }
+      return { id: s.id, needs: s.needs, action: s.action.type, input: s.action.input };
     });
+    load({ params: inp.params, output: inp.output, steps });
+    rawDirty = false;
+    edit();
+  }
+  const onBuilder = () => {
+    const route = parseHash();
+    return workflowDraft === form && route.view === "workflows" && !route.id && route.query?.get("mode") === "new";
   };
-  const seeded = pluginDraft && stepTypes.includes(pluginDraft.type);
-  if (seeded) addStep({ id: "step1", action: pluginDraft.type, input: pluginDraft.input });
-  else addStep({ id: "step1", action: "echo", input: { text: "${/params/topic}" } });
-  pluginDraft = null;
-  panel = h("section", { class: "card", id: "wf-builder" },
+  function readyDefinition() {
+    if (rawDirty) throw Error("Apply the advanced JSON edits or reset them before continuing.");
+    return definition();
+  }
+  for (const field of [idInput, params, output]) field.addEventListener("input", () => edit(false));
+  raw.addEventListener("input", () => { rawDirty = true; edit(false); });
+  const validate = async () => {
+    const request = ++validationRead;
+    alertBox(diag, "");
+    try {
+      const r = await F.call("validate", { definition: readyDefinition() });
+      if (request === validationRead && onBuilder()) {
+        alertBox(diag, `Valid: ${r.steps.length} step(s) would be registered as written.`, "ok");
+      }
+    } catch (error) {
+      if (request === validationRead && onBuilder()) alertBox(diag, error.message);
+    }
+  };
+  const create = h("button", { type: "button", id: "wf-create", class: "primary", text: "Create workflow", onclick: async () => {
+    if (!onBuilder() || form.dataset.submitting || !idInput.reportValidity()) return;
+    let d;
+    try { d = readyDefinition(); } catch (error) { alertBox(writeDiag, error.message); return; }
+    const current = revision, workId = idInput.value;
+    form.dataset.submitting = "true";
+    create.disabled = true;
+    alertBox(writeDiag, "Creating " + workId + "…", "info");
+    try {
+      const w = await F.call("register", { work_id: workId, definition: d });
+      if (revision === current) setDraftDirty(form, false);
+      if (revision === current && onBuilder()) {
+        workflowDraft = null;
+        go("#/workflows/" + encodeURIComponent(w.id));
+      } else {
+        alertBox(writeDiag, "Forge registered " + w.id + ". Open it from the workflow library.", "ok");
+      }
+    } catch (error) {
+      alertBox(writeDiag, error.status && error.status < 500
+        ? error.message
+        : "Creation was not confirmed. Check the workflow library for " + workId + " before trying again.");
+    } finally {
+      delete form.dataset.submitting;
+      create.disabled = false;
+    }
+  } });
+  function resetExample(example, message) {
+    if (form.dataset.submitting || (dirtyDrafts.has(form) && !confirm(message))) return false;
+    load(example);
+    rawDirty = false;
+    edit();
+    raw.value = preview.textContent;
+    alertBox(writeDiag, "");
+    return true;
+  }
+  const initial = { steps: [{ id: "step1", action: "echo", input: { text: "${/params/topic}" } }] };
+  if (pluginDraft && stepTypes.includes(pluginDraft.type)) {
+    addStep({ id: "step1", action: pluginDraft.type, input: pluginDraft.input });
+    pluginDraft = null;
+  } else load(initial);
+  refresh();
+  rawPanel.append(raw, h("div", { class: "row-actions" },
+    h("button", { type: "button", text: "Apply JSON to builder", onclick: () => guarded(diag, async () => fromRaw()) }),
+    h("button", { type: "button", text: "Reset JSON", onclick: () => {
+      if (rawDirty && !confirm("Discard the unapplied JSON edits?")) return;
+      raw.value = preview.textContent;
+      rawDirty = false;
+      edit(false);
+      raw.focus();
+    } })));
+  const advanced = h("button", { type: "button", text: "Edit as JSON", "aria-controls": "wf-advanced", "aria-expanded": "false", onclick: () => {
+    rawPanel.hidden = !rawPanel.hidden;
+    advanced.setAttribute("aria-expanded", String(!rawPanel.hidden));
+    if (!rawPanel.hidden) {
+      if (!rawDirty) raw.value = preview.textContent;
+      raw.focus();
+    }
+  } });
+  form = h("section", { class: "card", id: "wf-builder" },
     h("h3", { text: "Workflow definition" }),
-    h("p", { class: "hint", text: "Steps run in order. A step may read parameters and the outputs of earlier steps it lists under “Reads from”. Validation uses the service's registration checks without storing anything." }),
+    h("p", { class: "hint" }, "Steps run in order. Use ", h("code", { text: "${/params/name}" }),
+      " to read a parameter or ", h("code", { text: '{"$ref":"/steps/ID/output"}' }),
+      " to read the output of a step selected under “Reads from”."),
     h("div", { class: "grid2" }, h("label", {}, "Workflow ID", idInput), h("label", {}, "Parameter defaults JSON", params)),
     stepsBox,
     h("div", { class: "row-actions" },
-      h("button", { type: "button", id: "wf-add-step", text: "+ Add step", onclick: () => addStep() }),
-      h("button", { type: "button", text: "Load example", onclick: () => load(EXAMPLE) }),
-      h("button", { type: "button", text: "Edit as JSON", onclick: () => { raw.hidden = !raw.hidden; if (!raw.hidden) raw.value = preview.textContent; } }),
-      h("button", { type: "button", text: "Apply JSON to builder", onclick: () => { invalidateValidation(); return guarded(diag, async () => fromRaw()); } })),
-    raw,
+      h("button", { type: "button", id: "wf-add-step", text: "+ Add step", onclick: () => { const step = addStep(); edit(); step.id.focus(); } }),
+      h("button", { type: "button", text: "Load example", onclick: () => resetExample(EXAMPLE, "Replace the current workflow draft with the example?") }),
+      advanced),
+    rawPanel,
     h("label", { class: "wide" }, "Output mapping JSON (optional)", output),
     h("details", {}, h("summary", { text: "Definition preview" }), preview),
     h("div", { class: "row-actions" },
-      h("button", { type: "button", id: "wf-validate", text: "Validate", onclick: validate }),
-      h("button", { type: "button", id: "wf-create", class: "primary", text: "Create workflow", onclick: create }),
+      h("button", { type: "button", id: "wf-validate", text: "Validate", onclick: validate }), create,
       h("button", { type: "button", text: "Discard draft", onclick: () => {
-        if (panel.dataset.dirty && !window.confirm("Discard this unsaved workflow draft?")) return;
-        discardWorkflowDraft();
-        return route();
+        if (!resetExample(initial, "Discard this workflow draft?")) return;
+        idInput.value = "";
+        rawPanel.hidden = true;
+        advanced.setAttribute("aria-expanded", "false");
+        setDraftDirty(form, false);
+        idInput.focus();
       } })),
-    diag);
-  if (seeded) markEdited();
-  return panel;
+    diag, writeDiag);
+  return form;
 }
 
 async function workflowDetail(id, afterToggle = false) {
@@ -617,7 +736,7 @@ async function workflowDetail(id, afterToggle = false) {
   const paramsInput = h("textarea", { id: "run-params-json", rows: 4, text: JSON.stringify(defaults, null, 2) });
   const keyInput = h("input", { id: "run-key", value: newKey(), size: 44 });
   const run = () => guarded(diag, async () => {
-    const r = await F.call("run", { work_id: id, key: keyInput.value, params: JSON.parse(paramsInput.value || "{}") });
+    const r = await F.call("run", { work_id: id, key: keyInput.value, params: F.parseJson(paramsInput.value || "{}") });
     if (isCurrent() && keyInput.isConnected) go("#/runs/" + encodeURIComponent(r.run_id));
   });
   const pendingToggle = pendingWorkflowToggles.get(id);
@@ -744,8 +863,17 @@ function runTable(runs) {
 }
 
 async function runList(query) {
-  const body = $("runs-body");
-  snapshot = snapshot || (await F.call("snapshot"));
+  const body = $("runs-body"), diag = $("runs-alert");
+  const generation = routeGeneration, filters = query.toString();
+  const showing = () => {
+    const route = parseHash();
+    return generation === routeGeneration && route.view === "runs" && !route.id && route.query.toString() === filters;
+  };
+  let nextSnapshot;
+  try { nextSnapshot = snapshot || (await F.call("snapshot")); }
+  catch (error) { if (showing()) throw error; return; }
+  if (!showing()) return;
+  snapshot = nextSnapshot;
   const requestedWork = query.get("work") || "";
   const workIds = new Set(snapshot.work.map((w) => w.id));
   if (requestedWork) workIds.add(requestedWork);
@@ -754,85 +882,220 @@ async function runList(query) {
   const limit = h("input", { name: "limit", type: "number", min: 1, max: 100, value: query.get("limit") || 25 });
   work.value = requestedWork; status.value = query.get("status") || "";
   const results = h("div", { id: "runs-results" });
-  const more = h("div");
+  const moreButton = h("button", { type: "button", id: "runs-more", hidden: true, "aria-disabled": "false",
+    text: "Older runs", onclick: () => { if (nextBefore) return page(nextBefore); } });
+  const more = h("div", {}, moreButton);
   const form = h("form", { id: "runs-filter", onsubmit: (e) => { e.preventDefault(); const q = new URLSearchParams(); if (work.value) q.set("work", work.value); if (status.value) q.set("status", status.value); if (limit.value) q.set("limit", limit.value); go("#/runs?" + q); } },
     h("label", {}, "Work", work), h("label", {}, "Status", status), h("label", {}, "Limit", limit), h("button", { text: "Search" }));
   body.replaceChildren(h("h2", { text: "Runs" }), h("p", { text: "Newest first. Choose a run to see each step's state, output and the reason for any failure." }), form, results, more);
   const params = { limit: Number(limit.value) || 25 };
   if (work.value) params.work_id = work.value;
   if (status.value) params.status = status.value;
-  const all = [];
-  let unreadableRecovery = false;
-  const page = async (before) => guarded($("runs-alert"), async () => {
-    const r = await F.call("runs", before ? { ...params, before } : params);
-    all.push(...r.runs);
-    const recovery = params.status === "RECOVERY_REQUIRED";
-    unreadableRecovery ||= recovery && r.unreadable > 0;
-    const note = recovery && (r.coverage !== "complete" || unreadableRecovery)
-      ? r.coverage === "unavailable" ? "This recovery page is unavailable." : "Recovery information is incomplete. More runs may need reconciliation."
-      : "";
-    results.replaceChildren(h("p", { class: "hint", text: `${all.length} run(s) shown · checked ${r.scanned} ${recovery ? "recovery candidates" : "admissions"} in this page` }),
-      note ? h("p", { class: "hint", text: note }) : "", all.length || !note ? runTable(all) : "");
-    more.replaceChildren(r.next_before ? h("button", { type: "button", id: "runs-more", text: "Older runs", onclick: () => page(r.next_before) }) : "");
-  });
+  const all = [], seenRuns = new Set(), seenCursors = new Set();
+  let nextBefore = null, paging = false, unreadableRecovery = false;
+  async function page(before) {
+    if (!showing() || paging || (before && seenCursors.has(before))) return;
+    paging = true;
+    if (before) {
+      // Keep the same button focused. A native disabled button can drop focus.
+      moreButton.setAttribute("aria-disabled", "true");
+      moreButton.textContent = "Loading older runs…";
+    }
+    alertBox(diag, "");
+    try {
+      const r = await F.call("runs", before ? { ...params, before } : params);
+      if (!showing()) return;
+      if (before) seenCursors.add(before);
+      for (const run of r.runs) {
+        if (seenRuns.has(run.run_id)) continue;
+        seenRuns.add(run.run_id);
+        all.push(run);
+      }
+      nextBefore = r.next_before && !seenCursors.has(r.next_before) ? r.next_before : null;
+      const recovery = params.status === "RECOVERY_REQUIRED";
+      unreadableRecovery ||= recovery && r.unreadable > 0;
+      const note = recovery && (r.coverage !== "complete" || unreadableRecovery)
+        ? r.coverage === "unavailable" ? "This recovery page is unavailable." : "Recovery information is incomplete. More runs may need reconciliation."
+        : "";
+      const summary = h("p", { class: "hint", tabindex: "-1", text: `${all.length} run(s) shown · checked ${r.scanned} ${recovery ? "recovery candidates" : "admissions"} in this page` });
+      results.replaceChildren(summary, note ? h("p", { class: "hint", text: note }) : "", all.length || !note ? runTable(all) : "");
+      const focusSummary = !nextBefore && document.activeElement === moreButton;
+      moreButton.hidden = !nextBefore;
+      if (focusSummary) summary.focus();
+    } catch (error) {
+      if (showing()) alertBox(diag, error.message || String(error));
+    } finally {
+      paging = false;
+      moreButton.setAttribute("aria-disabled", "false");
+      moreButton.textContent = "Older runs";
+    }
+  }
   await page();
+}
+
+let runDetailRead = 0;
+
+function checkpointTime(step) {
+  if (!Number.isFinite(step.started_at) || !Number.isFinite(step.completed_at) || step.completed_at < step.started_at) return "—";
+  const elapsed = step.completed_at - step.started_at;
+  return elapsed < 1000 ? elapsed + " ms" : (elapsed / 1000).toFixed(3) + " s";
+}
+
+function runStepsTable(run, previousSteps) {
+  const workflow = run.workflow;
+  const authoredSteps = workflow && run.definition_matches_run === true ? run.definition?.input?.steps : null;
+  const authored = Array.isArray(authoredSteps) ? new Map(authoredSteps.map((step) => [step.id, step.action])) : null;
+  const steps = workflow ? workflow.steps : run.steps;
+  const previousGroups = new Map(Array.from(previousSteps?.querySelectorAll("tbody") || [], (group) => [group.dataset.stepId, group]));
+  return h("table", { id: "run-steps" },
+    h("colgroup", {}, h("col", { class: "run-step-fit" }), h("col"), h("col", { class: "run-step-fit", span: "2" })),
+    h("thead", {}, h("tr", {}, h("th", { scope: "col", text: "#" }), h("th", { scope: "col", text: workflow ? "Step" : "Native step" }),
+      h("th", { scope: "col", text: workflow ? "State" : "Result" }),
+      h("th", { scope: "col", class: "checkpoint-heading", text: "Checkpoint time" }))),
+    steps.map((step, index) => {
+      const nameId = "run-step-name-" + index;
+      const key = String(workflow ? step.id : step.function_id);
+      const previous = previousGroups.get(key);
+      const action = authored?.get(step.id);
+      const input = action?.input ?? action?.params;
+      const failed = workflow ? step.state === "failed" : Boolean(step.error);
+      const output = failed
+        ? h("p", { class: "run-step-note danger", text: step.reason || step.error || "Failed. See native step checkpoints." })
+        : stepOutput(run, step, previous);
+      return h("tbody", { "data-step-id": key, class: failed ? "step-failed" : null },
+        h("tr", { class: "run-step-summary" },
+          h("td", { text: String(workflow ? step.index : step.function_id) }),
+          h("th", { scope: "rowgroup", id: nameId }, h("strong", { text: workflow ? step.id : step.function_name })),
+          h("td", {}, workflow ? chip(step.state.toUpperCase()) : failed ? "error" : "ok"),
+          h("td", { class: "run-step-duration", text: checkpointTime(step) })),
+        h("tr", { class: "run-step-evidence" },
+          h("td", { colspan: "4", headers: nameId },
+            workflow ? h("div", { class: "run-step-context" }, h("span", { class: "run-evidence-action", text: step.action }),
+              step.needs?.length ? h("span", { class: "run-step-needs", text: "Reads from " + step.needs.join(", ") }) : null) : null,
+            h("div", { class: "run-step-disclosures" },
+              input !== undefined ? stepDisclosure(previous, "input", "Authored input", stepPayload(input, "input-value", "Authored input")) : null,
+              h("div", { class: "run-evidence-output" }, output)))));
+    }));
 }
 
 async function runDetail(id) {
   const body = $("runs-body");
   const diag = h("div", { id: "run-diag" });
-  const showingRun = () => {
+  const onDetail = () => {
     const route = parseHash();
     return route.view === "runs" && route.id === id;
   };
-  const run = await F.call("inspect", { run_id: id });
-  if (!showingRun()) return;
+  if (!onDetail()) return;
+  const read = ++runDetailRead, generation = routeGeneration;
+  const isCurrent = () => generation === routeGeneration && read === runDetailRead && onDetail();
+  const previousHead = $("run-head");
+  const samePanel = previousHead?.dataset.runId === id;
+  if (!samePanel) {
+    stepPayloadObserver?.disconnect();
+    body.replaceChildren(h("p", { role: "status", text: "Loading run…" }));
+  }
+  clearTimeout(pollTimer);
+  let run;
+  try {
+    run = await F.call("inspect", { run_id: id });
+  } catch (error) {
+    if (isCurrent()) {
+      if (!samePanel) body.replaceChildren();
+      const message = samePanel ? "Could not refresh this run. Showing its last observed state." : "Could not open this run.";
+      alertBox($("runs-alert"), message + " " + error.message);
+    }
+    return;
+  }
+  if (!isCurrent()) return;
+  alertBox($("runs-alert"), "");
+  const previousIdentity = samePanel ? $("run-identity") : null;
+  const focused = samePanel ? document.activeElement : null;
+  const identityFocused = previousIdentity?.contains(focused);
+  const identity = h("details", { id: "run-identity", open: previousIdentity?.open },
+    h("summary", { text: "Full run ID" }), h("code", { text: run.run_id }));
+  const displayId = run.run_id.replace(/^forge-v1-(?=[a-f0-9]{64}$)/, "");
+  const shortId = displayId.length > 20 ? displayId.slice(0, 8) + "…" + displayId.slice(-8) : displayId;
+  const refreshRun = h("button", { type: "button", id: "run-refresh", text: "Refresh", onclick: () => runDetail(id) });
   const retryDiag = run.actions.retry ? h("div", { id: "run-retry-diag" }) : null;
   const wf = run.workflow;
-  const header = h("div", { class: "card run-head" },
-    h("h2", {}, "Run ", h("code", { text: run.run_id })),
-    h("p", {}, chip(run.status), " ", h("a", { href: (run.type === "workflow" ? "#/workflows/" : "#/runs?work=") + encodeURIComponent(run.work_id), text: run.work_id }), ` · ${run.type} · created ${when(run.created)}`),
+  const workflowInputsNotice = !(wf || run.type === "workflow") ? ""
+    : run.definition_matches_run !== true ? "Historical authored inputs are unavailable. Forge could not verify the workflow definition used by this run."
+    : run.definition?.summary === true ? "The authored inputs exceed this view’s preview limit." : "";
+  const header = h("div", { class: "card run-head", id: "run-head", "data-run-id": id },
+    h("h2", {}, "Run ", h("code", { text: shortId })),
+    h("div", { class: "run-meta" }, chip(run.status), h("a", { href: (run.type === "workflow" ? "#/workflows/" : "#/runs?work=") + encodeURIComponent(run.work_id), text: run.work_id }),
+      h("span", { text: `${run.type} · created ${when(run.created)}` })),
+    identity,
     run.parent ? h("p", {}, "Retry of ", h("a", { href: "#/runs/" + encodeURIComponent(run.parent), text: run.parent })) : "",
     run.diagnostic ? h("p", { class: "alert warn", text: run.diagnostic }) : "",
     wf && wf.failure ? failureBanner(wf.failure, run.run_id) : "");
   const actions = h("div", { class: "row-actions" },
     run.actions.cancel ? h("button", { type: "button", id: "run-cancel", class: "danger", text: "Cancel run", onclick: () => guarded(diag, async () => { await F.call("cancel", { run_id: id }); await runDetail(id); }) }) : "",
     retryDiag ? retryButton(id, retryDiag) : "",
-    run.actions.reconcile ? h("button", { type: "button", id: "run-reconcile-jump", text: "Reconcile unknown effect (below)", onclick: () => document.getElementById("reconcile-panel")?.scrollIntoView() }) : "",
-    h("button", { type: "button", text: "Refresh", onclick: () => runDetail(id) }));
-  let steps;
-  if (wf) {
-    steps = h("table", { id: "run-steps" },
-      h("thead", {}, h("tr", {}, ["#", "Step", "State", "Action", "Time", "Output / reason"].map((t) => h("th", { text: t })))),
-      h("tbody", {}, wf.steps.map((s) => h("tr", { class: "step-" + s.state },
-        h("td", { text: String(s.index) }), h("td", { text: s.id }), h("td", {}, chip(s.state.toUpperCase())), h("td", { text: s.action }), h("td", { text: dur(s) }),
-        h("td", {}, s.state === "failed" ? h("span", { class: "danger", text: s.reason || "Failed; see native steps" }) : stepOutput(id, s))))));
-  } else {
-    steps = h("table", { id: "run-steps" },
-      h("thead", {}, h("tr", {}, ["#", "Native step", "Result", "Output"].map((t) => h("th", { text: t })))),
-      h("tbody", {}, run.steps.map((s) => h("tr", {}, h("td", { text: String(s.function_id) }), h("td", { text: s.function_name }), h("td", { text: s.error ? "error" : "ok" }), h("td", {}, h("code", { text: brief(s.output, 200) }))))));
-  }
-  const finalOutput = run.type === "workflow" && run.output ? run.output.output : run.output;
+    run.actions.reconcile ? h("button", { type: "button", id: "run-reconcile-jump", text: "Reconcile unknown effect",
+      onclick: () => $("reconcile-panel")?.focus() }) : "",
+    refreshRun);
   const previousSteps = body.querySelector("#run-steps")?.parentElement;
   const sameRun = previousSteps?.dataset.runId === id;
   const stepsScroll = sameRun ? previousSteps.scrollLeft : 0;
-  const stepsFocused = sameRun && document.activeElement === previousSteps;
+  const stepFocus = sameRun && previousSteps.contains(focused) ? focused : null;
+  const focusStepId = stepFocus?.closest("tbody")?.dataset.stepId;
+  const stepControl = stepFocus?.dataset.stepControl;
+  const payloadScroll = stepFocus?.scrollTop;
+  const completeScroll = sameRun ? [...previousSteps.querySelectorAll('[data-step-control="output-value"]')]
+    .filter((pane) => loadedStepOutputs.has(pane) && pane.closest("details").open)
+    .map((pane) => [pane, pane.scrollTop, pane.scrollLeft]) : [];
+  const approvalFocus = focused?.closest("#run-approvals");
+  const focusedTop = identityFocused || stepFocus || approvalFocus ? focused.getBoundingClientRect().top : null;
+  stepPayloadObserver?.disconnect();
+  const steps = runStepsTable(run, sameRun ? previousSteps : null);
+  const finalOutput = run.type === "workflow" && run.output ? run.output.output : run.output;
   const stepsRegion = scrollTable("Run steps", steps);
+  stepsRegion.setAttribute("aria-describedby", "run-checkpoint-coverage");
   stepsRegion.dataset.runId = id;
   body.replaceChildren(
     h("p", {}, h("a", { href: "#/runs", text: "← All runs" })),
-    header, actions, retryDiag, diag,
-    h("h3", { text: "Steps" }), stepsRegion,
+    header, actions, retryDiag || "", diag,
+    h("h3", { text: "Steps" }),
+    h("p", { class: "hint run-checkpoint-coverage", id: "run-checkpoint-coverage",
+      text: "Checkpoint time uses recorded start and end timestamps and may omit waits. A dash means timing is unavailable. Per-step attempt counts are unavailable." }),
+    ...(workflowInputsNotice ? [h("p", { class: "hint", text: workflowInputsNotice })] : []),
+    stepsRegion,
     h("h3", { text: "Final output" }), finalOutput === null || finalOutput === undefined ? h("p", { class: "empty", text: ACTIVE.includes(run.status) ? "Not finished yet." : "No published output." }) : pre(finalOutput, { role: "region", "aria-label": "Final output", tabindex: "0" }),
     h("details", {}, h("summary", { text: "Parameters" }), pre(run.params)),
     run.effects && run.effects.length ? h("details", { open: true }, h("summary", { text: "External effects" }), pre(run.effects)) : "",
     h("details", {}, h("summary", { text: "Audit log" }), h("ul", {}, (run.logs || []).map((l) => h("li", { text: `${when(l.created)} · ${l.actor} · ${l.action}${l.detail ? " · " + l.detail : ""}` })))),
     h("details", {}, h("summary", { text: "Native step checkpoints" }), pre(run.steps)));
-  if (stepsFocused) stepsRegion.focus({ preventScroll: true });
+  watchStepPayloads(steps);
   stepsRegion.scrollLeft = stepsScroll;
-  if (F.runExtras) await F.runExtras(run, body, diag);
-  if (ACTIVE.includes(run.status) && showingRun()) {
-    pollTimer = setTimeout(() => { if (showingRun()) runDetail(id).catch((e) => alertBox(diag, e.message)); }, 1500);
+  for (const [pane, top, left] of completeScroll) {
+    if (!steps.contains(pane)) continue;
+    pane.scrollTop = top;
+    pane.scrollLeft = left;
+  }
+  let restoreFocus = identityFocused ? identity.querySelector("summary") : null;
+  if (stepFocus) {
+    const group = [...steps.tBodies].find((group) => group.dataset.stepId === focusStepId);
+    const control = stepControl && group?.querySelector(`[data-step-control="${stepControl}"]`);
+    restoreFocus = (loadedStepOutputs.has(stepFocus) && control !== stepFocus ? group?.querySelector('[data-step-control="output"]') : control)
+      || group?.querySelector("summary") || stepsRegion;
+  }
+  if (restoreFocus) {
+    restoreFocus.focus({ preventScroll: true });
+    if (stepControl && restoreFocus.tagName === "PRE") restoreFocus.scrollTop = payloadScroll;
+    if (focusedTop !== null) window.scrollBy(0, restoreFocus.getBoundingClientRect().top - focusedTop);
+  } else if (focused?.id && actions.querySelector("#" + CSS.escape(focused.id))) {
+    $(focused.id).focus({ preventScroll: true });
+  }
+  if (F.runExtras) {
+    await F.runExtras(run, body, diag, isCurrent);
+    if (approvalFocus && isCurrent() && focused.isConnected && document.activeElement === document.body) {
+      focused.focus({ preventScroll: true });
+      window.scrollBy(0, focused.getBoundingClientRect().top - focusedTop);
+    }
+  }
+  if (ACTIVE.includes(run.status) && isCurrent()) {
+    pollTimer = setTimeout(() => { if (isCurrent()) runDetail(id); }, 1500);
   }
 }
 // A located failure names its step; an unlocatable one says so and points at
@@ -845,14 +1108,113 @@ function failureBanner(f, runId) {
   return h("div", { class: "alert error", id: "run-failure", role: "alert" }, h("strong", { text: "Failed at step " + (f.step || "(workflow)") + ": " }), f.reason,
     f.contradicted ? h("p", { class: "hint", text: "Other native evidence conflicts with this stop; see “Native step checkpoints” and “Audit log” below, or soulsteads-forge runs show " + runId + " --json." }) : "");
 }
-function stepOutput(runId, s) {
-  if ((s.output === null || s.output === undefined) && s.note) return h("span", { class: "hint", text: s.note });
-  if (s.output && s.output.summary === true && s.native_steps.length) {
-    const box = h("span", {}, h("code", { text: brief(s.output.preview, 160) }), " ");
-    box.append(h("button", { type: "button", text: "Load complete", onclick: async () => { const r = await F.call("inspect", { run_id: runId, step_id: s.native_steps[s.native_steps.length - 1] }); box.replaceChildren(pre(r.step.output)); } }));
-    return box;
+function stepDisclosure(previous, kind, label, ...children) {
+  return h("details", { open: previous?.querySelector(`[data-step-control="${kind}"]`)?.parentElement.open,
+    ontoggle: (event) => event.currentTarget.querySelectorAll("pre[data-step-control]").forEach(updateStepPayloadFocus) },
+    h("summary", { "data-step-control": kind, text: label }), ...children);
+}
+
+function stepPayload(value, control, label) {
+  return pre(value, { tabindex: "-1", role: "region", "aria-label": label, "data-step-control": control });
+}
+
+function updateStepPayloadFocus(payload) {
+  const overflowing = payload.closest("details")?.open && payload.clientHeight > 0 &&
+    payload.scrollHeight > payload.clientHeight + 1;
+  payload.tabIndex = overflowing ? 0 : -1;
+}
+
+function watchStepPayloads(root) {
+  if (typeof ResizeObserver !== "function") return;
+  stepPayloadObserver ??= new ResizeObserver((entries) => entries.forEach(({ target }) => updateStepPayloadFocus(target)));
+  for (const payload of root.querySelectorAll("pre[data-step-control]")) {
+    updateStepPayloadFocus(payload);
+    stepPayloadObserver.observe(payload);
   }
-  return h("code", { text: brief(s.output, 200) });
+}
+
+const loadedStepOutputs = new WeakMap();
+
+function stepOutput(run, step, previous) {
+  const output = step.output;
+  const published = run.workflow ? run.output?.steps?.[step.id]?.output : undefined;
+  if (output == null) {
+    const waiting = step.state === "running" || step.state === "pending";
+    if (published === null) return h("p", { class: "run-step-note" }, "Output ", h("code", { text: "null" }));
+    return h("p", { class: "hint run-step-note", text: step.note || (waiting ? "Awaiting output" : "No recorded output") });
+  }
+  const preview = output.summary === true && typeof output.preview === "string" &&
+    Number.isFinite(output.bytes) && output.bytes > 2048 && Object.keys(output).length === 3 &&
+    (published === undefined || JSON.stringify(published) !== JSON.stringify(output));
+  if (preview) {
+    const checkpoint = run.workflow
+      ? run.steps.find((native) => native.function_name === "forge.flow.root/step:" + step.id && step.native_steps.includes(native.function_id))
+      : step;
+    const checkpointId = checkpoint?.function_id;
+    const previewLabel = "Output preview", completeLabel = "Complete output";
+    if (published !== undefined || checkpointId != null) {
+      // The published output is authoritative for a nested workflow.
+      const source = published !== undefined ? "published" : String(checkpointId);
+      let loadPanel = previous?.querySelector("[data-output-source]");
+      const priorPane = loadPanel?.querySelector('[data-step-control="output-value"]');
+      if (loadPanel && loadPanel.getAttribute("data-output-source") !== source) {
+        // Carry the loaded pane across publication only when the full displayed JSON agrees.
+        const priorExact = loadedStepOutputs.get(priorPane);
+        if (published !== undefined && priorExact !== undefined &&
+            !hasInexactReadbackNumber(priorExact) && !hasInexactReadbackNumber(published) &&
+            JSON.stringify(priorExact) === JSON.stringify(published)) {
+          loadPanel.setAttribute("data-output-source", source);
+        } else {
+          loadPanel = null;
+        }
+      }
+      if (!loadPanel) {
+        const previewPane = stepPayload(output.preview, "output-preview", previewLabel);
+        const detail = h("div");
+        const load = h("button", { type: "button", "data-step-control": "load-output", text: "Load complete", onclick: async () => {
+          if (load.getAttribute("aria-disabled") === "true") return;
+          load.setAttribute("aria-disabled", "true");
+          const loaded = await guarded(detail, async () => {
+            detail.replaceChildren(h("p", { class: "hint run-step-note", role: "status", text: "Loading output…" }));
+            const exact = published !== undefined ? published
+              : (await F.call("inspect", { run_id: run.run_id, step_id: checkpointId })).step?.output;
+            if (exact === undefined || (published === undefined && exact === null)) {
+              throw new Error("Complete step output is unavailable.");
+            }
+            const summary = loadPanel.closest("details").querySelector("summary");
+            const restoreFocus = document.activeElement === load;
+            const payload = stepPayload(exact, "output-value", completeLabel);
+            loadedStepOutputs.set(payload, exact);
+            stepPayloadObserver?.unobserve(previewPane);
+            loadPanel.replaceChildren(payload);
+            summary.textContent = completeLabel;
+            const route = parseHash();
+            if (loadPanel.isConnected && route.view === "runs" && route.id === run.run_id) {
+              watchStepPayloads(loadPanel);
+              if (restoreFocus) (payload.tabIndex === 0 ? payload : summary).focus();
+            }
+            return true;
+          });
+          if (!loaded) load.removeAttribute("aria-disabled");
+        } });
+        loadPanel = h("div", { "data-output-source": source }, previewPane, load, detail);
+      } else {
+        const previewPane = loadPanel.querySelector('[data-step-control="output-preview"]');
+        if (previewPane && previewPane.textContent !== output.preview) previewPane.textContent = output.preview;
+      }
+      const label = loadPanel.querySelector('[data-step-control="output-value"]') ? completeLabel : previewLabel;
+      return stepDisclosure(previous, "output", label, loadPanel);
+    }
+    return stepDisclosure(previous, "output", previewLabel, stepPayload(output.preview, "output-preview", previewLabel),
+      h("p", { class: "hint run-step-note", text: "Complete step output is unavailable." }));
+  }
+  const structured = typeof output === "object";
+  const text = structured ? null : String(output);
+  const decision = step.action === "approval" && typeof output.decision === "string" ? " · " + brief(output.decision, 24) : "";
+  if (text !== null && text.length <= 48 && !text.includes("\n")) {
+    return h("p", { class: "run-step-note" }, "Output ", h("code", { text: text || '""' }));
+  }
+  return stepDisclosure(previous, "output", "Output" + decision, stepPayload(output, "output-value", "Output"));
 }
 
 // ------------------------------------------------------------------ schedules
@@ -863,9 +1225,22 @@ const OUTCOME_CLASS = { succeeded: "SUCCESS", failed: "ERROR", cancelled: "CANCE
 const outcomeChip = (o) => h("span", { class: "chip st-" + String(OUTCOME_CLASS[o] || "").toLowerCase(), text: o || "-" });
 // Ticks keep their explicit offset: schedule-zone wall time for upcoming ticks, UTC for fired ones.
 const iso = (t) => (t ? String(t).replace("T", " ") : "-");
+function timeValue(value) {
+  if (!value) return "—";
+  const [date, clock] = value.split("T");
+  return h("time", { datetime: value, title: value },
+    h("span", { text: date }), " ", h("span", { text: clock?.slice(0, 8) }));
+}
 
 let scheduleListRead = 0, scheduleDetailRead = 0, displayedScheduleQuery;
 const scheduleWrites = new Set(), scheduleNeedsReadback = new Map();
+const scheduleDrafts = new Map();
+function scheduleDraftKey(query) {
+  const key = new URLSearchParams(query);
+  key.delete("tag");
+  key.sort();
+  return key.toString();
+}
 function retireScheduleForm(body) {
   const form = $("sc-create");
   if (form) body.replaceChildren(...[...body.children].filter((node) => node !== form));
@@ -911,7 +1286,12 @@ async function scheduleList(query, preserveDraft = false) {
     return;
   }
   if (!isCurrent()) return;
-  const keepDraft = preserveDraft && sameQuery ? $("sc-create") : null;
+  const key = scheduleDraftKey(query);
+  const keepDraft = scheduleDrafts.get(key) || (preserveDraft && sameQuery ? $("sc-create") : null);
+  const active = document.activeElement;
+  const draftFocus = active && keepDraft?.contains(active) ? active : null;
+  const previousResults = sameQuery ? $("sc-table")?.parentElement : null;
+  const resultsOffset = previousResults?.scrollLeft || 0;
   const searchValue = sameQuery ? $("sc-search")?.value || "" : "";
   const statusValue = sameQuery ? $("sc-status-filter")?.value || "" : "";
   const confirmations = [];
@@ -965,10 +1345,10 @@ async function scheduleList(query, preserveDraft = false) {
   const rows = list.map((s) => h("tr", { "data-schedule": s.schedule_name },
     h("td", {}, h("a", { href: "#/schedules/" + encodeURIComponent(s.schedule_name), text: s.schedule_name })),
     h("td", {}, chip(s.status)),
+    h("td", { class: "schedule-clock" }, s.next_run ? timeValue(s.next_run) : "not firing"),
     h("td", {}, h("a", { href: "#/workflows/" + encodeURIComponent(s.context.work_id), text: s.context.work_id })),
-    h("td", {}, h("code", { text: s.schedule }), " ", h("small", { text: s.cron_timezone || "UTC" })),
-    h("td", { text: iso(s.last_fired_at) }),
-    h("td", { text: s.next_run ? iso(s.next_run) : "not firing" }),
+    h("td", { class: "schedule-expression" }, h("code", { text: s.schedule }), h("small", { text: s.cron_timezone || "UTC" })),
+    h("td", { class: "schedule-clock" }, timeValue(s.last_fired_at)),
     h("td", {}, (s.tags || []).length ? (s.tags || []).map((t) => h("a", { class: "chip", href: "#/schedules?tag=" + encodeURIComponent(t), text: t })) : "-"),
     h("td", { class: "stat-ok", text: String(stats[s.schedule_name]?.succeeded ?? 0) }),
     h("td", { class: "stat-bad", text: String(stats[s.schedule_name]?.failed ?? 0) }),
@@ -999,16 +1379,26 @@ async function scheduleList(query, preserveDraft = false) {
   status.addEventListener("change", applyFilters);
   applyFilters();
   snapshot = nextSnapshot;
+  const form = keepDraft || scheduleForm(query, exactWork);
+  const hasScheduleFilters = nextSnapshot.schedules.length || tagFilter;
+  const scheduleResults = list.length ? scrollTable("Schedule results", h("table", { id: "sc-table" },
+    h("thead", {}, h("tr", {}, ["Schedule", "Status", "Next due", "Work", "Timing", "Last fired (UTC)", "Tags", "Succeeded", "Failed", "Other", "Last run", "Actions"]
+      .map((text) => h("th", { scope: "col", text })))), h("tbody", {}, rows))) : null;
   body.replaceChildren(
-    h("h2", { text: "Schedules" }),
-    h("p", { text: "DBOS fires each due tick on the schedule's IANA wall clock and Forge admits one run per tick. Missed ticks (while paused or while no service runs) are skipped, not caught up." }),
-    h("div", { class: "row-actions", id: "sc-filter" }, h("label", {}, "Search schedules", search),
+    h("header", { class: "wf-heading" }, h("h2", { text: "Schedules" }),
+      h("button", { type: "button", class: "primary", text: "New schedule", onclick: () => form.focus() })),
+    h("p", { text: "Schedules follow their selected time zone. Forge skips ticks missed while paused or offline." }),
+    hasScheduleFilters ? h("div", { class: "row-actions", id: "sc-filter" }, h("label", {}, "Search schedules", search),
       h("label", {}, "Status", status), h("label", {}, "Filter by tag ", h("select", { id: "sc-tag-filter", onchange: (e) => go("#/schedules" + (e.target.value ? "?tag=" + encodeURIComponent(e.target.value) : "")) },
-      [h("option", { value: "", text: "all schedules" }), ...allTags.map((t) => h("option", { value: t, text: t, selected: t === tagFilter }))])), count),
+      [h("option", { value: "", text: "all schedules" }), ...allTags.map((t) => h("option", { value: t, text: t, selected: t === tagFilter }))])), count) : "",
     list.length ? h("p", { class: "hint", text: "Succeeded, failed and other counts cover each schedule's most recent occurrences (up to 100)." }) : "",
-    list.length ? scrollTable("Schedule results", h("table", { id: "sc-table" }, h("thead", {}, h("tr", {}, ["Schedule", "Status", "Work", "Cron · zone", "Last fired", "Next due", "Tags", "Succeeded", "Failed", "Other", "Last run", "Actions"].map((t) => h("th", { text: t })))), h("tbody", {}, rows)))
-      : h("p", { class: "empty", text: "No schedules yet. Create one below." }),
-    empty, keepDraft || scheduleForm(query, exactWork, onList));
+    scheduleResults || h("p", { class: "empty", text: tagFilter ? "No schedules have this tag." : "No schedules yet." }),
+    empty, form);
+  if (scheduleResults) {
+    scheduleResults.scrollLeft = resultsOffset;
+    if (previousResults && previousResults === active) scheduleResults.focus({ preventScroll: true });
+  }
+  draftFocus?.focus({ preventScroll: true });
   displayedScheduleQuery = requestedQuery;
 }
 
@@ -1028,11 +1418,16 @@ function scheduleTimingPreview(cron, tz, target, count) {
         cron: cron.value, tz: tz.value, ...(count === undefined ? {} : { count }),
       });
       if (request !== generation) return;
+      const offset = (tick) => tick.local.slice(-6);
+      const offsetChanges = p.upcoming.some((tick) => offset(tick) !== offset(p.upcoming[0]));
       target.replaceChildren(h("div", { class: "alert ok", role: "status" },
-        h("strong", { text: "Valid: " }), h("code", { text: p.schedule }),
-        " in " + p.cron_timezone + (count === undefined ? ". Next due ticks:" : ". Next ticks:"),
-        h("ul", {}, p.upcoming.map((t) => h("li", { text: t.local + "  (" + t.utc + " UTC)" }))),
-        count === undefined ? h("small", { text: p.catchup }) : null));
+        h("h4", { text: "Timing preview" }),
+        h("p", {}, h("strong", { text: "Valid expression " }), h("code", { text: p.schedule }), " in ", h("strong", { text: p.cron_timezone })),
+        h("p", { text: "Next due ticks. Check Occurrence history after the scheduled time to verify execution." }),
+        offsetChanges ? h("p", { text: "The UTC offset changes within this preview. The schedule follows its local clock." }) : null,
+        h("ol", { class: "schedule-preview-ticks" }, p.upcoming.map((tick) => h("li", {},
+          h("span", {}, h("small", { text: "Schedule time" }), h("time", { datetime: tick.local, title: tick.local, text: iso(tick.local) })),
+          h("span", {}, h("small", { text: "UTC" }), h("time", { datetime: tick.utc, title: tick.utc, text: iso(tick.utc).replace(/\+00:00$/, "") })))))));
     } catch (error) {
       if (request === generation) alertBox(target, error.message || String(error));
     }
@@ -1040,50 +1435,219 @@ function scheduleTimingPreview(cron, tz, target, count) {
   return { check, invalidate };
 }
 
-function scheduleForm(query, exactWork, onList) {
+function presetCron(mode, minute, clock, day) {
+  if (mode === "hourly") return minute === "" ? "" : Number(minute) + " * * * *";
+  if (!clock) return "";
+  const [hour, minutes] = clock.split(":").map(Number);
+  const weekday = mode === "weekly" ? day : mode === "weekdays" ? "MON-FRI" : "*";
+  return `${minutes} ${hour} * * ${weekday}`;
+}
+
+function schedulePresetFields(cron, requested, invalidate) {
+  const modes = [["hourly", "Every hour"], ["daily", "Every day"], ["weekdays", "Monday to Friday"],
+    ["weekly", "Every week"], ["advanced", "Advanced cron"]];
+  const repeat = h("select", { id: "sc-repeat" }, modes.map(([value, label]) => h("option", { value, text: label })));
+  repeat.value = requested ? "advanced" : "hourly";
+  const minute = h("input", { id: "sc-minutes", type: "number", min: 0, max: 59, step: 1, value: 0, required: true });
+  const clock = h("input", { id: "sc-time", type: "time", value: "09:00", required: true });
+  const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const day = h("select", { id: "sc-weekday" }, weekdays.map((label, index) => h("option", { value: index, text: label })));
+  day.value = "1";
+  const minuteLabel = h("label", {}, "Minute past the hour", minute);
+  const clockLabel = h("label", {}, "Time of day", clock);
+  const dayLabel = h("label", {}, "Day of week", day);
+  const cronLabel = h("label", {}, "Cron expression", cron,
+    h("small", { text: "Enter five fields, or six with seconds first." }));
+  let mode = repeat.value, advancedCron = requested;
+  function update() {
+    if (mode === "advanced" && repeat.value !== mode) advancedCron = cron.value;
+    const switching = mode !== repeat.value;
+    mode = repeat.value;
+    minuteLabel.hidden = mode !== "hourly";
+    clockLabel.hidden = mode === "hourly" || mode === "advanced";
+    dayLabel.hidden = mode !== "weekly";
+    cronLabel.hidden = mode !== "advanced";
+    if (mode !== "advanced") cron.value = presetCron(mode, minute.value, clock.value, day.value);
+    else if (switching && advancedCron !== null) cron.value = advancedCron;
+    invalidate();
+  }
+  repeat.addEventListener("change", update);
+  for (const field of [minute, clock, day]) field.addEventListener("input", update);
+  update();
+  return {
+    fields: h("div", { class: "row-actions schedule-timing-fields" },
+      h("label", {}, "Repeat", repeat), minuteLabel, clockLabel, dayLabel, cronLabel),
+    controls: [repeat, minute, clock, day],
+    valid: () => (mode === "hourly" ? minute : mode === "advanced" ? cron : clock).reportValidity(),
+  };
+}
+
+function hasInexactReadbackNumber(value) {
+  if (typeof value === "number") {
+    return !Number.isFinite(value) || Object.is(value, -0) || (Number.isInteger(value) && !Number.isSafeInteger(value));
+  }
+  return value !== null && typeof value === "object" && Object.values(value).some(hasInexactReadbackNumber);
+}
+
+function compareScheduleIntent(saved, requested, timing) {
+  const jsonKey = (value) => JSON.stringify(value, (_key, item) => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+    return Object.fromEntries(Object.keys(item).sort().map((key) => [key, item[key]]));
+  });
+  const tagsKey = (tags) => JSON.stringify([...new Set(tags.map((tag) => tag.trim().toLowerCase()))].sort());
+  const exactParams = !hasInexactReadbackNumber(saved.params);
+  const differences = [
+    saved.context.work_id !== requested.work_id && "work",
+    saved.schedule !== timing.schedule && "cron",
+    saved.cron_timezone !== timing.cron_timezone && "time zone",
+    exactParams && jsonKey(saved.params) !== jsonKey(requested.params) && "parameters",
+    tagsKey(saved.tags) !== tagsKey(requested.tags) && "tags",
+    (saved.status !== "ACTIVE" || saved.pending_edit) && "state",
+  ].filter(Boolean);
+  return { differences, exactParams };
+}
+
+function scheduleForm(query, exactWork) {
+  const key = scheduleDraftKey(query);
+  const heading = query.get("replace") ? "Create replacement for " + query.get("replace") : "New schedule";
   const diag = h("div", { id: "sc-form-diag" });
   const previewBox = h("div", { id: "sc-preview" });
   const name = h("input", { id: "sc-name", required: true, pattern: "[a-zA-Z0-9][a-zA-Z0-9_.\\-]{0,79}", placeholder: "e.g. hourly-digest", value: query.get("name") || "" });
   const requestedWork = query.get("work");
   const choices = snapshot.work.filter((w) => w.enabled);
   if (exactWork?.id === requestedWork && exactWork?.enabled) choices.push(exactWork);
+  if (!choices.length && !requestedWork) {
+    return h("section", { class: "card", id: "sc-create", tabindex: "-1" },
+      h("h3", { text: heading }),
+      h("p", { text: "Create or enable a workflow before putting it on a schedule." }),
+      h("div", { class: "row-actions" },
+        h("a", { class: "action-link primary", href: "#/workflows?mode=new", text: "Create a workflow" }),
+        h("a", { class: "action-link", href: "#/workflows", text: "Open workflow library" })));
+  }
   const selected = choices.find((w) => w.id === requestedWork);
   const missing = requestedWork && !selected;
   const work = h("select", { id: "sc-work", required: true },
     missing || !choices.length ? h("option", { value: "", disabled: true, text: "Choose enabled work" }) : null,
     choices.map((w) => h("option", { value: w.id, text: w.id + " (" + w.definition.type + ")" })));
   if (requestedWork) work.value = selected?.id || "";
-  const cron = h("input", { id: "sc-cron", required: true, value: query.get("cron") || "0 * * * *", size: 22 });
-  const tz = h("input", { id: "sc-tz", required: true, value: query.get("tz") || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", size: 22 });
+  const requestedCron = query.get("cron");
+  const cron = h("input", { id: "sc-cron", required: true, value: requestedCron || "0 * * * *", size: 22 });
+  const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const tz = h("input", { id: "sc-tz", required: true, value: query.get("tz") || browserZone,
+    list: "sc-time-zones", "aria-describedby": "sc-zone-help", size: 22 });
+  const zoneNames = new Set(["UTC", browserZone, ...(Intl.supportedValuesOf?.("timeZone") || [])]);
+  if (query.get("tz")) zoneNames.add(query.get("tz"));
+  const zones = h("datalist", { id: "sc-time-zones" }, [...zoneNames].map((value) => h("option", { value })));
   const params = h("textarea", { id: "sc-params", rows: 3, text: query.get("params") || "{}" });
   const tags = h("input", { id: "sc-tags", size: 30, placeholder: "comma-separated, optional" });
   const timing = scheduleTimingPreview(cron, tz, previewBox);
-  const create = () => guarded(diag, async () => {
-    if (!onList() || !name.reportValidity() || !work.reportValidity()) return;
-    timing.invalidate();
+  const preset = schedulePresetFields(cron, requestedCron, timing.invalidate);
+  let form, pending = false, unconfirmed = false;
+  const onForm = () => {
+    const route = parseHash();
+    return route.view === "schedules" && !route.id && scheduleDraftKey(route.query) === key && $("sc-create") === form;
+  };
+  const remember = () => {
+    scheduleDrafts.set(key, form);
+    setDraftDirty(form, true);
+  };
+  const forget = () => {
+    scheduleDrafts.delete(key);
+    setDraftDirty(form, false);
+  };
+  const showUnconfirmed = (request) => {
+    const status = h("div"), found = h("div");
+    alertBox(status, "Creation was not confirmed. Check saved schedules before starting over.", "warn");
+    const readback = h("button", { type: "button", text: "Check saved schedules", onclick: async (event) => {
+      event.target.disabled = true;
+      found.replaceChildren();
+      alertBox(status, "Checking the saved schedule…", "info");
+      try {
+        const list = await F.call("schedules");
+        const existing = list.find((s) => s.schedule_name === s.context.actor + "." + request.name);
+        if (!existing) {
+          alertBox(status, "A saved schedule is not visible under this name. The request remains unconfirmed.", "warn");
+          return;
+        }
+        const [saved, timing] = await Promise.all([
+          F.call("schedule_show", { name: existing.schedule_name, limit: 1 }),
+          F.call("schedule_preview", { cron: request.cron, tz: request.tz, count: 1 }),
+        ]);
+        const { differences, exactParams } = compareScheduleIntent(saved, request, timing);
+        const result = differences.length
+          ? `A saved schedule uses this name and differs in ${differences.join(", ")}.`
+          : exactParams ? "A saved schedule matches the submitted values." : "A saved schedule uses this name.";
+        const precision = exactParams ? "" : " The browser cannot compare the saved parameters exactly. Check them with the Forge CLI or MCP.";
+        alertBox(status, result + precision + " The creation request remains unconfirmed. Your draft is still here.", "warn");
+        found.append(h("a", { class: "action-link", href: "#/schedules/" + encodeURIComponent(existing.schedule_name),
+          text: "Open saved schedule" }));
+      } catch (error) {
+        alertBox(status, "Could not check saved schedules. " + error.message, "warn");
+      } finally {
+        event.target.disabled = false;
+      }
+    } });
+    diag.replaceChildren(status, h("div", { class: "row-actions" }, readback, found));
+  };
+  const check = h("button", { type: "button", id: "sc-check", text: "Check timing",
+    onclick: () => { if (preset.valid() && tz.reportValidity()) return timing.check(); } });
+  const create = h("button", { type: "button", id: "sc-submit", class: "primary", text: "Create schedule", onclick: async () => {
+    if (!onForm() || pending || unconfirmed || ![name, work, tz].every((field) => field.reportValidity()) || !preset.valid()) return;
     let parsed;
-    try { parsed = JSON.parse(params.value || "{}"); } catch (e) { throw Error("Invocation parameters must be valid JSON: " + e.message); }
+    try { parsed = F.parseJson(params.value || "{}"); }
+    catch (error) { alertBox(diag, "Check invocation parameters. " + error.message); return; }
+    timing.invalidate();
     const local = name.value;
-    const list = await F.call("schedule", { name: local, work_id: work.value, cron: cron.value, tz: tz.value, params: parsed, tags: tags.value.split(",").map((t) => t.trim()).filter(Boolean) });
-    // The canonical identity is exactly actor + "." + submitted local name; never suffix-match
-    // (operator.a.digest must not stand in for a newly created operator.digest).
-    const made = list.find((s) => s.schedule_name === s.context.actor + "." + local);
-    if (onList()) go("#/schedules/" + encodeURIComponent(made ? made.schedule_name : ""));
-  });
-  return h("section", { class: "card", id: "sc-create" },
-    h("h3", { text: query.get("replace") ? "Create replacement for " + query.get("replace") : "New schedule" }),
+    const request = { name: local, work_id: work.value, cron: cron.value, tz: tz.value, params: parsed, tags: tags.value.split(",").map((t) => t.trim()).filter(Boolean) };
+    const controls = [name, work, cron, tz, params, tags, check, create, discard, ...preset.controls];
+    remember();
+    pending = true;
+    controls.forEach((control) => { control.disabled = true; });
+    alertBox(diag, "Creating " + local + "…", "info");
+    try {
+      const list = await F.call("schedule", request);
+      // A different dotted name can have the same suffix.
+      const made = list.find((s) => s.schedule_name === s.context.actor + "." + local);
+      if (!made) throw Error("The returned list did not include the new schedule.");
+      forget();
+      alertBox(diag, "Forge created " + made.schedule_name + ".", "ok");
+      if (onForm()) go("#/schedules/" + encodeURIComponent(made.schedule_name));
+    } catch (error) {
+      if (error.status && error.status < 500) {
+        alertBox(diag, error.message);
+      } else {
+        unconfirmed = true;
+        showUnconfirmed(request);
+      }
+    } finally {
+      pending = false;
+      controls.forEach((control) => { control.disabled = false; });
+      create.disabled = unconfirmed;
+    }
+  } });
+  const discard = h("button", { type: "button", text: "Discard draft", onclick: () => {
+    if (pending || (dirtyDrafts.has(form) && !confirm(unconfirmed
+      ? "Discard this draft? Forge may already have created the schedule."
+      : "Discard this schedule draft?"))) return;
+    forget();
+    const replacement = scheduleForm(parseHash().query, exactWork);
+    form.replaceWith(replacement);
+    replacement.focus();
+  } });
+  form = h("section", { class: "card", id: "sc-create", tabindex: "-1", oninput: remember, onchange: remember },
+    h("h3", { text: heading }),
     query.get("replace") ? h("p", { class: "alert info", text: "This creates a new schedule under a new name (a schedule's work is fixed); the original keeps running until you pause or delete it. Cron, zone, params and tags can be edited in place on the schedule's own page." }) : "",
     h("div", { class: "row-actions" }, h("label", {}, "Name", name), h("label", {}, "Work", work)),
     missing ? h("p", { class: "hint", text: `Cannot select ${requestedWork}: it is unavailable or disabled. Choose enabled work.` }) : null,
-    h("div", { class: "row-actions" },
-      h("label", {}, "Cron (5 fields minute-first, or 6 seconds-first)", cron),
-      h("label", {}, "IANA time zone", tz)),
+    preset.fields,
+    h("div", { class: "schedule-zone-picker" },
+      h("label", {}, "IANA time zone", tz), zones,
+      h("small", { id: "sc-zone-help", text: "Your browser uses " + browserZone + "." })),
     h("label", { class: "wide" }, "Invocation parameters JSON (workflow, agent or harness work only)", params),
     h("div", { class: "row-actions" }, h("label", {}, "Tags", tags)),
-    h("div", { class: "row-actions" },
-      h("button", { type: "button", id: "sc-check", text: "Check timing", onclick: timing.check }),
-      h("button", { type: "button", id: "sc-submit", class: "primary", text: "Create schedule", onclick: create })),
+    h("div", { class: "row-actions" }, check, create, discard),
     previewBox, diag);
+  return form;
 }
 
 const dirtyScheduleForms = new WeakSet();
@@ -1093,6 +1657,7 @@ function scheduleEditCard(s, name, diag, reload) {
   if (!s.actions.edit || typeof s.edit_snapshot !== "string") return "";
   const cron = h("input", { id: "sc-edit-cron", size: 22, value: s.schedule });
   const tz = h("input", { id: "sc-edit-tz", size: 22, value: s.cron_timezone || "UTC" });
+  const exactParams = !hasInexactReadbackNumber(s.params);
   const params = h("textarea", { id: "sc-edit-params", rows: 3, text: s.params ? JSON.stringify(s.params, null, 1) : "{}" });
   const tags = h("input", { id: "sc-edit-tags", size: 30, value: (s.tags || []).join(", ") });
   const enabled = h("input", { id: "sc-edit-enabled", type: "checkbox" });
@@ -1110,8 +1675,9 @@ function scheduleEditCard(s, name, diag, reload) {
     if (tz.value !== initial.tz) request.tz = tz.value;
     if (enabled.checked !== initial.enabled) request.enabled = enabled.checked;
     if (tags.value !== initial.tags) request.tags = tags.value.split(",").map((t) => t.trim()).filter(Boolean);
-    if (params.value !== initial.params) {
-      try { request.params = JSON.parse(params.value || "null"); } catch (e) { throw Error("Parameters must be valid JSON: " + e.message); }
+    if (exactParams && params.value !== initial.params) {
+      try { request.params = F.parseJson(params.value || "null"); }
+      catch (error) { throw Error("Check parameters. " + error.message); }
     }
     if (Object.keys(request).length === 2) {
       alertBox(diag, "Nothing changed.", "info");
@@ -1156,7 +1722,8 @@ function scheduleEditCard(s, name, diag, reload) {
   const form = h("section", { class: "card", id: "sc-edit" }, h("h3", { text: "Edit in place" }),
     h("p", { class: "hint", text: "Changes cron, zone, parameters, enabled state and tags without a new name. The work is fixed. Previous revisions and the occurrence history are kept; a tick that already fired never fires again." }),
     h("div", { class: "row-actions" }, h("label", {}, "Cron", cron), h("label", {}, "IANA time zone", tz), h("label", {}, enabled, " Enabled")),
-    h("label", { class: "wide" }, "Parameters JSON", params),
+    exactParams ? h("label", { class: "wide" }, "Parameters JSON", params)
+      : h("p", { class: "hint", text: "Use the Forge CLI or MCP to view and edit the exact parameters. Timing and tag changes keep those values." }),
     h("div", { class: "row-actions" }, h("label", {}, "Tags", tags)),
     h("div", { class: "row-actions" }, checkButton, saveButton),
     preview);
@@ -1216,7 +1783,11 @@ async function scheduleDetail(name, notice, { replaceDraft = false } = {}) {
   // Local name = canonical name minus the exact "<actor>." prefix (actors may contain dots).
   const prefix = s.context.actor + ".";
   const local = name.startsWith(prefix) ? name.slice(prefix.length) : name;
-  const replaceQuery = new URLSearchParams({ replace: name, name: local + "-v2", work: s.context.work_id, cron: s.schedule, tz: s.cron_timezone || "UTC", params: JSON.stringify(s.params || {}) });
+  const exactParams = !hasInexactReadbackNumber(s.params);
+  const exactPending = !hasInexactReadbackNumber(s.pending_edit?.params);
+  const replaceQuery = exactParams
+    ? new URLSearchParams({ replace: name, name: local + "-v2", work: s.context.work_id, cron: s.schedule, tz: s.cron_timezone || "UTC", params: JSON.stringify(s.params || {}) })
+    : null;
   const counts = Object.entries(s.outcome_counts || {});
   // Explicit one-shot manual run: only on click, disabled while in flight, never
   // retried. Each click is a new native trigger and a new run.
@@ -1237,8 +1808,8 @@ async function scheduleDetail(name, notice, { replaceDraft = false } = {}) {
     await scheduleDetail(name, msg);
   };
   const edit = scheduleEditCard(s, name, diag, scheduleDetail);
-  const occ = s.occurrences.length ? h("table", { id: "sc-occurrences" },
-    h("thead", {}, h("tr", {}, ["Time", "Kind", "Handoff", "Outcome", "Run", "Result"].map((t) => h("th", { text: t })))),
+  const history = s.occurrences.length ? scrollTable("Occurrence history", h("table", { id: "sc-occurrences" },
+    h("thead", {}, h("tr", {}, ["Time", "Kind", "Handoff", "Outcome", "Run", "Result"].map((t) => h("th", { scope: "col", text: t })))),
     h("tbody", {}, s.occurrences.map((o) => h("tr", { "data-outcome": o.outcome, "data-kind": o.kind, "data-occurrence": o.occurrence_id },
       h("td", { text: iso(o.scheduled_time), title: "Browser local: " + new Date(o.scheduled_time).toLocaleString() }),
       h("td", {}, h("span", { class: "chip " + (o.kind === "manual" ? "st-admitted" : ""), text: o.kind === "manual" ? "Manual run" : "Due tick" })),
@@ -1247,8 +1818,11 @@ async function scheduleDetail(name, notice, { replaceDraft = false } = {}) {
       h("td", {}, o.run_id ? h("a", { href: "#/runs/" + encodeURIComponent(o.run_id), text: o.run_id.slice(0, 18) + "…", title: o.run_id }) : h("span", { class: "hint", text: "none" })),
       h("td", {}, o.outcome === "failed" ? h("span", { class: "danger", text: o.failure && o.failure.reason ? "failed at " + (o.failure.step || "workflow") + ": " + brief(o.failure.reason, 80) : brief(o.run && (o.run.error || o.run.diagnostic), 80) })
         : o.outcome === "not_admitted" ? h("span", { class: "danger", text: o.handoff_error || "Handoff failed before admission" })
-        : h("code", { text: brief(o.run && o.run.output && o.run.output.output !== undefined ? o.run.output.output : o.run && o.run.output, 120) }))))))
-    : h("p", { class: "empty", id: "sc-no-occurrences", text: s.status === "ACTIVE" ? "No due occurrences yet. This page refreshes while the schedule is active." : "No due occurrences." });
+        : h("code", { text: brief(o.run && o.run.output && o.run.output.output !== undefined ? o.run.output.output : o.run && o.run.output, 120) }))))))) : null;
+  const previousHistory = $("sc-head")?.dataset.name === name ? $("sc-occurrences")?.parentElement : null;
+  const historyScroll = previousHistory?.scrollLeft || 0;
+  const active = document.activeElement;
+  const historyFocus = previousHistory?.contains(active) ? active : null;
   body.replaceChildren(
     h("p", {}, h("a", { href: "#/schedules", text: "← All schedules" })),
     h("div", { class: "card", id: "sc-head", "data-name": name },
@@ -1259,7 +1833,7 @@ async function scheduleDetail(name, notice, { replaceDraft = false } = {}) {
          ["Next due", s.upcoming.length ? s.upcoming.map((t) => iso(t.local)).join(" · ") : "not firing while " + s.status],
          ["Catch-up", s.catchup],
          ["Timing", s.authority],
-         ["Parameters", s.params ? JSON.stringify(s.params) : "none"],
+         ["Parameters", exactParams ? (s.params ? JSON.stringify(s.params) : "none") : "Exact values available through Forge CLI or MCP."],
          ["Tags", (s.tags || []).length ? s.tags.join(", ") : "none"],
          ["Revision", s.revision ? s.revision + " (edited in place; history kept)" : "original"],
          ["Outcomes (recent)", counts.length ? counts.map(([k, v]) => k + " " + v).join(" · ") : "none yet"]].map(([k, v]) => h("tr", {}, h("th", { text: k }), h("td", { text: v })))))),
@@ -1268,7 +1842,7 @@ async function scheduleDetail(name, notice, { replaceDraft = false } = {}) {
       s.actions.resume ? h("button", { type: "button", id: "sc-resume", class: "primary", text: "Resume", onclick: () => act("resume") }) : "",
       s.actions.delete ? h("button", { type: "button", id: "sc-delete", class: "danger", text: "Delete", onclick: () => act("delete") }) : "",
       s.status !== "DELETED" && !s.pending_edit ? runOnce : "",
-      s.actions.replace ? h("a", { href: "#/schedules?" + replaceQuery, id: "sc-replace", text: "Create replacement…" }) : "",
+      s.actions.replace && replaceQuery ? h("a", { href: "#/schedules?" + replaceQuery, id: "sc-replace", text: "Create replacement…" }) : "",
       h("button", { type: "button", text: "Refresh", onclick: () => {
         const form = $("sc-edit");
         if (savingScheduleForms.has(form)) return;
@@ -1280,7 +1854,7 @@ async function scheduleDetail(name, notice, { replaceDraft = false } = {}) {
     h("p", { class: "hint", text: s.replacement }),
     s.pending_edit ? h("div", { class: "alert warn", id: "sc-pending-edit", role: "status" },
       s.pending_edit.native_present
-        ? ["Use the pending cron, time zone and parameters from Canonical JSON with ",
+        ? [exactPending ? "Use the pending cron, time zone and parameters from Canonical JSON with " : "Read exact pending parameters through Forge CLI or MCP before using ",
           h("code", { text: "soulsteads-forge schedules edit" }), " or ", h("code", { text: "forge_schedule_update" }),
           ". Use --clear-params or null to clear parameters. Omit enabled and tags. The current pause state is preserved."]
         : "The native schedule is missing. Resubmission requires the original native schedule. To schedule future work, use a different name.") : "",
@@ -1288,8 +1862,16 @@ async function scheduleDetail(name, notice, { replaceDraft = false } = {}) {
     edit,
     h("h3", { text: "Occurrence history (newest first)" }),
     h("p", { class: "hint", text: "Handoff is the native DBOS firing that admits the run; Outcome is the admitted run's own result. Kind separates a due tick from an explicit manual run." }),
-    occ,
-    h("details", {}, h("summary", { text: "Canonical JSON" }), pre(s)));
+    history || h("p", { class: "empty", id: "sc-no-occurrences", text: s.status === "ACTIVE" ? "No due occurrences yet. This page refreshes while the schedule is active." : "No due occurrences." }),
+    exactParams && exactPending ? h("details", {}, h("summary", { text: "Canonical JSON" }), pre(s))
+      : h("p", { class: "hint" }, "Read complete JSON with ", h("code", { text: "soulsteads-forge schedules show " + name + " --json" }),
+        " or ", h("code", { text: "forge_schedule_show" }), ". Use the exact parameter values when creating a replacement."));
+  if (history) {
+    const focus = historyFocus && (historyFocus === previousHistory ? history
+      : Array.from(history.querySelectorAll("a")).find((link) => link.href === historyFocus.href));
+    focus?.focus({ preventScroll: true });
+    history.scrollLeft = historyScroll;
+  }
   // Refresh while the schedule can fire, or while any occurrence (e.g. a manual run
   // of a paused schedule) has not finished. A refresh only reads; it never triggers.
   const unfinished = s.occurrences.some((o) => ["running", "handoff_pending"].includes(o.outcome));
@@ -1341,25 +1923,25 @@ function queueCard(q, diag, reload) {
   const out = h("div", { class: "card q-card", id: "q-" + q.key, "data-saturated": cap.saturated === null ? "unknown" : String(!!cap.saturated) },
     h("h3", {}, "Queue ", h("code", { text: q.key }), " ", cap.saturated === true ? chip("SATURATED") : "", h("small", { text: "  " + q.name })),
     h("p", { class: "q-summary", text: q.summary }),
-    h("table", { class: "q-facts" }, h("tbody", {},
+    scrollTable("Queue details", h("table", { class: "q-facts" }, h("tbody", {},
       [["Slots", cap.slots == null ? `${cap.running} running · no global limit` : cap.free == null ? `at least ${cap.running} of ${cap.slots} running · free slots unknown: native scan incomplete (${cap.kind})` : `${q.counts.complete ? "" : "at least "}${cap.running} of ${cap.slots} running · ${cap.free} free (${cap.kind})`],
        ["Waiting", `${q.counts.waiting} waiting · ${q.counts.delayed} delayed` + (q.counts.complete ? "" : ` (at least; first ${q.counts.scan_limit} records read)`)],
        ["Outside your scope", `${q.counts.outside_your_scope.running} running · ${q.counts.outside_your_scope.waiting} waiting (counted, not identified)`],
        ["Native policy", policyText(q)],
        ["Home policy", q.home_policy ? JSON.stringify(q.home_policy) : "DBOS-owned"],
-       ["Role", q.role]].map(([k, v]) => h("tr", {}, h("th", { text: k }), h("td", { text: v }))))));
+       ["Role", q.role]].map(([k, v]) => h("tr", {}, h("th", { text: k }), h("td", { text: v })))))));
   if (q.key === "internal") return out;
-  out.append(h("h4", { text: "Running — yours" }), running.length ? h("table", { class: "q-running" },
+  out.append(h("h4", { text: "Running — yours" }), running.length ? scrollTable(q.key + " queue running", h("table", { class: "q-running" },
     h("thead", {}, h("tr", {}, ["Run", "Work", "Params", "Started", "Doing", ""].map((t) => h("th", { text: t })))),
     h("tbody", {}, running.map((m) => h("tr", { "data-run": m.run_id || m.handoff_id },
-      h("td", {}, memberLink(m)), h("td", { text: m.work_id }), h("td", {}, h("code", { text: brief(m.params, 60) })), h("td", { text: stamp(m.started_at) }), h("td", { text: doing(m.activity) }), h("td", {}, cancel(m))))))
+      h("td", {}, memberLink(m)), h("td", { text: m.work_id }), h("td", {}, h("code", { text: brief(m.params, 60) })), h("td", { text: stamp(m.started_at) }), h("td", { text: doing(m.activity) }), h("td", {}, cancel(m)))))))
     : h("p", { class: "empty q-empty-running", text: emptyText(q, "running") }));
-  out.append(h("h4", { text: "Waiting — yours" }), waiting.length ? h("table", { class: "q-waiting" },
+  out.append(h("h4", { text: "Waiting — yours" }), waiting.length ? scrollTable(q.key + " queue waiting", h("table", { class: "q-waiting" },
     h("thead", {}, h("tr", {}, ["Run", "Work", "Params", "Waiting for", "Reason", "Why", ""].map((t) => h("th", { text: t })))),
     h("tbody", {}, waiting.map((m) => h("tr", { "data-run": m.run_id || m.handoff_id, "data-reason": m.wait.reason },
       h("td", {}, memberLink(m)), h("td", { text: m.work_id }), h("td", {}, h("code", { text: brief(m.params, 60) })), h("td", { text: secs(m.wait.waiting_ms) }),
       h("td", {}, h("span", { class: "chip st-" + (m.wait.reason === "not_determined" ? "cancelled" : "enqueued"), text: REASONS[m.wait.reason] || m.wait.reason })),
-      h("td", { class: "q-why", text: m.wait.explanation }), h("td", {}, cancel(m))))))
+      h("td", { class: "q-why", text: m.wait.explanation }), h("td", {}, cancel(m)))))))
     : h("p", { class: "empty q-empty-waiting", text: emptyText(q, "waiting") }));
   if (waiting.length) out.append(h("p", { class: "hint", text: "Position and start time are not shown: DBOS does not expose a queue position or start estimate. A waiting run cancelled before dequeue never starts." }));
   const listing = q.members_listing || {};
@@ -1368,12 +1950,12 @@ function queueCard(q, diag, reload) {
     listing.note || "", " ", h("a", { href: "#/runs", text: "Find your running, waiting and delayed runs in Runs" })));
   if (q.key === "work") {
     const win = q.recent_window || {};
-    out.append(h("h4", { text: "Recent results — yours" + (win.complete === true ? "" : " (sampled)") }), (q.recent || []).length ? h("table", { class: "q-recent" },
+    out.append(h("h4", { text: "Recent results — yours" + (win.complete === true ? "" : " (sampled)") }), (q.recent || []).length ? scrollTable(q.key + " queue recent results", h("table", { class: "q-recent" },
       h("thead", {}, h("tr", {}, ["Run", "Work", "Status", "Waited", "Ran", "Result"].map((t) => h("th", { text: t })))),
       h("tbody", {}, q.recent.map((r) => h("tr", { "data-run": r.run_id },
         h("td", {}, h("a", { href: "#/runs/" + encodeURIComponent(r.run_id), text: r.run_id.slice(0, 18) + "…", title: r.run_id })),
         h("td", { text: r.work_id }), h("td", {}, chip(r.status)), h("td", { text: secs(r.waited_ms) }), h("td", { text: secs(r.ran_ms) }),
-        h("td", {}, h("code", { text: brief(r.output && r.output.output !== undefined ? r.output.output : r.output, 120) }))))))
+        h("td", {}, h("code", { text: brief(r.output && r.output.output !== undefined ? r.output.output : r.output, 120) })))))))
       : h("p", { class: "empty q-recent-empty", text: win.complete === true ? "No finished runs of yours recorded on this queue." : win.unavailable > 0 ? "None of yours can be shown right now; some exist but could not be read." : "None of yours in the sampled window." }),
       win.complete === true ? "" : h("p", { class: "hint q-recent-sampled" }, win.note || "Sampled.", " ", h("a", { href: "#/runs", text: "Open Runs for full history" })),
       h("p", { class: "hint", text: "Waited = created until DBOS dequeued it; Ran = dequeued until finished. Cancelled runs leave the queue and are listed in Runs." }));
@@ -1391,32 +1973,71 @@ function emptyText(q, state) {
   if (l.native_scan_complete === false) return `None of yours found among the records read; the native scan was incomplete, so your ${state} work may exist (see the notice and Runs).`;
   return `None listed; some of your work was omitted by the member limit, so ${state} work of yours may exist.`;
 }
+let displayedQueue;
 async function queueView(only, query) {
   const limit = query && query.get("limit") ? Number(query.get("limit")) : undefined;
+  const hash = location.hash, generation = routeGeneration;
+  const onView = () => generation === routeGeneration && hash === location.hash;
   const body = $("q-body");
-  const diag = h("div", { id: "q-diag" });
-  const reload = async (keepDiag = true) => { clearTimeout(pollTimer); const old = $("q-diag"); await render(keepDiag && old ? old : diag); };
-  async function render(diagEl) {
-    const v = await F.call("queues", { ...(only ? { queue: only } : {}), ...(limit ? { limit } : {}) });
+  let latest = 0;
+  if (displayedQueue !== hash) {
+    const suffix = query?.size ? "?" + query.toString() : "";
+    body.replaceChildren(
+      h("h2", { text: only ? "Queue: " + only : "Queues" }),
+      h("p", { text: "Counts cover this Forge home. Only runs you own are identified." }),
+      h("div", { class: "row-actions" },
+        h("button", { type: "button", id: "q-refresh", text: "Refresh" }),
+        only ? h("a", { href: "#/queues" + suffix, text: "All queues" }) : h("a", { href: "#/queues/work" + suffix, text: "Work queue only" })),
+      h("div", { id: "q-diag" }), h("div", { id: "q-results" }, h("p", { role: "status", text: "Loading queues…" })));
+    displayedQueue = hash;
+  }
+  const diag = $("q-diag"), results = $("q-results"), refresh = $("q-refresh");
+  async function reload() {
+    if (!onView()) return;
+    clearTimeout(pollTimer);
+    const request = ++latest;
+    const isCurrent = () => onView() && request === latest;
+    let v;
+    try {
+      v = await F.call("queues", { ...(only ? { queue: only } : {}), ...(limit ? { limit } : {}) });
+    } catch (error) {
+      if (isCurrent()) {
+        if (!$("q-observed")) results.replaceChildren();
+        alertBox(diag, "Could not refresh queues. " + error.message);
+      }
+      return;
+    }
+    if (!isCurrent()) return;
+    const previousError = diag.querySelector('[role="alert"]');
+    if (previousError?.textContent.startsWith("Could not refresh queues.")) alertBox(diag, "");
     const busy = v.queues.some((q) => q.key !== "internal" && (q.capacity.running > 0 || q.counts.waiting > 0 || q.counts.delayed > 0)) || v.admitted_not_on_queue.yours.length > 0;
     const pending = v.admitted_not_on_queue.yours;
-    body.replaceChildren(
-      h("h2", { text: "Queues" }),
-      h("p", { text: "DBOS owns these queues: their limits, which workflow starts next and when. Counts cover this whole home; only your own work is identified." }),
+    const oldFocus = document.activeElement;
+    const focused = results.contains(oldFocus);
+    const focusCard = focused && oldFocus.closest(".q-card")?.id;
+    const identity = (node) => node.getAttribute("href") || node.getAttribute("data-run") || node.getAttribute("aria-label") || node.textContent;
+    const oldRegions = new Map([...results.querySelectorAll(".operator-table")].map((region) => [identity(region), region.scrollLeft]));
+    const openDetails = new Set([...results.querySelectorAll("details[open] > summary")].map(identity));
+    results.replaceChildren(
       h("p", { class: "hint", id: "q-observed", text: "Observed " + stamp(v.observed_at) + (busy ? " · refreshing every 2 s while work is active" : "") }),
-      h("div", { class: "row-actions" }, h("button", { type: "button", text: "Refresh", onclick: () => reload() }),
-        only ? h("a", { href: "#/queues", text: "All queues" }) : h("a", { href: "#/queues/work", text: "Work queue only" })),
-      diagEl,
       pending.length ? h("div", { class: "alert info", id: "q-unsubmitted" }, h("strong", { text: "Admitted, not yet on the native queue: " }), pending.map((p) => p.run_id).join(", "), h("br"), pending[0].explanation) : "",
-      ...v.queues.map((q) => queueCard(q, diagEl, reload)),
+      ...v.queues.map((q) => queueCard(q, diag, reload)),
       h("details", {}, h("summary", { text: "What these numbers mean" }), h("ul", {}, Object.values(v.observation).map((t) => h("li", { text: t })))),
       h("details", {}, h("summary", { text: "Canonical JSON" }), pre(v)));
-    if (busy) pollTimer = setTimeout(() => { if (parseHash().view === "queues") reload().catch((e) => alertBox($("q-diag") || diag, e.message)); }, 2000);
+    for (const region of results.querySelectorAll(".operator-table")) region.scrollLeft = oldRegions.get(identity(region)) || 0;
+    for (const summary of results.querySelectorAll("details > summary")) summary.parentElement.open = openDetails.has(identity(summary));
+    if (focused) {
+      const replacement = [...results.querySelectorAll("a, button, summary, [tabindex]")].find((node) =>
+        node.tagName === oldFocus.tagName && node.closest(".q-card")?.id === focusCard && identity(node) === identity(oldFocus));
+      (replacement || refresh).focus({ preventScroll: true });
+    }
+    if (busy) pollTimer = setTimeout(reload, 2000);
   }
-  await render(diag);
+  refresh.onclick = () => reload();
+  await reload();
 }
 
 route();
 
 // Shared helpers for the views in forge-views.js (loaded after this module).
-F.ui = { h, when, dur, chip, brief, pre, newKey, alertBox, guarded, go, parseHash, registerView, route, scrollTable, STATUSES, ACTIVE, stamp, iso, snapshot: () => snapshot, routeGeneration: () => routeGeneration, setPoll: (fn, ms) => { clearTimeout(pollTimer); pollTimer = setTimeout(fn, ms); } };
+F.ui = { h, when, chip, brief, pre, newKey, alertBox, guarded, go, parseHash, registerView, route, scrollTable, STATUSES, ACTIVE, stamp, iso, snapshot: () => snapshot, routeGeneration: () => routeGeneration, setPoll: (fn, ms) => { clearTimeout(pollTimer); pollTimer = setTimeout(fn, ms); } };

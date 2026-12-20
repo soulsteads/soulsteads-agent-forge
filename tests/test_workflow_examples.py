@@ -87,6 +87,35 @@ class ReviewPacketTests(unittest.TestCase):
         self.assertEqual(result.stdout, '')
         self.assertIn('exceeds', result.stderr)
 
+    def test_missing_promisor_object_does_not_invoke_transport(self):
+        head = self.commit('pub fn count() -> i32 {\n    135\n}\n')
+        blob = self.git('rev-parse', f'{head}:lib.rs')
+        (self.repo / '.git' / 'objects' / blob[:2] / blob[2:]).unlink()
+        marker = self.root / 'transport-reached'
+        transport = self.root / 'transport'
+        transport.write_text('#!/bin/sh\nprintf called > "$1"\nexit 1\n')
+        transport.chmod(0o700)
+        self.git('config', 'extensions.partialClone', 'origin')
+        self.git('config', 'remote.origin.promisor', 'true')
+        self.git('config', 'remote.origin.url', f'ext::{transport} {marker}')
+        self.git('config', 'protocol.ext.allow', 'always')
+
+        # Prove this exact Git would invoke the local transport without the fence.
+        unrestricted_env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
+        control = subprocess.run(
+            ['git', '-C', str(self.repo), 'cat-file', '-e', blob],
+            env=unrestricted_env, capture_output=True, timeout=20,
+        )
+        self.assertNotEqual(control.returncode, 0)
+        self.assertTrue(marker.is_file(), control.stderr)
+        marker.unlink()
+
+        result = self.prepare(head)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, '')
+        self.assertIn('fetch the missing objects separately', result.stderr)
+        self.assertFalse(marker.exists())
+
     def test_subdirectory_clone_path_preserves_whole_repository_evidence(self):
         subdir = self.repo / 'nested'
         subdir.mkdir()
@@ -146,6 +175,7 @@ class ReviewPacketTests(unittest.TestCase):
                 packet = json.loads(prepared.stdout)
                 output = {'source': packet['source'], 'review': {'findings': []}}
                 run.write_text(json.dumps({'run_id': 'fixture', 'type': 'workflow', 'status': 'SUCCESS',
+                                           'work_id': 'rust-pr-review', 'params': packet,
                                            'output': {'output': output}}), encoding='utf-8')
                 verified = self.helper('verify', params, run)
                 self.assertEqual(verified.returncode, 0, verified.stderr)
@@ -159,7 +189,8 @@ class ReviewPacketTests(unittest.TestCase):
         params.write_text(prepared.stdout)
         finding = {'path': 'lib.rs', 'side': 'right', 'line': 2, 'quote': '-5'}
         output = {'source': packet['source'].copy(), 'review': {'findings': [finding]}}
-        record = {'run_id': 'fixture', 'type': 'workflow', 'status': 'SUCCESS', 'output': {'output': output}}
+        record = {'run_id': 'fixture', 'type': 'workflow', 'status': 'SUCCESS',
+                  'work_id': 'rust-pr-review', 'params': packet, 'output': {'output': output}}
 
         def check():
             run.write_text(json.dumps(record))
@@ -167,7 +198,10 @@ class ReviewPacketTests(unittest.TestCase):
 
         verified = check()
         self.assertEqual(verified.returncode, 0, verified.stderr)
-        self.assertEqual(json.loads(verified.stdout)['checked_findings'], 1)
+        result = json.loads(verified.stdout)
+        self.assertEqual(result['checked_findings'], 1)
+        self.assertIn('Prepared patch digest and changed-line citations checked', result['verification'])
+        self.assertIn('unverified model assessments', result['verification'])
         finding.update(quote='-5 ')
         self.assertNotEqual(check().returncode, 0)
         finding.update(side='left', quote='5')
@@ -181,6 +215,86 @@ class ReviewPacketTests(unittest.TestCase):
         refused = check()
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn('source', refused.stderr)
+
+    def test_verifier_requires_exact_native_workflow_and_parameters(self):
+        prepared = self.prepare()
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        packet = json.loads(prepared.stdout)
+        params, run = self.root / 'params.json', self.root / 'run.json'
+        params.write_text(prepared.stdout)
+        record = {
+            'run_id': 'fixture', 'type': 'workflow', 'status': 'SUCCESS',
+            'work_id': 'rust-pr-review', 'params': packet,
+            'output': {'output': {'source': packet['source'], 'review': {'findings': []}}},
+        }
+        run.write_text(json.dumps(record, sort_keys=True, separators=(',', ':')))
+        self.assertEqual(self.helper('verify', params, run).returncode, 0)
+
+        missing_message = 'soulsteads-forge runs show RUN_ID --json'
+        wrong_params = 'native run parameters do not match the prepared packet'
+        cases = [
+            ({key: value for key, value in record.items() if key != 'work_id'}, missing_message),
+            ({key: value for key, value in record.items() if key != 'params'}, missing_message),
+            (dict(record, work_id='other-review'), 'does not belong to the rust-pr-review workflow'),
+            (dict(record, work_id=['rust-pr-review']), 'does not belong to the rust-pr-review workflow'),
+            (dict(record, params=None), wrong_params),
+            (dict(record, params=json.dumps(packet)), wrong_params),
+            (dict(record, params=dict(packet, source=dict(packet['source'], head=self.base))), wrong_params),
+            (dict(record, params=dict(packet, source=dict(packet['source'], pr=float(packet['source']['pr'])))),
+             wrong_params),
+            (dict(record, params=dict(packet, review_diff='different numbered evidence')), wrong_params),
+            (dict(record, params={}), wrong_params),
+            (dict(record, params_sha256=None), wrong_params),
+        ]
+        for changed, message in cases:
+            with self.subTest(record=changed):
+                run.write_text(json.dumps(changed))
+                refused = self.helper('verify', params, run)
+                self.assertEqual(refused.returncode, 1)
+                self.assertEqual(refused.stdout, '')
+                self.assertIn(message, refused.stderr)
+
+    def test_verifier_checks_canonical_identity_with_bounded_native_params(self):
+        lines = ['pub fn change() -> u32 {', '    // π 🦀 "é"'] + [
+            f'    // Ordinary Rust patch context {index:03}' for index in range(30)
+        ] + ['    21', '}', '']
+        prepared = self.prepare(self.commit('\n'.join(lines)))
+        self.assertEqual(prepared.returncode, 0, prepared.stderr)
+        packet = json.loads(prepared.stdout)
+        canonical = json.dumps(packet, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()
+        self.assertGreater(len(canonical), 2048)
+        self.assertNotEqual(len(canonical), len(canonical.decode()))
+        params, run = self.root / 'params.json', self.root / 'run.json'
+        params.write_text(prepared.stdout)
+        record = {
+            'run_id': 'fixture', 'type': 'workflow', 'status': 'SUCCESS',
+            'work_id': 'rust-pr-review',
+            'params': {'summary': True, 'bytes': len(canonical), 'preview': canonical.decode()[:512]},
+            'params_sha256': hashlib.sha256(canonical).hexdigest(),
+            'output': {'output': {'source': packet['source'], 'review': {'findings': []}}},
+        }
+        run.write_text(json.dumps(record))
+        checked = self.helper('verify', params, run)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+        invalid = [
+            ({}, record),
+            (packet, {key: value for key, value in record.items() if key != 'params_sha256'}),
+            (packet, dict(record, params_sha256='0' * 64)),
+            (packet, dict(record, params=dict(record['params'], bytes=len(canonical.decode())))),
+            (dict(packet, review_diff=packet['review_diff'][::-1]), record),
+            (dict(packet, source=dict(packet['source'], head='a' * 40)), record),
+            (dict(packet, source=dict(packet['source'], pr=float(packet['source']['pr']))), record),
+        ]
+        for changed_packet, changed_run in invalid:
+            with self.subTest(packet=changed_packet, run=changed_run):
+                params.write_text(json.dumps(changed_packet))
+                run.write_text(json.dumps(changed_run))
+                refused = self.helper('verify', params, run)
+                self.assertEqual(refused.returncode, 1)
+                self.assertEqual(refused.stdout, '')
+        run.write_text(json.dumps({key: value for key, value in record.items() if key != 'params_sha256'}))
+        params.write_text(prepared.stdout)
+        self.assertIn('runs show RUN_ID --json', self.helper('verify', params, run).stderr)
 
 
 REPORT_EXAMPLE = EXAMPLES / 'release-readiness-report'

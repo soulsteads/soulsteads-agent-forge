@@ -898,12 +898,7 @@ pub(crate) async fn schedules(
         S::Run { name, json } => {
             let value = client
                 .invoke("schedule_trigger", json!({"name": name}))
-                .await
-                .map_err(|e| {
-                    fail(format!(
-                        "{e}\nNothing was retried. Running again always starts another run; first check: soulsteads-forge schedules history {name}"
-                    ))
-                })?;
+                .await?;
             print(json, &value, render_trigger)
         }
         _ => Err(fail("not a human schedule view")),

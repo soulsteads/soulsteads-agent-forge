@@ -126,16 +126,16 @@ async function overview({ fromRoute = true, silent = false } = {}) {
         h("tr", {}, td("Approvals"), td(h("a", { href: "#/approvals", text: o.counts.pending_approvals + " pending" }))),
       ]),
       h("h4", { text: "Runners and harness availability" }),
-      health.runners.length ? table(["Runner", "Adapter", "Model", "Version", "Available"], health.runners.map((r) => h("tr", { "data-runner": r.name },
+      health.runners.length ? U.scrollTable("Runners and harness availability", table(["Runner", "Adapter", "Model", "Version", "Available"], health.runners.map((r) => h("tr", { "data-runner": r.name },
         td(r.name), td(r.adapter), td(r.model || "native default"), td(r.version || "unknown"),
-        td(okChip(r.available, "available", "unavailable"), r.available ? "" : " " + (r.reason || ""))))) : h("p", { class: "empty", text: "No runner profiles configured." }),
+        td(okChip(r.available, "available", "unavailable"), r.available ? "" : " " + (r.reason || "")))))) : h("p", { class: "empty", text: "No runner profiles configured." }),
       h("h4", { text: "Plugins" }),
       health.plugins.length ? table(["Plugin", "Version", "State", "Health"], health.plugins.map((p) => h("tr", {},
         td(p.id), td(p.version), td(p.state), td(p.problem ? h("span", { class: "danger", text: p.problem }) : "ok")))) : h("p", { class: "empty", text: "No plugins installed." }),
       h("p", { class: "hint", text: "Checked " + health.time })),
     doctorCard(),
-    h("div", { class: "card" }, h("h3", { text: "Upcoming work" }), upcoming),
-    h("div", { class: "card" }, h("h3", { text: "Recent failures" }), failures));
+    h("div", { class: "card" }, h("h3", { text: "Upcoming work" }), o.upcoming.length ? U.scrollTable("Upcoming work", upcoming) : upcoming),
+    h("div", { class: "card" }, h("h3", { text: "Recent failures" }), ordinaryFailures.length ? U.scrollTable("Recent failures", failures) : failures));
   U.setPoll(() => { if (onOverview()) overview({ fromRoute: false, silent: true }).catch(() => {}); }, 8000);
 }
 
@@ -303,7 +303,7 @@ async function providers() {
     p.restart_required ? h("div", { class: "alert warn", id: "pv-restart", role: "status", text: "Saved changes are pending: they take effect when the service is restarted by its operator. Forge has no restart operation." }) : "",
     h("p", { text: "Rows show the saved definition, or the effective definition until its removal takes effect. Edits use the same validation as startup. Credentials are only shown as environment variable names." }),
     h("div", { class: "card" }, h("h3", { text: "Model aliases" }),
-      p.models.length ? table(["Alias", "Endpoint", "Model", "Credential variable", "Configuration state", ""], modelRows, { id: "pv-models" }) : h("p", { class: "empty", text: "No model aliases." }),
+      p.models.length ? U.scrollTable("Model aliases", table(["Alias", "Endpoint", "Model", "Credential variable", "Configuration state", ""], modelRows, { id: "pv-models" })) : h("p", { class: "empty", text: "No model aliases." }),
       h("h4", { text: "Add or replace a model alias" }),
       h("div", { class: "row-actions" }, h("label", {}, "Alias", modelName), h("label", {}, "Endpoint", modelUrl), h("label", {}, "Model", modelId), h("label", {}, "Credential env var name", modelKey),
         h("button", { type: "button", id: "pv-model-save", class: "primary", text: "Validate and save", onclick: () => guarded(modelResult, async () => {
@@ -313,7 +313,7 @@ async function providers() {
           await reload();
         }) })), modelResult),
     h("div", { class: "card" }, h("h3", { text: "Runner profiles" }),
-      p.runners.length ? table(["Profile", "Adapter", "Transport", "Executable", "Model", "Permission", "Configuration state", "Effective availability", "Saved validation", ""], runnerRows, { id: "pv-runners" }) : h("p", { class: "empty", text: "No runner profiles." }),
+      p.runners.length ? U.scrollTable("Runner profiles", table(["Profile", "Adapter", "Transport", "Executable", "Model", "Permission", "Configuration state", "Effective availability", "Saved validation", ""], runnerRows, { id: "pv-runners" })) : h("p", { class: "empty", text: "No runner profiles." }),
       h("h4", { text: "Add or replace a runner profile" }),
       h("p", { class: "hint", text: "Adapters: " + p.adapters.join(", ") + ". Pass secrets by naming variables in env_passthrough; env holds static non-secret values only." }),
       h("div", { class: "row-actions" }, h("label", {}, "Profile name", runnerName)),
@@ -333,25 +333,50 @@ async function settings() {
   const body = $("settings-body"), diag = $("settings-alert");
   const reload = () => settings();
   const v = await F.call("settings");
+  const savedValue = (value) => value == null ? "-" : h("code", { text: typeof value === "string" ? value : JSON.stringify(value) });
   const rows = v.settings.map((s) => {
+    const saved = td(savedValue(s.saved));
     const input = h("input", { type: "text", size: 26, "aria-label": "New value for " + s.key, placeholder: "new value" });
+    let pending = false;
+    let editRevision = 0;
+    input.addEventListener("input", () => { ++editRevision; });
+    const write = (unset) => {
+      if (pending) return;
+      return guarded(diag, async () => {
+        const revision = editRevision;
+        const value = unset ? null : parseSetting(input.value);
+        pending = true;
+        // Keep focused buttons in place while preventing a second write to this row.
+        for (const button of [save, clear]) button.setAttribute("aria-disabled", "true");
+        try {
+          const result = await F.call("settings_set", { key: s.key, value });
+          if (!result.saved || result.key !== s.key) throw Error("The service did not confirm the setting change.");
+          saved.replaceChildren(savedValue(value));
+          if (!unset && revision === editRevision) input.value = "";
+          if (saved.isConnected && U.parseHash().view === "settings") {
+            alertBox(diag, "Saved to config.json. Restart required for the effective value to change.", "ok");
+          }
+        } finally {
+          pending = false;
+          for (const button of [save, clear]) button.removeAttribute("aria-disabled");
+        }
+      });
+    };
+    const save = h("button", { type: "button", class: "save", text: "Save", onclick: () => write(false) });
+    const clear = h("button", { type: "button", class: "unset", text: "Unset", onclick: () => write(true) });
     return h("tr", { "data-key": s.key },
       td(h("code", { text: s.key })),
       td(s.secret ? h("em", { text: s.value }) : h("code", { text: typeof s.value === "string" ? s.value : JSON.stringify(s.value) })),
       td(chip(s.source.toUpperCase())),
-      td(s.saved === undefined || s.saved === null ? "-" : h("code", { text: typeof s.saved === "string" ? s.saved : JSON.stringify(s.saved) })),
-      td(s.editable ? h("span", { class: "setting-edit" }, input,
-        h("button", { type: "button", class: "save", text: "Save", onclick: () => guarded(diag, async () => { const r = await F.call("settings_set", { key: s.key, value: parseSetting(input.value) }); alertBox(diag, "Saved " + r.key + ". Restart required.", "ok"); await reload2(); }) }),
-        h("button", { type: "button", class: "unset", text: "Unset", onclick: () => guarded(diag, async () => { await F.call("settings_set", { key: s.key, value: null }); await reload2(); }) }))
+      saved,
+      td(s.editable ? h("span", { class: "setting-edit" }, input, save, clear)
         : h("span", { class: "hint", text: s.secret ? "never editable here" : "startup only" })));
   });
-  // Keep the success message visible across the reload that follows an edit.
-  const reload2 = async () => { await reload(); alertBox(diag, "Saved to config.json. Restart required for the effective value to change.", "ok"); };
   body.replaceChildren(
     h("div", { class: "row-actions" }, h("h2", { text: "Settings" }), refreshButton(() => guarded(diag, reload))),
     h("div", { class: "alert info", id: "st-note", text: v.restart_note }),
     h("p", { text: "Effective values come from the startup resolver: a command-line flag overrides an environment variable, which overrides config.json, which overrides the default. Secret values are redacted. Saved shows what config.json currently holds." }),
-    table(["Setting", "Effective", "Source", "Saved", "Edit"], rows, { id: "st-table" }),
+    U.scrollTable("Effective settings", table(["Setting", "Effective", "Source", "Saved", "Edit"], rows, { id: "st-table" })),
     await serviceCard(diag));
 }
 async function serviceCard(diag) {
@@ -554,10 +579,11 @@ function effectsTable(run) {
   const list = run.effects || [];
   if (!list.length) return null;
   return h("div", { class: "card", id: "run-effects" }, h("h3", { text: "External effects" }),
-    table(["Step", "State", "Kind", "Output", "Reconciliation"], list.map((e) => h("tr", { "data-effect": e.effect_id },
+    list.some((effect) => effect.state === "uncertain") ? h("p", { class: "hint", text: "Check the owning provider for an unsettled effect before choosing a recovery action." }) : "",
+    U.scrollTable("External effect receipts", table(["Step", "State", "Kind", "Output", "Reconciliation"], list.map((e) => h("tr", { "data-effect": e.effect_id },
       td(h("code", { text: e.effect_id })), td(chip(e.state === "uncertain" ? "RECOVERY_REQUIRED" : e.state.toUpperCase())), td(e.action?.type || "-"),
       td(h("code", { text: brief(e.output && e.output.result !== undefined ? e.output.result : e.output, 140) })),
-      td(e.reconciliation ? e.reconciliation.actor + ": " + e.reconciliation.decision + " — " + e.reconciliation.note : "-")))));
+      td(e.reconciliation ? e.reconciliation.actor + ": " + e.reconciliation.decision + " — " + e.reconciliation.note : "-"))))));
 }
 
 function reconcilePanel(run, diag) {
@@ -573,9 +599,9 @@ function reconcilePanel(run, diag) {
     const output = h("textarea", { id: "rc-output", rows: 3, text: "null" });
     const settled = h("input", { type: "checkbox", id: "rc-settled" });
     const result = h("div", { id: "rc-result" });
-    return h("div", { class: "card", id: "reconcile-panel" },
-      h("h3", { text: "Reconcile an unknown effect" }),
-      h("p", { text: "A run stopped while an external operation was in flight, so Forge cannot know whether it happened. Check the provider, then record what you found. Cancellation or a timeout is not evidence. Nothing is replayed." }),
+    return h("div", { class: "card", id: "reconcile-panel", role: "region", "aria-labelledby": "reconcile-title", tabindex: "-1" },
+      h("h3", { id: "reconcile-title", text: "Reconcile an unknown effect" }),
+      h("p", { text: "Check the owning provider and wait for the operation to settle. Record the confirmed outcome and the evidence you used." }),
       h("div", { class: "row-actions" },
         unresolved.length ? h("label", {}, "Effect", effect) : "", h("label", {}, "Finding", decision)),
       h("label", { class: "wide" }, "Evidence note", note),
@@ -585,7 +611,8 @@ function reconcilePanel(run, diag) {
         if (!note.value.trim()) throw Error("An evidence note is required.");
         if (!settled.checked) throw Error("Confirm that the external operation has settled.");
         let out = null;
-        try { out = JSON.parse(output.value || "null"); } catch { throw Error("Verified output must be valid JSON."); }
+        try { out = F.parseJson(output.value || "null"); }
+        catch (error) { throw Error("Check verified output. " + error.message); }
         const params = { run_id: run.run_id, decision: decision.value, note: note.value.trim(), output: out, settled: true };
         if (unresolved.length) params.effect_id = effect.value;
         await F.call("reconcile", params);
@@ -595,15 +622,20 @@ function reconcilePanel(run, diag) {
   });
 }
 
-function approvalsForRun(run, diag, items) {
+function approvalsForRun(run, items) {
   const mine = items.filter((a) => a.run_id === run.run_id);
   if (!mine.length) return null;
   const sig = mine.map((a) => a.approval_id + a.state + a.actionable).join("|");
   return panel(run.run_id, "approvals", sig, () => h("div", { class: "card", id: "run-approvals" }, h("h3", { text: "Approvals" }),
-    table(["State", "Request", "Decision"], mine.map((a) => h("tr", { "data-approval": a.approval_id, "data-state": a.state },
-      td(approvalState(a)), td(h("strong", { text: a.title }), a.description ? h("div", { class: "hint", text: a.description }) : ""),
-      td(a.state === "pending" ? (a.actionable ? approvalControls(a, diag, async () => { cache.runId = null; U.route(); }) : "run no longer waiting")
-        : (a.actor || "") + ": " + (a.note || "")))))));
+    h("ul", { class: "run-approval-list", role: "list" }, mine.map((a) => {
+      const decisionStatus = h("div");
+      return h("li", { "data-approval": a.approval_id, "data-state": a.state },
+        h("div", { class: "run-approval-request" }, approvalState(a), h("strong", { text: a.title })),
+        a.description ? h("p", { class: "hint", text: a.description }) : null,
+        a.state === "pending" ? (a.actionable ? approvalControls(a, decisionStatus, async () => { cache.runId = null; U.route(); }) : "run no longer waiting")
+          : h("p", { text: (a.actor || "") + ": " + (a.note || "") }),
+        decisionStatus);
+    }))));
 }
 
 // ---- live harness/ACP transcript
@@ -755,12 +787,24 @@ async function start(state, run, diag) {
 function logsPanel(run, diag) {
   return panel(run.run_id, "logs", "logs:" + run.status + ":" + (run.effects || []).length, () => {
     const card = h("div", { class: "card", id: "run-logs" }, h("h3", { text: "Logs and diagnostics" }));
-    const box = h("div", {}), entries = h("tbody", {}), more = h("div", {});
+    const box = h("div", {}), more = h("div", {});
+    const heading = h("thead", {}, h("tr", {},
+      h("th", { scope: "col", text: "Time" }), h("th", { scope: "col", text: "Type" })));
+    const entries = h("table", { id: "log-entries" }, heading);
     const state = { source: "audit", cursor: 0 };
     const load = (reset) => guarded(diag, async () => {
-      if (reset) { state.cursor = 0; entries.replaceChildren(); }
+      if (reset) { state.cursor = 0; entries.replaceChildren(heading); }
       const r = await F.call("run_logs", { run_id: run.run_id, source: state.source, after: state.cursor, limit: 100 });
-      for (const e of r.entries) entries.append(h("tr", { "data-seq": String(e.seq) }, td(ms(e.ms)), td(h("code", { text: e.type })), td(h("code", { text: brief(e.body, 400) }))));
+      for (const e of r.entries) {
+        const typeId = "run-log-type-" + e.seq;
+        entries.append(h("tbody", {},
+          h("tr", { class: "run-log-summary", "data-seq": String(e.seq) }, td(ms(e.ms)),
+            h("th", { id: typeId, scope: "rowgroup" }, h("code", { text: e.type }))),
+          h("tr", {},
+            h("td", { colspan: "2", headers: typeId },
+              h("dl", { class: "run-log-detail" }, h("dt", { text: "Detail" }),
+                h("dd", {}, h("code", { text: brief(e.body, 400) })))))));
+      }
       state.cursor = r.next_after;
       more.replaceChildren(r.complete ? h("span", { class: "hint", text: r.total + " entr" + (r.total === 1 ? "y" : "ies") + " (complete)" }) : h("button", { type: "button", text: "Load more", onclick: () => load(false) }));
     });
@@ -772,7 +816,7 @@ function logsPanel(run, diag) {
         attempts.length ? h("div", {}, h("h4", { text: "Attempt diagnostics" }), table(["Step", "Attempt", "State", "Result", "Exit", "Failure / stderr"], attempts.flatMap((s) => s.attempts.map((a) => h("tr", {},
           td(s.step), td(String(a.attempt)), td(a.state || "-"), td(a.result || "-"), td(a.exit_code == null ? "-" : String(a.exit_code)),
           td(h("code", { text: brief(a.failure || a.protocol_error || a.stderr_tail || "-", 300) }))))), { id: "log-attempts" })) : "",
-        h("table", { id: "log-entries" }, h("thead", {}, h("tr", {}, ["Time", "Type", "Detail"].map((t) => h("th", { text: t })))), entries), more);
+        entries, more);
       load(true);
     }).catch((e) => alertBox(diag, e.message));
     card.append(box);
@@ -780,13 +824,14 @@ function logsPanel(run, diag) {
   });
 }
 
-F.runExtras = async (run, body, diag) => {
+F.runExtras = async (run, body, diag, isCurrent) => {
   const append = (el) => { if (el) body.append(el); };
   append(effectsTable(run));
   if (run.actions && run.actions.reconcile) append(reconcilePanel(run, diag));
   let items = [];
   try { items = (await F.call("approvals", { limit: 100 })).approvals; } catch { /* approvals are optional detail */ }
-  append(approvalsForRun(run, diag, items));
+  if (!isCurrent()) return;
+  append(approvalsForRun(run, items));
   append(agentPanel(run, diag));
   append(logsPanel(run, diag));
   // Polling fallback: while the page re-renders an active run whose stream is not
@@ -796,8 +841,9 @@ F.runExtras = async (run, body, diag) => {
   if (st && !st.ended && st.mode === "poll") {
     try {
       await pollLogs(st);
+      if (!isCurrent()) return;
       if (!U.ACTIVE.includes(run.status)) { st.ended = true; finish(st, "Run ended: " + run.status + "."); }
-    } catch (e) { st.status.textContent = "Transcript unavailable: " + e.message; }
+    } catch (e) { if (isCurrent()) st.status.textContent = "Transcript unavailable: " + e.message; }
   }
 };
 
