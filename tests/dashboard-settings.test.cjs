@@ -10,7 +10,15 @@ const asset = fs.readFileSync(process.env.FORGE_SETTINGS_VIEWS || root + "/asset
 const start = asset.indexOf("const parseSetting = ");
 const end = asset.indexOf("async function serviceCard(", start);
 assert(start >= 0 && end > start);
-const source = asset.slice(start, end);
+const ui = fs.readFileSync(root + "/assets/forge-ui.js", "utf8");
+const scrollStart = ui.indexOf("function scrollTable(");
+const scrollEnd = ui.indexOf("function newKey(", scrollStart);
+assert(scrollStart >= 0 && scrollEnd > scrollStart);
+const source = [
+  ui.slice(scrollStart, scrollEnd),
+  "U.scrollTable = scrollTable;",
+  asset.slice(start, end),
+].join("\n");
 
 function fixture() {
   function node(tag, attrs = {}, ...children) {
