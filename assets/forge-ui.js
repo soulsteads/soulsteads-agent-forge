@@ -400,7 +400,8 @@ async function workflowList() {
   render();
   body.replaceChildren(
     workflowHeading("Automations / Library", "Workflows", "Find, inspect, and operate your registered workflows.",
-      h("a", { class: "action-link primary", href: "#/workflows?mode=new", text: "+ New workflow" })),
+      h("a", { class: "action-link primary", href: "#/workflows?mode=new",
+        text: dirtyDrafts.has(workflowDraft) ? "Resume workflow draft" : "+ New workflow" })),
     h("dl", { class: "wf-metrics", "aria-label": "Workflows in this list" },
       metric("Workflows listed", flows.length), metric("Enabled", enabled), metric("Disabled", flows.length - enabled)),
     h("section", { class: "card wf-library", "aria-labelledby": "wf-library-title" },

@@ -69,6 +69,7 @@ function page(query = "", read, openingSnapshot = { version: "opening" }) {
     history: () => { route.view = "runs"; return context.runList(route.query); },
     schedules: () => { route.view = "schedules"; return context.scheduleList(route.query); },
     byId: (id) => walk(body).find((el) => el.attrs.id === id),
+    markDraft: (draft, dirty) => context.setDraftDirty(draft, dirty),
     error: () => diag.children[0]?.textContent || "", renderSteps: (run, previous) => context.runStepsTable(run, previous) };
 }
 function builderFixture() {
@@ -737,4 +738,36 @@ test("non-workflow saved work still exposes its complete definition JSON", async
   const summaries = walk(f.body).filter((el) => el.tag === "summary").map((el) => el.textContent);
   assert.ok(summaries.includes("Complete definition JSON"));
   assert.ok(walk(f.body).some((el) => el.tag === "pre" && el.textContent.includes("hello")));
+});
+
+test("the Workflow library offers to resume only a dirty draft and reuses its builder", async () => {
+  const f = page("mode=new");
+  const opening = f.load();
+  reply(f.calls[0], "before");
+  await opening;
+  const draft = f.body.children.at(-1);
+  draft.value = "unsaved operator draft";
+  f.markDraft(draft, true);
+
+  f.route.query.delete("mode");
+  const library = f.load();
+  reply(f.calls[1], "library");
+  await library;
+  assert.equal(f.byId("wf-create"), undefined);
+  const action = () => walk(f.body).find((node) => node.attrs.href === "#/workflows?mode=new");
+  assert.equal(action().textContent, "Resume workflow draft");
+
+  f.route.query.set("mode", "new");
+  const resumed = f.load();
+  reply(f.calls[2], "resumed");
+  await resumed;
+  assert.equal(f.body.children.at(-1), draft);
+  assert.equal(draft.value, "unsaved operator draft");
+
+  f.markDraft(draft, false);
+  f.route.query.delete("mode");
+  const cleanLibrary = f.load();
+  reply(f.calls[3], "clean");
+  await cleanLibrary;
+  assert.equal(action().textContent, "+ New workflow");
 });
