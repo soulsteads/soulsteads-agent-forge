@@ -22,6 +22,7 @@ assets/forge-views.js
 assets/masthead.svg
 docs/ARCHITECTURE.md
 docs/containers.md
+docs/first-workflow.md
 docs/flows.md
 docs/guide.md
 docs/harness.md
