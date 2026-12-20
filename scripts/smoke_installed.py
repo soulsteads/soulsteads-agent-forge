@@ -354,7 +354,8 @@ def main():
                 assert nav_links.count() > 0
                 assert all(link.locator('.nav-icon[aria-hidden="true"]').count() == 1
                            for link in nav_links.all()), 'each core link needs one decorative icon'
-                glyphs = icons.all_text_contents()
+                glyphs = [icon.locator('path').get_attribute('d') for icon in icons.all()]
+                assert all(icon.is_visible() for icon in icons.all()), 'expected visible navigation icons'
                 assert all(glyphs) and len(set(glyphs)) == len(glyphs), 'expected distinct nonempty icons'
                 page.get_by_role('link', name='Schedules', exact=True).click()
                 expect(page.get_by_role('link', name='Create a workflow', exact=True)).to_be_visible()

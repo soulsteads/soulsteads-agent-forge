@@ -1,6 +1,6 @@
-<h1 align="center">
-  <img src="assets/banner.svg" alt="Soulsteads Agent Forge" width="880" />
-</h1>
+# Soulsteads Agent Forge
+
+![Agent Forge product mark](assets/masthead.svg)
 
 <p align="center">
   <strong>Run recurring workflows on your own machine. See exactly what happened.</strong>
@@ -16,7 +16,8 @@
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/flows.md">Workflow guide</a> ·
   <a href="docs/operations.md">Operations</a> ·
-  <a href="docs/recovery.md">Backup and recovery</a>
+  <a href="docs/recovery.md">Backup and recovery</a> ·
+  <a href="docs/guide.md">All guides</a>
 </p>
 
 ## Why Agent Forge?

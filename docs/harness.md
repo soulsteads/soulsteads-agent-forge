@@ -1,5 +1,7 @@
 # Harness-backed agent workloads
 
+**[Agent Forge](../README.md)**  /  [All guides](guide.md)
+
 A `harness` work item (or workflow step) runs an agent workload in an explicitly selected **native agent harness** (Codex CLI, Claude Code, OpenCode, Soulsteads) as part of a durable DBOS workflow. DBOS owns ordering, checkpoints, retry and dispatch. The harness owns its own session and tool loop. Forge owns admission, scope, effect fences, output validation and the user-visible outcome. There is no second scheduler or agent framework, and no silent fallback to another runner or to a direct model call.
 
 ## Runner profiles (operator authority)

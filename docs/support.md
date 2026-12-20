@@ -1,5 +1,7 @@
 # Requirements and verification
 
+**[Agent Forge](../README.md)**  /  [All guides](guide.md)
+
 ## Requirements
 
 | What you are doing | What you need |

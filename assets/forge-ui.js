@@ -120,6 +120,22 @@ const views = new Map();
 function registerView(name, loader) { views.set(name, loader); }
 // Enabled installed plugins and the dashboard routes their manifests declare.
 const installedPlugins = () => (snapshot?.health?.installed_plugins || []).filter((p) => p.enabled);
+function extensionIcon() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("focusable", "false");
+  svg.setAttribute("width", "18");
+  svg.setAttribute("height", "18");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", "M12 2 22 12 12 22 2 12ZM8 12H16M12 8V16");
+  path.setAttribute("fill", "none");
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-linejoin", "round");
+  path.setAttribute("stroke-width", "1.8");
+  svg.append(path);
+  return h("span", { class: "nav-icon", "aria-hidden": "true" }, svg);
+}
 function renderPluginNav() {
   const links = $("forge-plugin-links");
   links.replaceChildren();
@@ -128,7 +144,7 @@ function renderPluginNav() {
       links.append(h("li", {}, h("a", {
         href: "#/x/" + encodeURIComponent(plugin.id) + "/" + encodeURIComponent(r.path),
         "data-view": "x", "data-plugin-nav": plugin.id,
-      }, h("span", { class: "nav-icon", "aria-hidden": "true", text: "◇" }), h("span", { text: r.label }))));
+      }, extensionIcon(), h("span", { text: r.label }))));
     }
   }
   $("forge-plugin-navigation").hidden = links.childElementCount === 0;

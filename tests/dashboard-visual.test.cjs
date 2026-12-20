@@ -15,6 +15,23 @@ test("dashboard header reuses the tab icon as decorative artwork", () => {
   assert.match(page, /<img class="brand-mark" src="\/assets\/favicon\.svg" width="38" height="38" alt="">/);
 });
 
+test("core navigation pairs every visible label with a distinct decorative vector", () => {
+  const links = [...page.matchAll(/<a [^>]*data-view="([^"]+)"[^>]*>(.*?)<\/a>/g)];
+  assert.ok(links.length >= 13);
+  const marks = new Set();
+  for (const [,view,body] of links) {
+    const path = /<svg class="nav-icon" aria-hidden="true"[^>]*><path d="([^"]+)"\/><\/svg><span>[^<]+<\/span>/.exec(body);
+    assert.ok(path && !marks.has(path[1]), view);
+    assert.match(body, /focusable="false"/);
+    marks.add(path[1]);
+  }
+});
+
+test("overview tables can wrap when extension navigation is present at phone width", () => {
+  assert.match(ui, /@media \(max-width: 380px\) \{[\s\S]*?#view-overview \.card table \{ overflow-wrap: anywhere; \}/);
+  assert.match(ui, /#x-body > h2 \{ overflow-wrap: anywhere; \}/);
+});
+
 function cssToken(css, name) {
   const match = css.match(new RegExp(`${name}:\\s*(#[0-9a-f]{6})`, "i"));
   assert.ok(match, `expected ${name} to be a six-digit hex token`);

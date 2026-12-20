@@ -1,38 +1,38 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Agent Forge · Operations</title>
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Agent Forge · Soulsteads</title>
 <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
 <link rel="stylesheet" href="/assets/forge-base.css">
 <link rel="stylesheet" href="/assets/forge-ui.css">
 <body class="dashboard">
 <header class="app-sidebar">
-  <div class="app-brand"><img class="brand-mark" src="/assets/favicon.svg" width="38" height="38" alt=""><div><h1>Agent Forge</h1><span>Operator console</span></div></div>
+  <div class="app-brand"><img class="brand-mark" src="/assets/favicon.svg" width="38" height="38" alt=""><div><span class="suite-label">Soulsteads</span><h1>Agent Forge</h1></div></div>
   <button id="forge-navigation-toggle" type="button" aria-controls="forge-navigation" aria-expanded="true" hidden>Navigation</button>
   <nav id="forge-navigation" aria-label="Views">
     <div class="nav-group" role="group" aria-labelledby="nav-monitor">
       <h2 id="nav-monitor">Monitor</h2>
       <ul>
-        <li><a href="#/overview" data-view="overview"><span class="nav-icon" aria-hidden="true">◆</span><span>Overview</span></a></li>
-        <li><a href="#/runs" data-view="runs"><span class="nav-icon" aria-hidden="true">▶</span><span>Runs</span></a></li>
-        <li><a href="#/agents" data-view="agents"><span class="nav-icon" aria-hidden="true">◎</span><span>Agents</span></a></li>
-        <li><a href="#/queues" data-view="queues"><span class="nav-icon" aria-hidden="true">≡</span><span>Queues</span></a></li>
+        <li><a href="#/overview" data-view="overview"><svg class="nav-icon" aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z"/></svg><span>Overview</span></a></li>
+        <li><a href="#/runs" data-view="runs"><svg class="nav-icon" aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5 20 12 6 20.5Z"/></svg><span>Runs</span></a></li>
+        <li><a href="#/agents" data-view="agents"><svg class="nav-icon" aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 7A4 4 0 1 1 8 7A4 4 0 1 1 16 7M4 21V19Q4 14 12 14T20 19V21"/></svg><span>Agents</span></a></li>
+        <li><a href="#/queues" data-view="queues"><svg class="nav-icon" aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5H5M9 5H21M3 12H5M9 12H21M3 19H5M9 19H21"/></svg><span>Queues</span></a></li>
       </ul>
     </div>
     <div class="nav-group" role="group" aria-labelledby="nav-work">
       <h2 id="nav-work">Manage work</h2>
       <ul>
-        <li><a href="#/workflows" data-view="workflows"><span class="nav-icon" aria-hidden="true">⑃</span><span>Workflows</span></a></li>
-        <li><a href="#/schedules" data-view="schedules"><span class="nav-icon" aria-hidden="true">▤</span><span>Schedules</span></a></li>
-        <li><a href="#/approvals" data-view="approvals"><span class="nav-icon" aria-hidden="true">✓</span><span>Approvals</span></a></li>
-        <li><a href="#/operations" data-view="operations"><span class="nav-icon" aria-hidden="true">⌘</span><span>Operations</span></a></li>
+        <li><a href="#/workflows" data-view="workflows"><svg class="nav-icon" aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 10V14Q6.5 17.5 10 17.5H14M12 6.5H18M15 3.5 18 6.5 15 9.5M3 3H10V10H3ZM14 14H21V21H14Z"/></svg><span>Workflows</span></a></li>
+        <li><a href="#/schedules" data-view="schedules"><svg class="nav-icon" aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5H21V21H3ZM7 3V7M17 3V7M3 10H21M8 15H11"/></svg><span>Schedules</span></a></li>
+        <li><a href="#/approvals" data-view="approvals"><svg class="nav-icon" aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11V12A9 9 0 1 1 15 3.5M8 11 12 15 21 5"/></svg><span>Approvals</span></a></li>
+        <li><a href="#/operations" data-view="operations"><svg class="nav-icon" aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12H7L10 4 14 20 17 12H22"/></svg><span>Operations</span></a></li>
       </ul>
     </div>
     <div class="nav-group" role="group" aria-labelledby="nav-configure">
       <h2 id="nav-configure">Configure</h2>
       <ul>
-        <li><a href="#/skills" data-view="skills"><span class="nav-icon" aria-hidden="true">✦</span><span>Skills</span></a></li>
-        <li><a href="#/providers" data-view="providers"><span class="nav-icon" aria-hidden="true">⌬</span><span>Providers</span></a></li>
-        <li><a href="#/settings" data-view="settings"><span class="nav-icon" aria-hidden="true">⚙︎</span><span>Settings</span></a></li>
-        <li><a href="#/transfer" data-view="transfer"><span class="nav-icon" aria-hidden="true">⇄</span><span>Transfer</span></a></li>
-        <li><a href="#/plugins" data-view="plugins"><span class="nav-icon" aria-hidden="true">▦</span><span>Plugins</span></a></li>
+        <li><a href="#/skills" data-view="skills"><svg class="nav-icon" aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5 22 7.5 12 12.5 2 7.5ZM3 12 12 16.5 21 12M3 16.5 12 21 21 16.5"/></svg><span>Skills</span></a></li>
+        <li><a href="#/providers" data-view="providers"><svg class="nav-icon" aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3V8M16 3V8M5 8H19V10A7 7 0 0 1 5 10ZM12 17V21"/></svg><span>Providers</span></a></li>
+        <li><a href="#/settings" data-view="settings"><svg class="nav-icon" aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6H21M3 12H21M3 18H21M8 4V8M16 10V14M10 16V20"/></svg><span>Settings</span></a></li>
+        <li><a href="#/transfer" data-view="transfer"><svg class="nav-icon" aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7H21L17 3M21 17H3L7 21"/></svg><span>Transfer</span></a></li>
+        <li><a href="#/plugins" data-view="plugins"><svg class="nav-icon" aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3H10V10H3ZM3 14H10V21H3ZM14 14H21V21H14ZM17.5 3V10M14 6.5H21"/></svg><span>Plugins</span></a></li>
       </ul>
     </div>
     <div id="forge-plugin-navigation" class="nav-group" role="group" aria-labelledby="nav-extensions" hidden>

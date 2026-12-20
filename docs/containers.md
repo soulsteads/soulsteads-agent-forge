@@ -1,5 +1,7 @@
 # Run Agent Forge in a container
 
+**[Agent Forge](../README.md)**  /  [All guides](guide.md)
+
 Build a Linux image from this repository with Docker or Podman. Run these
 commands from the root of a Git checkout that contains `Dockerfile`. You need
 a running container engine and network access for the public build dependencies.
