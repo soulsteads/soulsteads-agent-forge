@@ -35,22 +35,37 @@ class Element {
   querySelectorAll(selector) { return walk(this).slice(1).filter((el) => el.matches(selector)); }
   closest(selector) { return this.matches(selector) ? this : this.parentElement?.closest(selector) || null; }
   contains(node) { return walk(this).includes(node); }
+  get lastElementChild() { return this.children.findLast((child) => child instanceof Element); }
+  get tagName() { return this.tag.toUpperCase(); }
+  getBoundingClientRect() { return { top: this.top ?? 0 }; }
   reportValidity() { return Boolean(this.value); }
-  get dataset() { return { runId: this.attrs["data-run-id"], stepId: this.attrs["data-step-id"] }; }
+  get dataset() {
+    return { runId: this.attrs["data-run-id"], runVisit: this.attrs["data-run-visit"],
+      runDisclosure: this.attrs["data-run-disclosure"], stepId: this.attrs["data-step-id"] };
+  }
   get open() { return Object.hasOwn(this.attrs, "open"); }
 }
 const walk = (el) => [el, ...el.children.filter((c) => c instanceof Element).flatMap(walk)];
 
 function page(query = "", read, openingSnapshot = { version: "opening" }) {
   const body = new Element("div"), diag = new Element("div");
-  const calls = [], statuses = [], polls = [];
+  const calls = [], statuses = [], polls = [], scrolls = [];
   const views = new Map();
   const route = { view: "workflows", query: new URLSearchParams(query) };
+  const document = {
+    activeElement: null,
+    createElement(tag) {
+      const node = new Element(tag);
+      node.focus = () => { document.activeElement = node; };
+      return node;
+    },
+    createTextNode: (text) => Object.assign(new Element("text"), { textContent: text }),
+  };
   const context = vm.createContext({
     Node: Element, URLSearchParams, views, pollTimer: null, clearTimeout() {}, show() {}, cleanupPlugin() {},
     setTimeout(fn) { polls.push(fn); return polls.length; },
-    window: { addEventListener() {}, removeEventListener() {} },
-    document: { createElement: (tag) => new Element(tag), createTextNode: (text) => Object.assign(new Element("text"), { textContent: text }) },
+    window: { addEventListener() {}, removeEventListener() {}, scrollBy: (x, y) => scrolls.push([x, y]) },
+    document,
     $: (id) => id.endsWith("-body") ? body : ["sc-create", "run-head"].includes(id) ? body.querySelector("#" + id) : diag,
     parseHash: () => route,
     when: String, newKey: () => "test-key", runTable: runs => Object.assign(new Element("run-table"), { value: runs.map(row => row.run_id).join(",") }), iso: String,
@@ -64,7 +79,8 @@ function page(query = "", read, openingSnapshot = { version: "opening" }) {
   });
   const start = asset.includes("let workflowListRead =") ? "let workflowListRead =" : "async function workflowList()";
   vm.runInContext(section("function h(", "const when =") + section("const chip =", "function newKey()") + section("function alertBox(", "function go(") + section(start, "const EXAMPLE =") + section("async function workflowDetail(", "// ------------------------------------------------------------------ runs") + section("async function runList(", "// ------------------------------------------------------------------ schedules") + section("let scheduleListRead =", "function scheduleEditCard(") + section("const ALERT_IDS =", 'registerView("workflows"'), context);
-  return { body, diag, calls, statuses, polls, route, dispatch: () => context.route(), load: () => context.workflowList(), snapshot: () => context.snapshot,
+  return { body, diag, calls, statuses, polls, route, scrolls, activeElement: () => document.activeElement,
+    dispatch: () => context.route(), load: () => context.workflowList(), snapshot: () => context.snapshot,
     detail: (id) => { route.id = id; return context.workflowDetail(id); },
     run: (id) => { route.view = "runs"; route.id = id; return context.runDetail(id); },
     history: () => { route.view = "runs"; return context.runList(route.query); },
@@ -277,6 +293,61 @@ test("publication with an outstanding selected read keeps the authoritative load
   assert.equal(after.querySelector("summary").textContent, "Output preview");
   await after.querySelector("button").listeners.click();
   assert.deepEqual(JSON.parse(after.querySelector("pre").textContent), published);
+});
+
+test("run refresh retains the four disclosures, active focus and evidence scroll", async () => {
+  let status = "PENDING";
+  let log = "queued";
+  let hold;
+  const f = page("", async (_method, { run_id }) => {
+    if (hold) await hold;
+    return { ...runReceipt(run_id, status), params: { revision: log },
+      effects: [{ state: log }], logs: [{ created: 0, actor: "fixture", action: log }] };
+  });
+  const panel = (key) => f.body.querySelector(`[data-run-disclosure="${key}"]`);
+  const summary = (key) => panel(key).querySelector("summary");
+  const keys = ["parameters", "effects", "audit", "checkpoints"];
+  const states = () => keys.map((key) => Boolean(panel(key)?.open));
+  await f.run("same-run");
+  assert.deepEqual(states(), [false, true, false, false]);
+  panel("effects").removeAttribute("open");
+  for (const key of ["parameters", "audit", "checkpoints"]) panel(key).setAttribute("open", "");
+  panel("parameters").lastElementChild.scrollTop = 75;
+  panel("checkpoints").lastElementChild.scrollTop = 125;
+  summary("audit").focus();
+  let finish;
+  hold = new Promise((resolve) => { finish = resolve; });
+  const refresh = f.run("same-run");
+  const checkpoint = panel("checkpoints").lastElementChild;
+  checkpoint.top = 44;
+  checkpoint.focus();
+  log = "completed";
+  status = "SUCCESS";
+  finish();
+  await refresh;
+  assert.deepEqual(states(), [true, false, true, true]);
+  assert.equal(f.activeElement(), panel("checkpoints").lastElementChild);
+  assert.equal(panel("parameters").lastElementChild.scrollTop, 75);
+  assert.equal(panel("checkpoints").lastElementChild.scrollTop, 125);
+  assert.deepEqual(f.scrolls, [[0, -44]]);
+  assert.ok(panel("audit").querySelector("li").textContent.includes("completed"));
+  assert.deepEqual(JSON.parse(panel("parameters").lastElementChild.textContent), { revision: "completed" });
+
+  panel("effects").setAttribute("open", "");
+  panel("effects").lastElementChild.scrollTop = 61;
+  summary("effects").focus();
+  await f.run("same-run");
+  assert.equal(f.activeElement(), summary("effects"));
+  assert.equal(panel("effects").lastElementChild.scrollTop, 61);
+
+  await f.run("another-run");
+  assert.deepEqual(states(), [false, true, false, false]);
+  assert.notEqual(f.activeElement(), summary("effects"));
+  panel("audit").setAttribute("open", "");
+  f.route.view = "workflows";
+  await f.dispatch();
+  await f.run("another-run");
+  assert.deepEqual(states(), [false, true, false, false]);
 });
 
 test("a standalone plugin with a scalar steps input still shows its native checkpoints", async () => {

@@ -1018,6 +1018,26 @@ async function runDetail(id) {
   const previousIdentity = samePanel ? $("run-identity") : null;
   const focused = samePanel ? document.activeElement : null;
   const identityFocused = previousIdentity?.contains(focused);
+  const visit = String(generation);
+  const previousDisclosures = new Map(
+    Array.from(samePanel && previousHead.dataset.runVisit === visit ? body.querySelectorAll("[data-run-disclosure]") : [],
+      (panel) => [panel.dataset.runDisclosure, panel]));
+  const focusedDisclosure = focused?.closest("[data-run-disclosure]");
+  const disclosureScroll = [];
+  let disclosureFocus = null;
+  function runDisclosure(key, label, content, defaultOpen = false) {
+    const previous = previousDisclosures.get(key);
+    const summary = h("summary", { text: label });
+    const previousContent = previous?.lastElementChild;
+    if (previous && previous === focusedDisclosure) {
+      disclosureFocus = focused === previousContent ? content : summary;
+    }
+    if (previous?.open && previousContent.tagName === "PRE") {
+      disclosureScroll.push([content, previousContent.scrollTop, previousContent.scrollLeft]);
+    }
+    return h("details", { "data-run-disclosure": key, open: previous?.open ?? defaultOpen }, summary, content);
+  }
+  const runEvidence = (value, label) => pre(value, { role: "region", "aria-label": label, tabindex: "0" });
   const identity = h("details", { id: "run-identity", open: previousIdentity?.open },
     h("summary", { text: "Full run ID" }), h("code", { text: run.run_id }));
   const displayId = run.run_id.replace(/^forge-v1-(?=[a-f0-9]{64}$)/, "");
@@ -1028,7 +1048,7 @@ async function runDetail(id) {
   const workflowInputsNotice = !(wf || run.type === "workflow") ? ""
     : run.definition_matches_run !== true ? "Historical authored inputs are unavailable. Forge could not verify the workflow definition used by this run."
     : run.definition?.summary === true ? "The authored inputs exceed this view’s preview limit." : "";
-  const header = h("div", { class: "card run-head", id: "run-head", "data-run-id": id },
+  const header = h("div", { class: "card run-head", id: "run-head", "data-run-id": id, "data-run-visit": visit },
     h("h2", {}, "Run ", h("code", { text: shortId })),
     h("div", { class: "run-meta" }, chip(run.status), h("a", { href: (run.type === "workflow" ? "#/workflows/" : "#/runs?work=") + encodeURIComponent(run.work_id), text: run.work_id }),
       h("span", { text: `${run.type} · created ${when(run.created)}` })),
@@ -1053,7 +1073,7 @@ async function runDetail(id) {
     .filter((pane) => loadedStepOutputs.has(pane) && pane.closest("details").open)
     .map((pane) => [pane, pane.scrollTop, pane.scrollLeft]) : [];
   const approvalFocus = focused?.closest("#run-approvals");
-  const focusedTop = identityFocused || stepFocus || approvalFocus ? focused.getBoundingClientRect().top : null;
+  const focusedTop = identityFocused || stepFocus || approvalFocus || focusedDisclosure ? focused.getBoundingClientRect().top : null;
   stepPayloadObserver?.disconnect();
   const steps = runStepsTable(run, sameRun ? previousSteps : null);
   const finalOutput = run.type === "workflow" && run.output ? run.output.output : run.output;
@@ -1069,10 +1089,10 @@ async function runDetail(id) {
     ...(workflowInputsNotice ? [h("p", { class: "hint", text: workflowInputsNotice })] : []),
     stepsRegion,
     h("h3", { text: "Final output" }), finalOutput === null || finalOutput === undefined ? h("p", { class: "empty", text: ACTIVE.includes(run.status) ? "Not finished yet." : "No published output." }) : pre(finalOutput, { role: "region", "aria-label": "Final output", tabindex: "0" }),
-    h("details", {}, h("summary", { text: "Parameters" }), pre(run.params)),
-    run.effects && run.effects.length ? h("details", { open: true }, h("summary", { text: "External effects" }), pre(run.effects)) : "",
-    h("details", {}, h("summary", { text: "Audit log" }), h("ul", {}, (run.logs || []).map((l) => h("li", { text: `${when(l.created)} · ${l.actor} · ${l.action}${l.detail ? " · " + l.detail : ""}` })))),
-    h("details", {}, h("summary", { text: "Native step checkpoints" }), pre(run.steps)));
+    runDisclosure("parameters", "Parameters", runEvidence(run.params, "Run parameters")),
+    run.effects && run.effects.length ? runDisclosure("effects", "External effects", runEvidence(run.effects, "External effects"), true) : "",
+    runDisclosure("audit", "Audit log", h("ul", {}, (run.logs || []).map((l) => h("li", { text: `${when(l.created)} · ${l.actor} · ${l.action}${l.detail ? " · " + l.detail : ""}` })))),
+    runDisclosure("checkpoints", "Native step checkpoints", runEvidence(run.steps, "Native step checkpoints")));
   watchStepPayloads(steps);
   stepsRegion.scrollLeft = stepsScroll;
   for (const [pane, top, left] of completeScroll) {
@@ -1080,7 +1100,12 @@ async function runDetail(id) {
     pane.scrollTop = top;
     pane.scrollLeft = left;
   }
-  let restoreFocus = identityFocused ? identity.querySelector("summary") : null;
+  for (const [pane, top, left] of disclosureScroll) {
+    pane.scrollTop = top;
+    pane.scrollLeft = left;
+  }
+  let restoreFocus = identityFocused ? identity.querySelector("summary") : disclosureFocus;
+  let clampedDisclosureScroll;
   if (stepFocus) {
     const group = [...steps.tBodies].find((group) => group.dataset.stepId === focusStepId);
     const control = stepControl && group?.querySelector(`[data-step-control="${stepControl}"]`);
@@ -1090,12 +1115,22 @@ async function runDetail(id) {
   if (restoreFocus) {
     restoreFocus.focus({ preventScroll: true });
     if (stepControl && restoreFocus.tagName === "PRE") restoreFocus.scrollTop = payloadScroll;
-    if (focusedTop !== null) window.scrollBy(0, restoreFocus.getBoundingClientRect().top - focusedTop);
+    if (focusedTop !== null) {
+      const shift = restoreFocus.getBoundingClientRect().top - focusedTop;
+      const target = window.scrollY + shift;
+      window.scrollBy(0, shift);
+      if (restoreFocus === disclosureFocus && target - window.scrollY > 1) clampedDisclosureScroll = window.scrollY;
+    }
   } else if (focused?.id && actions.querySelector("#" + CSS.escape(focused.id))) {
     $(focused.id).focus({ preventScroll: true });
   }
   if (F.runExtras) {
     await F.runExtras(run, body, diag, isCurrent);
+    // The shorter view can clamp scrolling until the lower run panels are mounted.
+    if (clampedDisclosureScroll !== undefined && isCurrent() &&
+        document.activeElement === disclosureFocus && window.scrollY === clampedDisclosureScroll) {
+      window.scrollBy(0, disclosureFocus.getBoundingClientRect().top - focusedTop);
+    }
     if (approvalFocus && isCurrent() && focused.isConnected && document.activeElement === document.body) {
       focused.focus({ preventScroll: true });
       window.scrollBy(0, focused.getBoundingClientRect().top - focusedTop);
