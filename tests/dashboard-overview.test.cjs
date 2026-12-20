@@ -75,7 +75,7 @@ function offlinePage() {
     by((node) => node.attributes.id === id));
   const context = vm.createContext({
     document: doc, Node: Element, URLSearchParams, location, views, $,
-    U: { parseHash: () => context.parseHash(), routeGeneration: () => vm.runInContext("routeGeneration", context) },
+    U: { scrollTable: (label, table) => table, parseHash: () => context.parseHash(), routeGeneration: () => vm.runInContext("routeGeneration", context) },
     fetch() { assert.fail("network access is unavailable"); },
     show() {}, cleanupPlugin() {}, pollTimer: null,
     setTimeout(fn, ms) { timers.set(++timerId, { fn, ms }); return timerId; },
@@ -307,6 +307,20 @@ test("a current poll failure stays silent and does not rearm", async () => {
   assert.deepEqual(f.timers(), []);
 });
 
+test("an empty upcoming work card offers a primary action to create a schedule", async () => {
+  const f = offlinePage(), opened = f.navigate("#/overview");
+  const data = sample("empty", 1, 0);
+  data.overview.upcoming = [];
+  respond(f, 0, data);
+  await opened;
+  const empty = f.$("ov-upcoming-empty");
+  assert.equal(empty.findAll(node => node.localName === "h4")[0].textContent, "No active schedules");
+  const action = empty.findAll(node => node.localName === "a")[0];
+  assert.equal(action.textContent, "Create schedule");
+  assert.equal(action.attributes.href, "#/schedules?create=1");
+  assert.match(action.className, /primary/);
+});
+
 const diagnosis = {
   status: "ok",
   summary: { ok: 1, warn: 0, fail: 0, skip: 0 },
@@ -340,5 +354,45 @@ test("a Doctor response can settle after a newer poll without a duplicate reques
   await diagnose;
   assert.ok(f.$("ov-doctor-run") === button, "keep the original Doctor button mounted");
   assert.ok(f.$("ov-doctor-table"), "the response renders in the mounted card");
+  assert.equal(f.calls.filter(call => call.method === "doctor").length, 1);
+});
+
+test("a failed Doctor refresh preserves the previous result and leaves Overview diagnostics intact", async () => {
+  const f = await mounted();
+  const button = f.$("ov-doctor-run");
+  const initial = button.onclick();
+  f.calls[2].resolve(diagnosis);
+  await initial;
+  const table = f.$("ov-doctor-table");
+  const retry = button.onclick();
+  assert.equal(button.attributes["aria-disabled"], "true");
+  assert.equal(f.$("ov-doctor-table"), table);
+  f.calls[3].reject(new Error("temporary Doctor failure"));
+  await retry;
+  const alerts = f.$("ov-doctor").findAll(node => node.attributes.role === "alert");
+  assert.equal(alerts[0].textContent, "temporary Doctor failure");
+  assert.equal(f.$("ov-doctor-table"), table);
+  assert.equal(f.diagnostic(), "");
+  assert.equal(button.attributes["aria-disabled"], "false");
+  const secondRetry = button.onclick();
+  f.calls[4].resolve(diagnosis);
+  await secondRetry;
+  assert.equal(f.$("ov-doctor").findAll(node => node.attributes.role === "alert").length, 0);
+  assert.notEqual(f.$("ov-doctor-table"), table);
+});
+
+test("a Doctor result remains available on returning to Overview without a new request", async () => {
+  const f = await mounted();
+  const button = f.$("ov-doctor-run"), pending = button.onclick();
+  await f.navigate("#/workflows");
+  f.calls[2].resolve(diagnosis);
+  await pending;
+  assert.equal(f.diagnostic(), "");
+  assert.deepEqual(f.statuses, []);
+  const reopened = f.navigate("#/overview");
+  respond(f, 3, latest);
+  await reopened;
+  assert.equal(f.$("ov-doctor-run"), button);
+  assert.ok(f.$("ov-doctor-table"));
   assert.equal(f.calls.filter(call => call.method === "doctor").length, 1);
 });

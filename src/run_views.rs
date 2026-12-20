@@ -344,14 +344,9 @@ impl Core {
             if status.is_some_and(|s| s != run_status) {
                 continue;
             }
-            let failure = self
-                .work(actor, run["work_id"].as_str().unwrap_or(""))
-                .ok()
-                .and_then(|w| workflow_steps(&w["definition"], &run))
-                .and_then(|w| w["failure"].as_object().cloned());
             let mut summary = crate::inspection::run_summary(run.clone());
-            summary["type"] = run["definition"]["type"].clone();
-            summary["failure"] = failure.map(Value::Object).unwrap_or(Value::Null);
+            summary["type"] = run["type"].clone();
+            summary["failure"] = run["workflow"]["failure"].clone();
             summary["actions"] = run["actions"].clone();
             runs.push(summary);
             if runs.len() as i64 == limit {
