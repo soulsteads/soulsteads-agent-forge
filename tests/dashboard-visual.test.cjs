@@ -88,7 +88,12 @@ test("dashboard asset contract preserves local styles and responsive navigation"
   assert.match(page, /<link rel="stylesheet" href="\/assets\/forge-base\.css">/);
   assert.match(page, /<link rel="stylesheet" href="\/assets\/forge-ui\.css">/);
   const helpLink = 'href="https://github.com/soulsteads/soulsteads-agent-forge#quick-start"';
-  assert.doesNotMatch(page.replace(helpLink, ""), /https?:\/\//);
+  const docsLink = 'href="https://github.com/soulsteads/soulsteads-agent-forge/blob/main/docs/guide.md"';
+  assert.doesNotMatch(page.replace(helpLink, "").replace(docsLink, ""), /https?:\/\//);
+  const navigation = /<nav id="forge-navigation"[^>]*>([\s\S]*?)<\/nav>/.exec(page)[1];
+  assert.ok(navigation.includes(
+    `${docsLink} target="_blank" rel="noopener noreferrer" aria-label="Documentation (opens in a new tab)"`,
+  ));
   assert.match(ui, /\.app-sidebar\s*\{[\s\S]*?background:\s*#14213a/);
   assert.match(ui, /\.connection-bar\s*\{[\s\S]*?border-radius:\s*16px/);
 });
