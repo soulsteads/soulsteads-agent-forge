@@ -71,13 +71,6 @@ jobs:
           test "$(dpkg --print-architecture)" = "$DEB_ARCH"
           python3 -B tests/test_debian_package.py
           printf 'FORGE_PG_BIN=%s\n' /usr/lib/postgresql/16/bin >> "$GITHUB_ENV"
-      - name: Prepare native macOS PostgreSQL
-        if: runner.os == 'macOS'
-        run: |
-          if ! brew list --versions postgresql@16 >/dev/null; then
-            brew install postgresql@16
-          fi
-          printf 'FORGE_PG_BIN=%s/bin\n' "$(brew --prefix postgresql@16)" >> "$GITHUB_ENV"
       - name: Install pinned native Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET"
       - name: Cache compiled package dependencies
@@ -91,6 +84,55 @@ jobs:
           cache-bin: 'false'
           cache-workspace-crates: 'false'
           save-if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+      - name: Verify macOS containment and interrupted-run recovery
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          export TMPDIR
+          TMPDIR=$(cd "$RUNNER_TEMP" && pwd -P)
+          export FORGE_TEST_PYTHON
+          FORGE_TEST_PYTHON=$(command -v python3)
+          "$FORGE_TEST_PYTHON" -c 'import tomllib'
+          tests=(
+            harness_tests::acp_run_interrupted_by_forge_loss_is_recovery_required_and_never_blindly_replayed
+            harness_tests::orphaned_attempt_is_terminated_on_restart_and_pid_reuse_is_not_touched
+            harness_tests::timeout_kills_setsid_descendants
+            backup::tests::copy_tree_refuses_directory_replaced_with_symlink_after_metadata
+          )
+          for test in "${tests[@]}"; do
+            cargo test --release --locked --target "$TARGET" --lib "$test" -- --exact |
+              tee "$RUNNER_TEMP/forge-containment-test.log"
+            grep -Fx "test $test ... ok" "$RUNNER_TEMP/forge-containment-test.log"
+          done
+      - name: Prepare native Apple Silicon PostgreSQL
+        if: matrix.platform == 'macos-arm64'
+        run: |
+          if ! brew list --versions postgresql@16 >/dev/null; then
+            brew install postgresql@16
+          fi
+          printf 'FORGE_PG_BIN=%s/bin\n' "$(brew --prefix postgresql@16)" >> "$GITHUB_ENV"
+      - name: Prepare private PostgreSQL 16 on Intel macOS
+        if: matrix.platform == 'macos-x86_64'
+        run: |
+          set -euo pipefail
+          # Current Homebrew PostgreSQL and its dependencies have no Intel bottle.
+          # Build only the disposable smoke server from a pinned upstream release.
+          version=16.16
+          scratch=$(mktemp -d "$RUNNER_TEMP/forge-pg-source.XXXXXXXX")
+          cd "$scratch"
+          archive="postgresql-$version.tar.bz2"
+          curl --fail --silent --show-error --location --retry 2 --max-time 90 \
+            "https://ftp.postgresql.org/pub/source/v$version/$archive" --output "$archive"
+          printf '%s  %s\n' '9d5cd8633043b75740d5d59749c6b7365e6aeb53c47098b1a5e80bb18f87881a' "$archive" |
+            shasum -a 256 -c -
+          tar -xjf "$archive"
+          cd "postgresql-$version"
+          prefix="$RUNNER_TEMP/forge-postgresql16"
+          ./configure --prefix="$prefix" --without-icu --without-readline --without-zlib
+          make -j 2
+          make install
+          "$prefix/bin/postgres" --version
+          printf 'FORGE_PG_BIN=%s/bin\n' "$prefix" >> "$GITHUB_ENV"
       - name: Package and exercise the native archive
         run: |
           set -euo pipefail
