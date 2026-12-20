@@ -11,7 +11,7 @@ function section(start, end) {
   return asset.slice(from, to);
 }
 class Element {
-  constructor(tag) { this.tag = tag; this.children = []; this.textContent = ""; this.listeners = {}; this.attrs = {}; this.value = ""; }
+  constructor(tag) { this.tag = tag; this.children = []; this.textContent = ""; this.listeners = {}; this.attrs = {}; this.value = ""; this.classList = { add() {}, remove() {} }; }
   setAttribute(name, value) { this.attrs[name] = value; if (name === "value") this.value = String(value); if (name === "disabled") this.disabled = true; }
   getAttribute(name) { return this.attrs[name] ?? null; }
   removeAttribute(name) { delete this.attrs[name]; }
@@ -71,6 +71,77 @@ function page(query = "", read, openingSnapshot = { version: "opening" }) {
     byId: (id) => walk(body).find((el) => el.attrs.id === id),
     error: () => diag.children[0]?.textContent || "", renderSteps: (run, previous) => context.runStepsTable(run, previous) };
 }
+function builderFixture() {
+  const calls = [];
+  const route = { view: "workflows", query: new URLSearchParams("mode=new") };
+  const context = vm.createContext({
+    Node: Element,
+    document: {
+      createElement: (tag) => new Element(tag),
+      createTextNode: (text) => Object.assign(new Element("text"), { textContent: text }),
+    },
+    window: { addEventListener() {}, removeEventListener() {} },
+    parseHash: () => route,
+    snapshot: { types: { echo: {} }, work: [] },
+    pluginDraft: null,
+    F: {
+      parseJson: JSON.parse,
+      call(method, { definition }) {
+        assert.equal(method, "validate");
+        return new Promise((resolve, reject) => calls.push({ definition, resolve, reject }));
+      },
+    },
+  });
+  vm.runInContext(
+    section("function h(", "const when =") + section("function alertBox(", "function go(") +
+    "let workflowDraft = null;" +
+    section("const EXAMPLE =", "async function workflowDetail(") +
+    "\nworkflowDraft = builder();",
+    context,
+  );
+  const body = vm.runInContext("workflowDraft", context);
+  return {
+    calls,
+    edit(text) {
+      const input = walk(body).find((element) => element.className === "step-input");
+      input.value = text;
+      input.listeners.input();
+    },
+    validate: () => body.querySelector("#wf-validate").listeners.click(),
+    result: () => body.querySelector("#wf-diag").children[0]?.textContent || "",
+  };
+}
+
+test("editing the workflow clears validation, even while a request is in flight", async () => {
+  const f = builderFixture();
+  const check = f.validate();
+  f.calls[0].resolve({ steps: [{}] }); await check;
+  assert.match(f.result(), /^Valid:/);
+  f.edit('{"text":');
+  assert.equal(f.result(), "");
+  f.edit('{"text":"second draft"}');
+  const stale = f.validate();
+  f.edit('{"text":"third draft"}');
+  const latest = f.validate();
+  assert.equal(f.calls[2].definition.input.steps[0].action.input.text, "third draft");
+  f.calls[2].resolve({ steps: [{}, {}] }); await latest;
+  f.calls[1].resolve({ steps: [{}] }); await stale;
+  assert.match(f.result(), /^Valid: 2 /);
+  assert.equal(f.calls.length, 3);
+});
+
+test("a stale validation failure cannot replace the current draft diagnostic", async () => {
+  const f = builderFixture();
+  const stale = f.validate();
+  f.edit('{"text":');
+  await f.validate();
+  const invalid = f.result();
+  assert.match(invalid, /^Check input for step step1\./);
+  assert.equal(f.calls.length, 1, "invalid draft must stay local");
+  f.calls[0].reject(new Error("Old server validation failed")); await stale;
+  assert.equal(f.result(), invalid);
+});
+
 const reply = (call, version) => call.resolve({ version, work: [{ id: version, definition: { type: "workflow" } }], types: {} });
 
 const runReceipt = (id, status) => ({ run_id: id, work_id: "fixture", type: "echo",
