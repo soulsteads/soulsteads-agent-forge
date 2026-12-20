@@ -52,7 +52,7 @@ function page(query = "", read, openingSnapshot = { version: "opening" }) {
     document: { createElement: (tag) => new Element(tag), createTextNode: (text) => Object.assign(new Element("text"), { textContent: text }) },
     $: (id) => id.endsWith("-body") ? body : ["sc-create", "run-head"].includes(id) ? body.querySelector("#" + id) : diag,
     parseHash: () => route,
-    when: String, newKey: () => "test-key", runTable: () => new Element("run-table"), iso: String,
+    when: String, newKey: () => "test-key", runTable: runs => Object.assign(new Element("run-table"), { value: runs.map(row => row.run_id).join(",") }), iso: String,
     builder: () => Object.assign(new Element("builder"), { value: "new draft", attrs: { id: "wf-create" } }),
     go() {}, guarded: (_diag, fn) => fn(),
     F: { parseJson: JSON.parse, connected: () => true, status: (message) => statuses.push(message), call: read || ((method) => {
@@ -66,7 +66,7 @@ function page(query = "", read, openingSnapshot = { version: "opening" }) {
   return { body, diag, calls, statuses, polls, route, dispatch: () => context.route(), load: () => context.workflowList(), snapshot: () => context.snapshot,
     detail: (id) => { route.id = id; return context.workflowDetail(id); },
     run: (id) => { route.view = "runs"; route.id = id; return context.runDetail(id); },
-    history: () => context.runList(route.query),
+    history: () => { route.view = "runs"; return context.runList(route.query); },
     schedules: () => { route.view = "schedules"; return context.scheduleList(route.query); },
     byId: (id) => walk(body).find((el) => el.attrs.id === id),
     error: () => diag.children[0]?.textContent || "", renderSteps: (run, previous) => context.runStepsTable(run, previous) };
@@ -401,6 +401,45 @@ test("run history keeps an exact workflow filter outside the snapshot", async ()
   await f.history();
   assert.ok(walk(f.body).some(el => el.tag === "option" && el.attrs.value === "newly-registered"));
   assert.deepEqual(requests, [{ method: "runs", params: { work_id: "newly-registered", limit: 25 } }]);
+});
+
+test("rapid pagination appends one page per logical cursor", async () => {
+  const pending = [];
+  const f = page("limit=1", (method, params) => {
+    assert.equal(method, "runs");
+    if (!params.before) return Promise.resolve({ runs: [{ run_id: "newest" }], next_before: "older", scanned: 1 });
+    return new Promise(resolve => pending.push({ params, resolve }));
+  }, { work: [] });
+  await f.history();
+  const button = f.byId("runs-more");
+  const first = button.listeners.click(), second = button.listeners.click();
+  const pageData = { runs: [{ run_id: "newest" }, { run_id: "second" }], next_before: "later", scanned: 2 };
+  for (const request of pending) request.resolve(pageData);
+  await Promise.all([first, second]);
+  assert.equal(pending.length, 1, "One request even if the control is activated twice");
+  assert.equal(pending[0].params.before, "older");
+  assert.deepEqual(walk(f.byId("runs-results")).filter(el => el.tag === "run-table").map(el => el.value),
+    ["newest,second"]);
+  assert.equal(f.byId("runs-more"), button, "Retain the control that holds keyboard focus");
+});
+
+test("a failed older-page read can retry the same cursor", async () => {
+  const cursors = [];
+  const f = page("limit=1", async (method, params) => {
+    assert.equal(method, "runs");
+    if (!params.before) return { runs: [{ run_id: "newest" }], next_before: "older", scanned: 1 };
+    cursors.push(params.before);
+    if (cursors.length === 1) throw new Error("temporary queue delay");
+    return { runs: [{ run_id: "second" }], next_before: "older", scanned: 1 };
+  }, { work: [] });
+  await f.history();
+  const button = f.byId("runs-more");
+  await button.listeners.click();
+  assert.equal(f.error(), "temporary queue delay");
+  assert.equal(button.attrs["aria-disabled"], "false");
+  await button.listeners.click();
+  assert.deepEqual(cursors, ["older", "older"]);
+  assert.equal(button.hidden, true, "A repeated successful cursor cannot keep requesting the same page");
 });
 
 test("schedule creation resolves and submits the exact enabled workflow outside the snapshot", async () => {
