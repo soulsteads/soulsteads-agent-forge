@@ -48,7 +48,7 @@ enum Command {
         #[command(subcommand)]
         command: Definitions,
     },
-    /// Preview or install a Linux systemd user or system service.
+    /// Preview or manage a local service (systemd on Linux or launchd on macOS).
     Service {
         #[command(subcommand)]
         command: Service,
@@ -97,6 +97,9 @@ enum Command {
         /// Port. Default: FORGE_PORT, then config.json `server.port`.
         #[arg(long)]
         port: Option<u16>,
+        /// Read the database URL variable from a private literal KEY=value file.
+        #[arg(long)]
+        env_file: Option<PathBuf>,
     },
     Mcp,
     Snapshot,
@@ -342,7 +345,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             } else {
                 let policy = agent_forge::core::load_policy(&home)?;
                 let resolved = Settings::resolve(home, &policy, &overrides, env)?;
-                agent_forge::service_unit::run(
+                agent_forge::service_unit::run_local(
                     action,
                     &resolved,
                     &policy,
@@ -351,7 +354,6 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                         env_file: env_file.as_deref(),
                         start,
                     },
-                    agent_forge::settings::systemd_user_dir(env)?,
                 )
                 .await?
             };
@@ -371,14 +373,34 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             println!("Forge home initialized; keep config.json private");
             Ok(())
         }
-        Command::Serve { host, port } => {
+        Command::Serve {
+            host,
+            port,
+            env_file,
+        } => {
             let policy = agent_forge::core::load_policy(&home)?;
             let overrides = Overrides {
                 host,
                 port,
                 ..overrides
             };
-            let settings = Settings::resolve(home, &policy, &overrides, env)?;
+            let name = policy
+                .database
+                .url_env
+                .as_deref()
+                .unwrap_or(settings::ENV_DATABASE_URL);
+            let file_url = env_file
+                .as_deref()
+                .map(|path| agent_forge::service_unit::read_database_env(path, name))
+                .transpose()?;
+            let service_env = |key: &str| {
+                if key == name && file_url.is_some() {
+                    file_url.clone()
+                } else {
+                    env(key)
+                }
+            };
+            let settings = Settings::resolve(home, &policy, &overrides, &service_env)?;
             agent_forge::server::serve(settings, policy).await
         }
         Command::Backup { destination } => {
