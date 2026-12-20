@@ -459,7 +459,9 @@ impl Core {
         let mut ctx = old_ctx.clone();
         if let Some(params) = &edit.params {
             if let Some(value) = params {
-                let definition = self.admitted(actor, &ctx.work_id)?;
+                let active = edit.enabled.unwrap_or(native.status().as_str() == "ACTIVE");
+                let definition =
+                    self.schedule_definition_for_status(actor, &ctx.work_id, !active)?;
                 self.validate_definition(actor, &definition, "execute")?;
                 crate::flow_core::check_schedule_params_kind(&definition, value)?;
                 self.params_reference(actor, value)?;
