@@ -30,6 +30,14 @@ Use [Agent Workboard](https://github.com/soulsteads/soulsteads-agent-workboard) 
 - **Inspect the outcome.** Follow a schedule occurrence to its run, read step output, and see where a failure or uncertain effect needs attention.
 - **Operate from the interface you prefer.** Use the local web dashboard or CLI, or integrate through the authenticated HTTP API, stdio MCP, or optional Streamable HTTP MCP. They use the same actor permissions.
 
+### See it in action
+
+**Get a release-readiness report every morning.** In the included demo, one step collects a sample input and the next turns it into a report. Schedule it once, then open a run to see the report and the steps behind it. This is a sample checklist, not a real release gate.
+
+**Review a Rust patch without asking an agent to do the same setup each time.** The [Rust PR review example](examples/rust-pr-review/README.md) uses a configured agent and checks that its findings cite changed lines. Keep the review output with the run so a person can decide which findings to act on.
+
+**Find out what stopped instead of starting over blindly.** If a job is interrupted, look at the completed steps first. If it may have changed something in an outside service, check that service before retrying. Forge can show you where the result became uncertain; it cannot undo the change.
+
 **Early preview.** Forge targets Linux, requires PostgreSQL, and listens on loopback only. The example below needs no model, provider key, harness, or plugin.
 
 [![Agent Forge Workflows view showing the two release-readiness steps, a daily schedule, and a successful run](docs/images/forge-dashboard.png)](docs/images/forge-dashboard.png)
@@ -65,8 +73,8 @@ On Linux, start with a disposable PostgreSQL database and run:
 | Connect an agent harness or extend Forge | [Harnesses](docs/harness.md) · [Plugins](docs/plugins.md) · [Agent operating skill](skills/forge-operations/SKILL.md) |
 | Check requirements, validate a build, or export source | [Requirements and verification](docs/support.md) · [Source snapshots](docs/source-release.md) |
 
-<a name="debian-package"></a>
-[Debian build and package details](docs/first-workflow.md#debian-package)
+<a name="debian-package"></a><a name="release-packages"></a>
+[Download a release](https://github.com/soulsteads/soulsteads-agent-forge/releases/latest) · [Native archives and Debian packages](docs/first-workflow.md#release-packages) · [Contributing](CONTRIBUTING.md)
 
 ## License
 

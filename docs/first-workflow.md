@@ -99,22 +99,35 @@ The history can be empty until the first due time. After that, follow the occurr
 - **Permissions and extensions:** The dashboard, CLI, API, and MCP use the same actor policy. Models, native agent harnesses, and executable plugins are optional and must be configured explicitly. Only install plugins you trust: they run with the service user's permissions.
 - **Recovery:** A checkpoint is not proof that an external action happened exactly once. If a run stops with an uncertain effect, verify what happened at the provider before reconciling it. Forge cannot undo an external action.
 
-## Debian package
+<a name="debian-package"></a>
 
-Build a native amd64 or arm64 `.deb` from a Git checkout on Debian 13 or Ubuntu 24.04. Install
-`build-essential`, `binutils`, `pkg-config`, `cmake`, `libssl-dev`, `dpkg`,
-`python3` (3.11 or newer), and Rust 1.100.0 via `rustup`.
+## Release packages
+
+[Download a stable release](https://github.com/soulsteads/soulsteads-agent-forge/releases/latest)
+for your platform. Linux and macOS archives contain the portable CLI. Native
+Debian packages are available for amd64 and arm64 Linux. Verify the package
+against the same release's `SHA256SUMS` before extraction or installation.
+Run `soulsteads-forge --version` after installation.
+
+The [Linux Bash quickstart](#quick-start) defaults to the verified v0.3.0
+Linux x86_64 build. Set `FORGE_BINARY` to use a separately verified CLI.
+The quickstart requires an existing empty PostgreSQL database. The Mac archive
+contains the CLI and requires a separate PostgreSQL instance. It has no
+Developer ID signature or notarization.
+
+Use the shared [Soulsteads Homebrew guide](https://github.com/soulsteads/soulsteads/blob/main/docs/HOMEBREW.md)
+for available checksum-pinned formulas. Use an archive until a Forge formula
+for your host is listed there. CLI installation leaves service and database
+setup to the operator.
+
+Build a native amd64 or arm64 `.deb` from a checkout on Debian 13 or Ubuntu 24.04.
+Install `build-essential`, `binutils`, `pkg-config`, `cmake`, `libssl-dev`,
+`dpkg`, Python 3.11 or newer, and Rust 1.100.0, then run:
 
 ```sh
 scripts/build-deb.sh dist/debian
 ```
 
-The package installs `soulsteads-forge` under `/usr/bin` and preserves the release
-license and dependency notices. Install it with `sudo apt install ./dist/debian/*.deb`
-from the checkout. Installation does not create or start a service. A build
-reflects the build host’s library ABI; use one of the stated distributions for
-portable artifacts. The release workflow builds native packages on amd64 and
-arm64 runners. On pull requests and manual runs, each runner retains its `.deb`
-and `.tar.gz` as CI artifacts. A tagged GitHub Release includes both Debian
-packages, the `linux-x86_64` and `linux-aarch64` tarballs, and one `SHA256SUMS`
-file covering all four downloads.
+The Debian package installs `soulsteads-forge` in `/usr/bin` and includes the
+license and dependency notices. Install it with `sudo apt install ./dist/debian/*.deb`.
+It does not create or start a service.
