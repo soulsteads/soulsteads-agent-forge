@@ -114,6 +114,10 @@ soulsteads-forge workflows run release-readiness --key first-report --wait
 
 A successful run returns `Observed: example checklist ready`. Open **Runs** in the dashboard, or run `soulsteads-forge runs show RUN_ID` with the ID returned by the CLI. If you lose the submission response, repeat the same command with the same request key and parameters instead of using a new key.
 
+[![Agent Forge desktop run details: two completed steps and the final report](docs/images/forge-run-steps.png)](docs/images/forge-run-steps.png)
+
+*In the Runs view, you can see what each step returned and the final report from the same successful run.*
+
 See [runnable examples](examples/README.md) for more, including a [Rust PR reviewer](examples/rust-pr-review/README.md) with structured findings and a changed-line citation check.
 
 #### 3. Put it on a schedule
