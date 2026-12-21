@@ -909,19 +909,30 @@ async fn cancellation_fence_terminates_the_tree_including_setsid_descendants() {
             let a = a.clone();
             tokio::spawn(async move { core.flow_effect(&e, "root/step:h", &a).await })
         };
-        tokio::time::sleep(std::time::Duration::from_millis(900)).await;
-        let pids = read_pids(home.path());
+        let pids = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let pids = read_pids(home.path());
+                if pids.len() == 3 || runner.is_finished() {
+                    break pids;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| read_pids(home.path()));
+        let running_before_cancel = pids.iter().all(|p| alive(*p));
+        // Fence and join the workload even if it did not become ready.
+        core.fence_flow(&e).unwrap();
+        assert!(runner.await.unwrap().is_err());
         assert_eq!(
             pids.len(),
             3,
             "{mode}: setsid and double-fork descendants must exist"
         );
         assert!(
-            pids.iter().all(|p| alive(*p)),
+            running_before_cancel,
             "{mode}: descendants running before cancel"
         );
-        core.fence_flow(&e).unwrap();
-        assert!(runner.await.unwrap().is_err());
         let effects = core.flow_effect_observations(&e).unwrap();
         assert_eq!(
             effects[0]["harness_attempt"]["state"], "cancelled",
