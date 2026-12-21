@@ -1,5 +1,9 @@
 name: Locked build and installed PostgreSQL smoke
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -42,8 +46,25 @@ jobs:
       - name: Public system dependencies and Rust
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config curl python3 nodejs
+          sudo apt-get install -y build-essential pkg-config curl python3 nodejs postgresql-client
           rustup toolchain install 1.100.0 --profile minimal --component rustfmt --component clippy
+      - name: Locate the existing Cargo target directory
+        id: cargo-target
+        run: |
+          target=$(realpath -m --relative-to "$GITHUB_WORKSPACE" "$CARGO_TARGET_DIR")
+          printf 'directory=%s\n' "$target" >> "$GITHUB_OUTPUT"
+      - name: Cache compiled Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        continue-on-error: true
+        env:
+          RUSTUP_TOOLCHAIN: '1.100.0'
+        with:
+          prefix-key: forge-installed-ci-v1
+          env-vars: CARGO CC CFLAGS CXX CMAKE RUST ImageOS
+          cache-bin: 'false'
+          cache-workspace-crates: 'false'
+          workspaces: . -> ${{ steps.cargo-target.outputs.directory }}
+          save-if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
       - name: Locked static checks
         run: |
           cargo +1.100.0 fmt --all -- --check
@@ -108,6 +129,13 @@ jobs:
           FORGE_DATABASE_URL="$(printf '%s://%s:%s@%s:%s/%s' postgresql forge "$SMOKE_DB_FIXTURE_PASSWORD" 127.0.0.1 5432 forge_ci)"
           export FORGE_DATABASE_URL
           python3 scripts/smoke_installed.py
+      - name: Refuse quickstart on nonempty PostgreSQL catalogs
+        env:
+          SMOKE_DB_FIXTURE_PASSWORD: fixture-only
+        run: |
+          export FORGE_QUICKSTART_TEST_POSTGRES_ADMIN_URL
+          FORGE_QUICKSTART_TEST_POSTGRES_ADMIN_URL="$(printf '%s://%s:%s@%s:%s/%s' postgresql forge "$SMOKE_DB_FIXTURE_PASSWORD" 127.0.0.1 5432 postgres)"
+          python3 scripts/smoke_quickstart_guard.py
       - name: Installed browser operator journeys
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}

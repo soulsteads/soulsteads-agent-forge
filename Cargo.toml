@@ -1,6 +1,6 @@
 [package]
 name = "soulsteads-agent-forge"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.97"
 license = "Apache-2.0"
@@ -8,7 +8,7 @@ description = "Standalone native Rust DBOS execution with dashboard and authenti
 include = [
     "src/*.rs", "src/dbos/*.rs", "src/dbos/*.sql",
     "assets/*.html", "assets/*.js", "assets/*.css", "assets/favicon.svg", "skills/*/SKILL.md", "docs/**",
-    "examples/README.md",
+    "install.sh", "examples/README.md",
     "examples/release-readiness/import.json",
     "examples/release-readiness-report/README.md",
     "examples/release-readiness-report/collector.py",
@@ -36,6 +36,7 @@ chrono = { version = "=0.4.45", features = ["serde"] }
 croner = { version = "=4.0.3", default-features = false, features = ["jiff"] }
 jiff = "=0.2.43"
 rusqlite = { version = "=0.30.0", features = ["bundled", "backup"] }
+sqlx = { version = "=0.9.0", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 thiserror = "2"

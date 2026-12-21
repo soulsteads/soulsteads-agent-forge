@@ -22,11 +22,13 @@ GITLINK = re.compile(r'^(?:(?:new file|deleted file|old|new) mode|index [0-9a-f]
 
 def git(repo, *args, cap=MAX_DIFF):
     # Ignore redirects/overrides from an enclosing Git invocation and never
-    # fetch missing objects from a partial clone. Use a trusted local clone.
+    # fetch missing objects from a partial clone. The environment switch also
+    # works with Git releases that predate the equivalent global option.
     env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
-    env.update(GIT_ATTR_NOSYSTEM='1', GIT_NO_REPLACE_OBJECTS='1', LC_ALL='C')
+    env.update(GIT_ATTR_NOSYSTEM='1', GIT_NO_REPLACE_OBJECTS='1',
+               GIT_NO_LAZY_FETCH='1', GIT_ALLOW_PROTOCOL='', LC_ALL='C')
     deadline = time.monotonic() + 20
-    with subprocess.Popen(['git', '--no-lazy-fetch', '-C', str(repo), *args], env=env, stdin=subprocess.DEVNULL,
+    with subprocess.Popen(['git', '-C', str(repo), *args], env=env, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
         assert child.stdout is not None  # stdout=PIPE above
         try:
@@ -125,7 +127,7 @@ def prepare(args):
     try:
         git(args.repo, '--attr-source=HEAD', '--version', cap=128)
     except ValueError as error:
-        raise ValueError('Git must support --no-lazy-fetch and --attr-source') from error
+        raise ValueError('Git must support --attr-source') from error
     for rev in (args.base, args.head):
         if not SHA.fullmatch(rev) or git(args.repo, 'rev-parse', '--verify', rev + '^{commit}', cap=128).strip() != rev:
             raise ValueError('base and head must each be the full commit ID of a local Git commit')
@@ -151,13 +153,51 @@ def read_json(path, limit):
     return json.loads(data)
 
 
+def canonical_json(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
+
+
 def verify(args):
     params = read_json(args.params, MAX_PARAMS)
     run = read_json(args.run, 2 * 1024 * 1024)
     if run['status'] != 'SUCCESS' or run['type'] != 'workflow':
         raise ValueError('expected a successful workflow inspection')
+    if 'work_id' not in run or 'params' not in run:
+        raise ValueError(
+            'missing run evidence (work_id or params); obtain the original run with '
+            'soulsteads-forge runs show RUN_ID --json'
+        )
+    if run['work_id'] != 'rust-pr-review':
+        raise ValueError('run does not belong to the rust-pr-review workflow')
+    # Prepared packets contain exactly strings, nested objects, and one bounded integer.
+    # For this domain compact sorted UTF-8 JSON matches Forge's canonical encoding.
+    if not isinstance(params, dict) or params.keys() != {'diff', 'review_diff', 'source'}:
+        raise ValueError('expected the complete prepared review packet')
+    source = params['source']
+    source_strings = {'project', 'base', 'head', 'merge_base', 'diff_sha256'}
+    if (not isinstance(source, dict) or source.keys() != source_strings | {'pr'}
+            or type(source['pr']) is not int or not 0 < source['pr'] < 2**53
+            or any(not isinstance(source[key], str) for key in source_strings)
+            or any(not isinstance(params[key], str) for key in ('diff', 'review_diff'))):
+        raise ValueError('prepared packet contains invalid parameter types')
+    canonical = canonical_json(params)
+    recorded = run['params']
+    is_preview = (isinstance(recorded, dict) and recorded.keys() == {'summary', 'bytes', 'preview'}
+                  and recorded['summary'] is True and type(recorded['bytes']) is int
+                  and recorded['bytes'] > 2048 and isinstance(recorded['preview'], str))
+    if is_preview:
+        if 'params_sha256' not in run:
+            raise ValueError(
+                'summarized parameters lack a verified digest; read the original run from the owning '
+                'Forge with soulsteads-forge runs show RUN_ID --json and leave it unchecked if still absent'
+            )
+        matches = recorded['bytes'] == len(canonical.encode('utf-8'))
+    else:
+        matches = isinstance(recorded, dict) and canonical_json(recorded) == canonical
+    if not matches or ('params_sha256' in run and run['params_sha256'] != digest(canonical)):
+        raise ValueError('native run parameters do not match the prepared packet')
     result = run['output']['output']
-    if result['source'] != params['source'] or digest(params['diff']) != params['source']['diff_sha256']:
+    if canonical_json(result['source']) != canonical_json(source) or digest(params['diff']) != source['diff_sha256']:
         raise ValueError('run source does not match the prepared evidence')
     rendered, changed = render_evidence(params['diff'])
     if rendered != params['review_diff']:
@@ -171,8 +211,17 @@ def verify(args):
         anchor = (finding['side'], finding['path'], line)
         if type(line) is not int or anchor not in changed or not quote.strip() or quote not in changed[anchor]:
             raise ValueError('finding must quote an exact changed line on its declared side')
-    return {'run_id': run['run_id'], 'checked_findings': len(findings), 'source': result['source'],
-            'review': result['review'], 'verification': 'changed-line citations only; not an approval'}
+    return {
+        'run_id': run['run_id'],
+        'checked_findings': len(findings),
+        'source': result['source'],
+        'review': result['review'],
+        'verification': (
+            'Recorded workflow and parameters checked. '
+            'Prepared patch digest and changed-line citations checked. '
+            'The summary, diagnoses, priorities, and recommendations are unverified model assessments.'
+        ),
+    }
 
 
 def main():
@@ -184,7 +233,7 @@ def main():
     prep.add_argument('--pr', type=int, required=True)
     prep.add_argument('--base', required=True)
     prep.add_argument('--head', required=True)
-    check = commands.add_parser('verify', help='check finding anchors against the submitted patch')
+    check = commands.add_parser('verify', help='check the original run and its changed-line citations')
     check.add_argument('params', type=Path)
     check.add_argument('run', type=Path)
     args = cli.parse_args()

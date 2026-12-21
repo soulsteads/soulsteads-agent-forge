@@ -1,5 +1,7 @@
 # Runnable workflow examples
 
+**[Agent Forge](../README.md)**  /  [All guides](../docs/guide.md)
+
 Each `import.json` is an Agent Forge `forge-definitions/v1` bundle. Use a running Forge instance and an actor that can read, register and execute the listed work types. Start with [the quick start](../README.md#quick-start) if you do not have a Forge home yet.
 
 - **[Release readiness](release-readiness/import.json):** a two-step, no-model example. The second step consumes the first step's output and publishes a named result. It checks the workflow wiring, not whether a real release is ready.

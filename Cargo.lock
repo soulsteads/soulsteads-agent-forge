@@ -2672,7 +2672,7 @@ dependencies = [
 
 [[package]]
 name = "soulsteads-agent-forge"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
@@ -2692,6 +2692,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.8",
+ "sqlx",
  "tempfile",
  "thiserror",
  "tokio",

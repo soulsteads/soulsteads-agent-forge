@@ -11,7 +11,8 @@ use std::{net::IpAddr, path::PathBuf};
 #[command(
     name = "soulsteads-forge",
     version,
-    about = "Native Rust DBOS work execution"
+    about = "Run and inspect repeatable agent workflows on your own machine.",
+    after_help = "Guides: https://github.com/soulsteads/soulsteads-agent-forge/blob/main/docs/guide.md"
 )]
 struct Cli {
     /// Forge home. Default: FORGE_HOME, then $XDG_DATA_HOME/forge, then ~/.local/share/forge.
@@ -145,6 +146,10 @@ async fn main() -> std::process::ExitCode {
         Err(error) => {
             if let Some(status) = error.downcast_ref::<agent_forge::client::ExitStatus>() {
                 return std::process::ExitCode::from(status.0);
+            }
+            if let Some(refusal) = error.downcast_ref::<agent_forge::backup::RestoreRefusal>() {
+                eprintln!("{refusal}");
+                return std::process::ExitCode::FAILURE;
             }
             let denied = error
                 .downcast_ref::<agent_forge::core::Denied>()

@@ -23,6 +23,18 @@ use tokio::process::Command;
 
 const INCOMPLETE: &str = settings::RESTORE_MARKER;
 
+/// Known preflight refusals safe to report to an operator without exposing
+/// archive names, database identifiers, connection details, or error sources.
+#[derive(Debug, thiserror::Error)]
+pub enum RestoreRefusal {
+    #[error("Cannot restore an incomplete backup; select a completed backup.")]
+    IncompleteBackup,
+    #[error("Backup digest inventory mismatch; select an intact backup.")]
+    DigestMismatch,
+    #[error("Restore requires an empty target PostgreSQL database; select a fresh database.")]
+    NonemptyDestination,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
@@ -170,6 +182,58 @@ fn copy_tree(source: &Path, destination: &Path, root: &Path, layout: &Layout) ->
     copy_tree_fd(&directory, destination, source.strip_prefix(root)?, layout)
 }
 
+#[cfg(target_os = "linux")]
+fn directory_names(source: &File) -> std::io::Result<Vec<std::ffi::OsString>> {
+    fs::read_dir(format!("/proc/self/fd/{}", source.as_raw_fd()))?
+        .map(|entry| entry.map(|entry| entry.file_name()))
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn directory_names(source: &File) -> std::io::Result<Vec<std::ffi::OsString>> {
+    use std::{
+        ffi::{CStr, OsString},
+        io,
+        os::{fd::IntoRawFd, unix::ffi::OsStringExt},
+    };
+
+    let reopened = safety::open_at(
+        source,
+        ".".as_ref(),
+        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+    )?;
+    let directory = unsafe { libc::fdopendir(reopened.as_raw_fd()) };
+    if directory.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // fdopendir owns the descriptor after a successful call.
+    let _ = reopened.into_raw_fd();
+    struct Directory(*mut libc::DIR);
+    impl Drop for Directory {
+        fn drop(&mut self) {
+            unsafe { libc::closedir(self.0) };
+        }
+    }
+    let directory = Directory(directory);
+    let mut names = Vec::new();
+    loop {
+        let errno = unsafe { libc::__error() };
+        unsafe { *errno = 0 };
+        let entry = unsafe { libc::readdir(directory.0) };
+        if entry.is_null() {
+            return if unsafe { *errno } == 0 {
+                Ok(names)
+            } else {
+                Err(io::Error::last_os_error())
+            };
+        }
+        let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
+        if !matches!(name, b"." | b"..") {
+            names.push(OsString::from_vec(name.to_vec()));
+        }
+    }
+}
+
 /// Copy through retained source directory descriptors. Every source child is
 /// classified and rebound by name around its open/read so a replacement cannot
 /// redirect recursion through a workspace-controlled symlink.
@@ -178,8 +242,7 @@ fn copy_tree_fd(source: &File, destination: &Path, relative: &Path, layout: &Lay
     if !lenient {
         private_directory_fd(source)?;
     }
-    for entry in fs::read_dir(format!("/proc/self/fd/{}", source.as_raw_fd()))? {
-        let name = entry?.file_name();
+    for name in directory_names(source)? {
         let child_relative = relative.join(&name);
         if child_relative == layout.owner_lock
             || layout.cache.as_deref() == Some(&child_relative)
@@ -709,16 +772,17 @@ pub async fn restore(
         !parent.canonicalize()?.starts_with(source.canonicalize()?),
         "Restore destination must be outside its backup archive"
     );
-    ensure!(
-        !source.join("INCOMPLETE").exists(),
-        "Cannot restore an incomplete backup"
-    );
+    if source.join("INCOMPLETE").exists() {
+        return Err(RestoreRefusal::IncompleteBackup.into());
+    }
     let manifest: Manifest =
         serde_json::from_slice(&safety::read_private(&source.join("manifest.json"))?)?;
     ensure!(manifest.format_version == 1, "Unsupported backup format");
     let mut files = BTreeMap::new();
     inventory(&source, &source, &mut files)?;
-    ensure!(files == manifest.files, "Backup digest inventory mismatch");
+    if files != manifest.files {
+        return Err(RestoreRefusal::DigestMismatch.into());
+    }
     let source_home = source.join("home");
     let policy = crate::core::load_policy(&source_home)?;
     let settings = Settings::resolve(home.clone(), &policy, overrides, env)?;
@@ -755,10 +819,9 @@ pub async fn restore(
     );
     let empty = query(&database_url,"SELECT count(*) FROM pg_namespace WHERE nspname NOT IN ('public','information_schema') AND nspname !~ '^pg_'").await?;
     let public_empty = query(&database_url,"SELECT (SELECT count(*) FROM pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid WHERE n.nspname='public') + (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON p.pronamespace=n.oid WHERE n.nspname='public') + (SELECT count(*) FROM pg_type t JOIN pg_namespace n ON t.typnamespace=n.oid WHERE n.nspname='public')").await?;
-    ensure!(
-        empty == "0" && public_empty == "0",
-        "Restore requires an empty target PostgreSQL database"
-    );
+    if empty != "0" || public_empty != "0" {
+        return Err(RestoreRefusal::NonemptyDestination.into());
+    }
     // This fails on an existing destination, even an empty directory. Never
     // merge a snapshot into another identity or overwrite its lock.
     new_dir(&home)?;

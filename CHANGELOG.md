@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.0
+
+Changes since [`v0.3.0`](https://github.com/soulsteads/soulsteads-agent-forge/releases/tag/v0.3.0).
+
+### Highlights
+
+- Show workflow progress, approvals and recovery state consistently in the
+  dashboard. Retain schedule occurrence history and make operator actions
+  accessible on narrow screens.
+- Update the Forge dashboard, documentation links and keyboard navigation.
+- Build native Intel and ARM64 release archives for Linux and macOS. Keep
+  native Debian packages for both Linux architectures. Check every extracted
+  release CLI against a fresh PostgreSQL fixture.
+
+### Upgrade notes
+
+- Back up the Forge home and PostgreSQL database before replacing an installed
+  executable. Keep the existing home, service configuration and database.
+- Use the checksum manifest from the same GitHub release as the archive.
+
 ## 0.3.0
 
 Changes since [`v0.2.0`](https://github.com/soulsteads/soulsteads-agent-forge/releases/tag/v0.2.0).

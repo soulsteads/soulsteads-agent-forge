@@ -2,9 +2,13 @@ name: GitHub Release assets
 
 on:
   workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Exact current public main commit to package
+        type: string
+        required: true
   release:
     types: [published]
-  # Qualify package inputs on every PR without maintaining a path allowlist.
   pull_request:
 
 permissions:
@@ -12,170 +16,224 @@ permissions:
 
 jobs:
   build:
-    name: Build and verify release assets (${{ matrix.arch }})
+    if: github.event_name != 'release'
+    name: Forge native package (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
         include:
-          - arch: amd64
-            runner: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-    timeout-minutes: 55
+          - {platform: linux-x86_64, runner: ubuntu-24.04, kernel: Linux, machine: x86_64, target: x86_64-unknown-linux-gnu, arch: amd64}
+          - {platform: linux-aarch64, runner: ubuntu-24.04-arm, kernel: Linux, machine: aarch64, target: aarch64-unknown-linux-gnu, arch: arm64}
+          - {platform: macos-x86_64, runner: macos-15-intel, kernel: Darwin, machine: x86_64, target: x86_64-apple-darwin}
+          - {platform: macos-arm64, runner: macos-15, kernel: Darwin, machine: arm64, target: aarch64-apple-darwin}
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.0'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_PROFILE_RELEASE_STRIP: debuginfo
+      PLATFORM: ${{ matrix.platform }}
+      KERNEL: ${{ matrix.kernel }}
+      MACHINE: ${{ matrix.machine }}
+      DEB_ARCH: ${{ matrix.arch }}
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Test release asset validation offline
-        run: python3 -B -m unittest discover -s tests -p 'test_release_assets.py' -v
-      - name: Prepare Rust build environment
-        env:
-          DEB_ARCH: ${{ matrix.arch }}
-          RUST_TARGET: ${{ matrix.target }}
-        run: |
-          test "$(dpkg --print-architecture)" = "$DEB_ARCH"
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential binutils pkg-config cmake libssl-dev dpkg
-          rustup toolchain install 1.100.0 --profile minimal --target "$RUST_TARGET"
-      - name: Build and package the production executable
-        shell: bash
-        run: |
-          bundle=$(scripts/build-linux-bundle.sh "$RUNNER_TEMP")
-          bundle_name=$(basename -- "$bundle")
-          mkdir -p dist
-          tar -czf "dist/$bundle_name.tar.gz" -C "$RUNNER_TEMP" "$bundle_name"
-          printf 'BUNDLE=%s\n' "$bundle" >> "$GITHUB_ENV"
-      - name: Build and verify Debian package
-        env:
-          DEB_ARCH: ${{ matrix.arch }}
-        run: |
-          python3 -B tests/test_debian_package.py
-          deb=$(python3 -B scripts/package-deb.py "$BUNDLE" dist)
-          test "$(dpkg-deb -f "$deb" Architecture)" = "$DEB_ARCH"
-          extracted=$(mktemp -d "$RUNNER_TEMP/deb-extracted.XXXXXXXX")
-          dpkg-deb -x "$deb" "$extracted"
-          cmp -- "$extracted/usr/bin/soulsteads-forge" "$BUNDLE/soulsteads-forge"
-          "$extracted/usr/bin/soulsteads-forge" --help > /dev/null
-      - name: Generate and verify asset checksums
-        working-directory: dist
-        run: |
-          shopt -s nullglob
-          archives=(soulsteads-agent-forge-linux-*.tar.gz)
-          debs=(soulsteads-agent-forge_*.deb)
-          [[ ${#archives[@]} -eq 1 && ${#debs[@]} -eq 1 ]]
-          sha256sum -- "${archives[0]}" "${debs[0]}" > SHA256SUMS
-          sha256sum --strict --check SHA256SUMS
-      - name: Save packages for testing or release handoff
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
-          name: release-assets-${{ matrix.arch }}
-          path: |
-            dist/soulsteads-agent-forge-linux-*.tar.gz
-            dist/soulsteads-agent-forge_*.deb
-            dist/SHA256SUMS
+          python-version: '3.12'
+      - name: Verify exact checkout and native host
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD)
+          printf 'Checked out %s (tree %s) on %s %s\n' "$actual" "$(git rev-parse 'HEAD^{tree}')" "$(uname -s)" "$(uname -m)"
+          [[ "$actual" == "$GITHUB_SHA" && "$(uname -s)" == "$KERNEL" && "$(uname -m)" == "$MACHINE" ]]
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main && "$EXPECTED_SHA" == "$actual" ]]
+          fi
+      - name: Test release manifest validation
+        run: python3 -B -m unittest discover -s tests -p 'test_release_assets.py' -v
+      - name: Prepare native Linux compiler and PostgreSQL
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential binutils pkg-config cmake libssl-dev dpkg postgresql-16
+          test "$(dpkg --print-architecture)" = "$DEB_ARCH"
+          python3 -B tests/test_debian_package.py
+          printf 'FORGE_PG_BIN=%s\n' /usr/lib/postgresql/16/bin >> "$GITHUB_ENV"
+      - name: Install pinned native Rust toolchain
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET"
+      - name: Cache compiled package dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        continue-on-error: true
+        with:
+          prefix-key: forge-release-native-v2
+          key: ${{ matrix.target }}
+          env-vars: CARGO CC CFLAGS CXX CMAKE RUST ImageOS
+          workspaces: . -> target
+          cache-bin: 'false'
+          cache-workspace-crates: 'false'
+          save-if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+      - name: Verify macOS containment and interrupted-run recovery
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          export TMPDIR
+          TMPDIR=$(cd "$RUNNER_TEMP" && pwd -P)
+          export FORGE_TEST_PYTHON
+          FORGE_TEST_PYTHON=$(command -v python3)
+          "$FORGE_TEST_PYTHON" -c 'import tomllib'
+          tests=(
+            harness_tests::acp_run_interrupted_by_forge_loss_is_recovery_required_and_never_blindly_replayed
+            harness_tests::orphaned_attempt_is_terminated_on_restart_and_pid_reuse_is_not_touched
+            harness_tests::timeout_kills_setsid_descendants
+            backup::tests::copy_tree_refuses_directory_replaced_with_symlink_after_metadata
+          )
+          for test in "${tests[@]}"; do
+            cargo test --release --locked --target "$TARGET" --lib "$test" -- --exact |
+              tee "$RUNNER_TEMP/forge-containment-test.log"
+            grep -Fx "test $test ... ok" "$RUNNER_TEMP/forge-containment-test.log"
+          done
+      - name: Prepare native Apple Silicon PostgreSQL
+        if: matrix.platform == 'macos-arm64'
+        run: |
+          if ! brew list --versions postgresql@16 >/dev/null; then
+            brew install postgresql@16
+          fi
+          printf 'FORGE_PG_BIN=%s/bin\n' "$(brew --prefix postgresql@16)" >> "$GITHUB_ENV"
+      - name: Prepare private PostgreSQL 16 on Intel macOS
+        if: matrix.platform == 'macos-x86_64'
+        run: |
+          set -euo pipefail
+          # Current Homebrew PostgreSQL and its dependencies have no Intel bottle.
+          # Build only the disposable smoke server from a pinned upstream release.
+          version=16.16
+          scratch=$(mktemp -d "$RUNNER_TEMP/forge-pg-source.XXXXXXXX")
+          cd "$scratch"
+          archive="postgresql-$version.tar.bz2"
+          curl --fail --silent --show-error --location --retry 2 --max-time 90 \
+            "https://ftp.postgresql.org/pub/source/v$version/$archive" --output "$archive"
+          printf '%s  %s\n' '9d5cd8633043b75740d5d59749c6b7365e6aeb53c47098b1a5e80bb18f87881a' "$archive" |
+            shasum -a 256 -c -
+          tar -xjf "$archive"
+          cd "postgresql-$version"
+          prefix="$RUNNER_TEMP/forge-postgresql16"
+          ./configure --prefix="$prefix" --without-icu --without-readline --without-zlib
+          make -j 2
+          make install
+          "$prefix/bin/postgres" --version
+          printf 'FORGE_PG_BIN=%s/bin\n' "$prefix" >> "$GITHUB_ENV"
+      - name: Package and exercise the native archive
+        run: |
+          set -euo pipefail
+          epoch=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH="$epoch"
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          scratch=$(mktemp -d "$RUNNER_TEMP/forge-release.XXXXXXXX")
+          if [[ "$KERNEL" == Linux ]]; then
+            bundle=$(scripts/build-linux-bundle.sh "$scratch")
+          else
+            bundle=$(scripts/build-release-bundle.sh "$scratch" "$TARGET")
+            lipo "$bundle/soulsteads-forge" -verify_arch "$MACHINE"
+          fi
+          name=${bundle##*/}
+          mkdir dist "$scratch/installed"
+          python3 -B scripts/release-manifest.py archive "$bundle" "dist/$name.tar.gz" "$epoch"
+          tar -xzf "dist/$name.tar.gz" -C "$scratch/installed"
+          binary="$scratch/installed/$name/soulsteads-forge"
+          [[ "$("$binary" --version)" == "soulsteads-forge $version" ]]
+          test -s "$scratch/installed/$name/dependency-notices/INDEX.tsv"
+          scripts/smoke-release-postgres.sh "$binary" "$FORGE_PG_BIN"
+          {
+            printf 'SOURCE_DATE_EPOCH=%s\n' "$epoch"
+            printf 'FORGE_BUNDLE=%s\nFORGE_RELEASE_BINARY=%s\nFORGE_RELEASE_VERSION=%s\n' "$bundle" "$binary" "$version"
+          } >> "$GITHUB_ENV"
+      - name: Build and verify native Debian package
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          deb=$(python3 -B scripts/package-deb.py "$FORGE_BUNDLE" dist)
+          [[ "$(dpkg-deb -f "$deb" Architecture)" == "$DEB_ARCH" ]]
+          package_version=$(dpkg-deb -f "$deb" Version)
+          upstream=${FORGE_RELEASE_VERSION%%+*}
+          [[ "$package_version" == "${upstream/-/~}${FORGE_RELEASE_VERSION#"$upstream"}-1" ]]
+          sudo apt-get install -y --no-install-recommends "$deb"
+          cmp /usr/bin/soulsteads-forge "$FORGE_RELEASE_BINARY"
+          [[ "$(/usr/bin/soulsteads-forge --version)" == "soulsteads-forge $FORGE_RELEASE_VERSION" ]]
+          diff -qr "$FORGE_BUNDLE/dependency-notices" /usr/share/doc/soulsteads-agent-forge/dependency-notices
+          cmp "$FORGE_BUNDLE/LICENSE" /usr/share/doc/soulsteads-agent-forge/copyright
+          cmp "$FORGE_BUNDLE/NOTICE" /usr/share/doc/soulsteads-agent-forge/NOTICE
+          cmp "$FORGE_BUNDLE/THIRD_PARTY_NOTICES.md" /usr/share/doc/soulsteads-agent-forge/THIRD_PARTY_NOTICES.md
+      - name: Verify native payload manifest
+        run: |
+          set -euo pipefail
+          python3 -B scripts/release-manifest.py checksums "v$FORGE_RELEASE_VERSION" dist --platform "$PLATFORM"
+          (cd dist; shasum -a 256 -c SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: forge-${{ matrix.platform }}
+          path: dist/
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
 
-  publish:
-    name: Attach assets to the published release
-    if: github.event_name == 'release' && github.event.action == 'published'
+  collect:
+    if: github.event_name != 'release'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    permissions:
-      contents: write
-    concurrency:
-      group: release-assets-${{ github.event.release.id }}
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: release-assets-*
-          path: release-inputs
-      - name: Verify and upload assets without replacing existing files
-        shell: bash
+          pattern: forge-*
+          path: matrix
+      - name: Collect the six exact packages under one manifest
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          python3 -B scripts/release-manifest.py collect "v$version" matrix release-assets
+          (cd release-assets; sha256sum --strict -c SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: forge-release-assets
+          path: release-assets/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  verify-published:
+    name: Verify prepopulated release
+    if: github.event_name == 'release' && github.event.action == 'published'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate the existing release assets
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ github.event.release.id }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
-
-          # Cargo SemVer prereleases sort before the final Debian version.
-          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]
-          version=${RELEASE_TAG#v}
-          upstream=${version%%+*}
-          deb_version="${upstream/-/\~}${version#"$upstream"}-1"
-          shopt -s dotglob nullglob
-          inputs=(release-inputs/*)
-          [[ ${#inputs[@]} -eq 2 ]]
-          mkdir dist
-          payload=()
-          for pair in amd64:x86_64 arm64:aarch64; do
-            arch=${pair%:*}
-            machine=${pair#*:}
-            input="release-inputs/release-assets-$arch"
-            archive="soulsteads-agent-forge-linux-$machine.tar.gz"
-            deb="soulsteads-agent-forge_${deb_version}_${arch}.deb"
-            [[ -d "$input" && ! -L "$input" ]]
-            (
-              cd "$input"
-              entries=(*)
-              [[ ${#entries[@]} -eq 3 ]]
-              for file in "$archive" "$deb" SHA256SUMS; do
-                [[ -s "$file" && -f "$file" && ! -L "$file" ]]
-              done
-              # Compare exact records; never read paths from the supplied manifest.
-              sha256sum -- "$archive" "$deb" | cmp -- SHA256SUMS -
-              cp -- "$archive" "$deb" ../../dist/
-            )
-            payload+=("$archive" "$deb")
-          done
-          cd dist
-          sha256sum -- "${payload[@]}" > SHA256SUMS
-          files=("${payload[@]}" SHA256SUMS)
-          [[ "$RELEASE_ID" =~ ^[0-9]+$ ]]
-          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID")
-          jq -e --arg tag "$RELEASE_TAG" '.tag_name == $tag and .draft == false' <<< "$release" > /dev/null
-          if jq -e '.immutable == true' <<< "$release" > /dev/null; then
-            echo 'This release is immutable; GitHub requires assets to be attached before publication.' >&2
-            exit 1
-          fi
-
-          # Confirm the tag has not moved since the event. Annotated tags have a peeled ref.
-          ref="refs/tags/$RELEASE_TAG"
-          refs=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "$ref" "$ref^{}")
-          object=$(awk -v ref="$ref" '$2 == ref { print $1 }' <<< "$refs")
-          peeled=$(awk -v ref="$ref^{}" '$2 == ref { print $1 }' <<< "$refs")
-          [[ "${peeled:-$object}" == "$GITHUB_SHA" ]]
-
-          # Read from the immutable artifact handoff, and upload to the exact event release ID.
-          # Resume interrupted uploads only when already-present bytes are identical.
-          existing=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100")
-          for file in "${files[@]}"; do
-            expected="sha256:$(sha256sum -- "$file" | cut -d ' ' -f 1)"
-            prior=$(jq -c --arg name "$file" 'flatten | map(select(.name == $name))' <<< "$existing")
-            if [[ "$prior" == '[]' ]]; then
-              continue
-            fi
-            if ! jq -e --arg digest "$expected" 'length == 1 and .[0].digest == $digest and .[0].state == "uploaded"' <<< "$prior" > /dev/null; then
-              printf 'Asset already exists with different or unverified bytes: %s\n' "$file" >&2
-              exit 1
-            fi
-          done
-          for file in "${files[@]}"; do
-            if jq -e --arg name "$file" 'flatten | any(.name == $name)' <<< "$existing" > /dev/null; then
-              continue
-            fi
-            asset_name=$(jq -rn --arg name "$file" '$name | @uri')
-            expected="sha256:$(sha256sum -- "$file" | cut -d ' ' -f 1)"
-            curl --silent --show-error --fail-with-body --max-time 180 \
-              -H "Authorization: Bearer $GH_TOKEN" -H 'Content-Type: application/octet-stream' \
-              --data-binary "@$file" \
-              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=$asset_name" \
-              | jq -e --arg name "$file" --arg digest "$expected" \
-                  '.name == $name and .digest == $digest and .state == "uploaded"' > /dev/null
-          done
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          [[ "$RELEASE_TAG" == "v$version" ]]
+          python3 -B scripts/release-manifest.py verify-published "$RELEASE_TAG" "$GITHUB_REPOSITORY" "$RELEASE_ID" "$GITHUB_SHA"
