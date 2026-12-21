@@ -41,6 +41,25 @@ Use `--smoke` to stop automatically after the example passes, or
 compatible executable instead of the pinned download. Use a fresh database
 for each new quickstart directory. The script does not provision PostgreSQL.
 
+### Use the running demo
+
+Leave the first terminal open. In another terminal, set `demo` to the
+directory printed after `Private Forge state and logs`. With the default
+download and port, use the demo's CLI and operator account.
+
+```bash
+read -r -p 'Private Forge state directory> ' demo
+export FORGE_HOME="$demo/home"
+export PATH="$demo/soulsteads-agent-forge-linux-x86_64:$PATH"
+FORGE_TOKEN=$(jq -er '.actors.operator.token' "$FORGE_HOME/config.json") && export FORGE_TOKEN
+soulsteads-forge snapshot
+```
+
+If you supplied `FORGE_BINARY`, use that executable instead. The demo
+already imported and ran `release-readiness`. Go directly to
+[creating a schedule](#3-put-it-on-a-schedule). When you finish, pause
+the schedule, close the second terminal and press Ctrl-C in the first.
+
 ### Manual setup from source
 
 You need **Rust 1.97 or later**, a **C compiler**, an **empty, dedicated PostgreSQL database**, and `jq` for the token command below. See the [tested setup](../docs/support.md#tested-preview-path) for what has been exercised.

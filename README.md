@@ -46,13 +46,21 @@ Use [Agent Workboard](https://github.com/soulsteads/soulsteads-agent-workboard) 
 
 ## Quick start
 
-On Linux, start with a disposable PostgreSQL database and run:
+On Linux x86-64, [check the prerequisites](docs/first-workflow.md#start-with-one-bash-script) and create a dedicated, empty PostgreSQL database. Set `FORGE_DATABASE_URL` privately in your shell to its connection URL. The script uses that database for a disposable demo. Keep the URL out of your shell history and logs.
+
+Run this command in the same shell.
 
 ```bash
 (set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash -s -- --empty-database)
 ```
 
-[Run the sample workflow](docs/first-workflow.md#quick-start) to create a release-readiness report, put it on a schedule, and open the run to see what each step returned.
+The script starts Forge and runs the two-step release-readiness example once. Open the printed dashboard URL and choose **Runs** to inspect the report.
+
+[![Agent Forge desktop run details: two completed steps and the final report](docs/images/forge-run-steps.png)](docs/images/forge-run-steps.png)
+
+*In the Runs view, you can see what each step returned and the final report from the same successful run.*
+
+To run the example daily, [connect the CLI to the demo](docs/first-workflow.md#use-the-running-demo) and [create a schedule](docs/first-workflow.md#3-put-it-on-a-schedule).
 
 <a name="1-install-and-start-forge"></a><a name="2-run-a-two-step-workflow"></a><a name="3-put-it-on-a-schedule"></a>
 <a name="start-with-one-bash-script"></a><a name="manual-setup-from-source"></a>
