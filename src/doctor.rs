@@ -360,8 +360,20 @@ impl Core {
                 checks.push(if same {
                     check("config", "ok", "config.json is valid and matches the running service", None)
                 } else {
-                    check("config", "warn", "config.json is valid but differs from what the service is running: a restart applies it", None)
+                    check("config", "warn", "config.json is valid but differs from the running service; restart readiness is not verified", None)
                 });
+                if !same
+                    && let Some(startup) = self.settings.get()
+                    && let Some(message) =
+                        startup.pending_database_source_error(&disk, &settings::process_env)
+                {
+                    checks.push(check(
+                        "pending_database",
+                        "fail",
+                        message,
+                        Some("Fix the pending database URL source before restarting; the live database check is separate.".into()),
+                    ));
+                }
             }
             Err(error) => checks.push(check(
                 "config",
