@@ -233,9 +233,69 @@ fn scheduled_context_requires_exact_retained_definition_after_native_delete() {
     // The native schedule is absent: this represents an already-queued authentic
     // occurrence retained after delete, whose immutable Forge context remains valid.
     core.validate_scheduled_context(&retained).unwrap();
-    let mut forged = retained.clone();
-    forged.params = Some(json!({"source":"forged"}));
-    assert!(core.validate_scheduled_context(&forged).is_err());
+    let prior = core::ScheduleContext {
+        params: Some(json!({"source":"prior"})),
+        ..retained.clone()
+    };
+    let prior_context = serde_json::to_string(&prior).unwrap();
+    core.store
+        .write(|db| {
+            db.execute(
+                "INSERT INTO forge_schedule_revisions(name,rev,context,cron,tz,actor,created) \
+                 VALUES(?1,1,?2,?3,?4,?5,1.0)",
+                rusqlite::params![prior.name, prior_context, "0 * * * * *", "UTC", prior.actor],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    core.validate_scheduled_context(&prior).unwrap();
+    let admissions_before = admissions(&core);
+    let revisions_before = core.schedule_revision_contexts(&prior.name).unwrap();
+    for (unretained, expected) in [
+        (
+            core::ScheduleContext {
+                params: Some(json!({"source":"never retained"})),
+                ..prior.clone()
+            },
+            "scheduled context mismatch",
+        ),
+        (
+            core::ScheduleContext {
+                home_id: "other-home".into(),
+                ..prior.clone()
+            },
+            "scheduled invocation scope differs",
+        ),
+        (
+            core::ScheduleContext {
+                actor: "other-actor".into(),
+                ..prior.clone()
+            },
+            "scheduled context mismatch",
+        ),
+        (
+            core::ScheduleContext {
+                work_id: "other-work".into(),
+                ..prior.clone()
+            },
+            "scheduled context mismatch",
+        ),
+        (
+            core::ScheduleContext {
+                name: "operator.other-schedule".into(),
+                ..prior.clone()
+            },
+            "scheduled invocation was never authorized",
+        ),
+    ] {
+        let error = core.validate_scheduled_context(&unretained).unwrap_err();
+        assert_eq!(error.downcast::<core::Invalid>().unwrap().0, expected);
+    }
+    assert_eq!(admissions(&core), admissions_before);
+    assert_eq!(
+        core.schedule_revision_contexts(&prior.name).unwrap(),
+        revisions_before
+    );
 }
 #[test]
 fn plugin_recovery_uses_unresolved_effect_identity_to_kill_detached_tree() {

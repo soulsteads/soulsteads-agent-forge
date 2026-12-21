@@ -1,5 +1,7 @@
 # Rust PR reviewer
 
+**[Agent Forge](../../README.md)**  /  [All guides](../../docs/guide.md)
+
 This workflow reviews the textual changes introduced by a specific pull request. It records the repository label, PR number, base, head, merge base and patch SHA-256, then sends the bounded patch to a configured model for one review pass. Forge validates the response schema and stores the result with the run. The separate citation check verifies that each finding quotes a line added or removed in the exact patch.
 
 The report covers concrete regressions such as incorrect error handling, panics, overflow, async and cancellation problems, unsafe invariants, and missing tests. It contains a summary, up to four prioritized findings (`P1`–`P3`), and review limitations. **No approval, comment, merge, checkout, build, or test is performed by this example.** An empty `findings` array means the model reported none, not that the PR is safe to merge. Citation verification proves the location and quote, not the model's interpretation.
@@ -19,7 +21,7 @@ The report covers concrete regressions such as incorrect error handling, panics,
   ```
 
   When authentication is required, set `key_env` to a credential variable **name** available to the Forge service. Do not put the credential value in the definition or parameters. Restart the service to load the configuration. Submit only code you are authorized to send to that model. Forge retains run evidence, including submitted parameters; keep review files private and out of Git.
-- Python 3 and a Git version that supports `--no-lazy-fetch` and `--attr-source`, plus a trusted local clone (including its local Git configuration and `info/attributes`) with the PR's base and head commits and their history already fetched. The helper does not fetch. `--project` and `--pr` are labels supplied by the operator, not independently verified GitHub metadata.
+- Python 3 and a Git version that supports `--attr-source` (tested with Git 2.43 and 2.51). Use a trusted local clone, including its local Git configuration and `info/attributes`, with the PR's base and head commits and their history already fetched. The helper disables lazy fetching and Git transports. `--project` and `--pr` are operator-supplied labels.
 
 ## Import the workflow
 
@@ -30,31 +32,36 @@ soulsteads-forge definitions import examples/rust-pr-review/import.json --dry-ru
 soulsteads-forge definitions import examples/rust-pr-review/import.json
 ```
 
-This installs `rust-pr-review` without creating a schedule or starting a review. Re-importing the same definition is a no-op. A different existing definition with that ID is a collision; inspect it before replacing anything.
+This installs `rust-pr-review` without creating a schedule or starting a review. Re-importing the same definition is a no-op. If an earlier import reports a collision, inspect the stored definition with `soulsteads-forge workflows show rust-pr-review`. To replace it after reviewing the changes, preview with `definitions import examples/rust-pr-review/import.json --replace --dry-run` before applying the import with `--replace`. Forge blocks replacement while a run is unsettled.
 
 ## Run a review
 
-From the Agent Forge source root, set `REPO` to the trusted clone, `PROJECT` to `owner/repo`, `PR` to the PR number, and `BASE_SHA` and `HEAD_SHA` to the **full** commit IDs from the same PR metadata observation. Use a new private directory `REVIEW_DIR` for generated files. If you use GitHub CLI, `gh pr view "$PR" --repo "$PROJECT" --json baseRefOid,headRefOid` gives the IDs; fetching and local access are separate operator steps.
+From the Agent Forge source root, set `REPO` to the trusted clone, `PROJECT` to `owner/repo`, `PR` to the PR number, and `BASE_SHA` and `HEAD_SHA` to the **full** commit IDs from the same PR metadata observation. Create a fresh private `REVIEW_DIR` for generated files. Set `REVIEW_KEY` to a unique key for this review, such as `review-42-v1`. If you use GitHub CLI, `gh pr view "$PR" --repo "$PROJECT" --json baseRefOid,headRefOid` gives the IDs. Fetch any missing objects separately before preparing the review.
 
 ```sh
-umask 077
-python3 examples/rust-pr-review/review_packet.py prepare \
-  --repo "$REPO" --project "$PROJECT" --pr "$PR" \
-  --base "$BASE_SHA" --head "$HEAD_SHA" > "$REVIEW_DIR/params.json"
-soulsteads-forge workflows run rust-pr-review --params "$REVIEW_DIR/params.json" --key "$REVIEW_KEY" --wait
+(
+  set -eu
+  umask 077
+  python3 examples/rust-pr-review/review_packet.py prepare \
+    --repo "$REPO" --project "$PROJECT" --pr "$PR" \
+    --base "$BASE_SHA" --head "$HEAD_SHA" > "$REVIEW_DIR/params.json"
+  soulsteads-forge workflows run rust-pr-review --params "$REVIEW_DIR/params.json" \
+    --key "$REVIEW_KEY" --wait --json > "$REVIEW_DIR/submission.json"
+  RUN_ID=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["run_id"])' \
+    < "$REVIEW_DIR/submission.json")
+  soulsteads-forge runs show "$RUN_ID" --json > "$REVIEW_DIR/run.json"
+  python3 examples/rust-pr-review/review_packet.py verify \
+    "$REVIEW_DIR/params.json" "$REVIEW_DIR/run.json" > "$REVIEW_DIR/review.json"
+)
 ```
 
-Import the definition once. Set `REVIEW_KEY` to a unique identity for the intended review, such as `review-42-v1`; reuse it with the same parameters after an uncertain response. A new head or changed input requires a new request key. Check the command's exit status at every step; do not submit if preparation fails.
+`review.json` records checks of the native run's workflow and submitted parameters, the prepared patch digest, and changed-line citations. The summary, diagnoses, priorities, and recommendations are unverified model assessments. Forge can show **SUCCESS** on the dashboard's **Runs** page as soon as the model output passes schema validation. Use the verifier's exit status to confirm the separate evidence checks. Keep the original `params.json` with the run export, compare the live PR base and head before using the result, and independently check CI and the findings before sharing them.
 
-With the successful run's ID assigned to `RUN_ID`, read back the result and verify its citations:
+The inspection shows small parameter objects in full. For larger packets, Forge retains the original input and shows a bounded preview with a verified `params_sha256` alongside it. The verifier compares that digest with the complete prepared packet. Some older servers only provide the preview. Forge also withholds the digest when it redacts the original input.
 
-```sh
-soulsteads-forge runs show "$RUN_ID" --json > "$REVIEW_DIR/run.json"
-python3 examples/rust-pr-review/review_packet.py verify \
-  "$REVIEW_DIR/params.json" "$REVIEW_DIR/run.json"
-```
+If the inspection omits `work_id`, `params`, or the digest needed for a preview, read the original run again with `soulsteads-forge runs show RUN_ID --json` from the Forge instance that owns it. Use that record and the retained packet to verify offline. Leave the result unchecked if the evidence remains unavailable. Reading the original run does not dispatch a new review.
 
-The same output is visible on the dashboard's **Runs** page. Keep the original `params.json` with the run export. The verifier expects both files to come from the commands above; it is not a signature or independent validation of GitHub metadata. Compare the live PR head before using the review. Check CI and review each finding yourself before sharing it.
+If waiting times out or a request outcome is uncertain, inspect the known run ID with `soulsteads-forge runs show RUN_ID`. If admission returned no ID, repeat only the `workflows run` command with the original parameter file and key to recover the existing admission. For a recovery-required state, inspect the retained effects and follow the [recovery guide](../../docs/recovery.md) before taking further action. A run can retain a completed provider call even when Forge rejects the output. Before deciding whether to start a separate review, confirm the previous run status and effect state, then compare both PR commit IDs with `params.json`. Prepare a fresh packet for changed commits and use a new key for any deliberate new review.
 
 ## Failure and scope limits
 

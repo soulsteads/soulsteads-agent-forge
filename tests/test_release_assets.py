@@ -1,192 +1,215 @@
-"""Exercise the release workflow's actual validation blocks, without network writes."""
-
-import hashlib
+"""Exercise the exact artifact manifest code with local files and read-only stubs."""
+from hashlib import sha256
 import json
-import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
+import tarfile
 import tempfile
-import textwrap
 import unittest
-
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = ROOT / '.github/workflows/release.yml'
-BUILD_SCRIPT = ROOT / 'scripts/build-linux-bundle.sh'
-ARCHIVE = 'soulsteads-agent-forge-linux-x86_64.tar.gz'
-DEB = 'soulsteads-agent-forge_0.3.0-1_amd64.deb'
-ARM_ARCHIVE = 'soulsteads-agent-forge-linux-aarch64.tar.gz'
-ARM_DEB = 'soulsteads-agent-forge_0.3.0-1_arm64.deb'
+SCRIPT = ROOT / "scripts/release-manifest.py"
+exports = runpy.run_path(SCRIPT)
+TAG, REPO, COMMIT = "v0.4.0", "soulsteads/soulsteads-agent-forge", "a" * 40
+PRODUCT = "soulsteads-agent-forge"
+MATRIX = {
+    "linux-aarch64": [f"{PRODUCT}-linux-aarch64.tar.gz", f"{PRODUCT}_0.4.0-1_arm64.deb"],
+    "linux-x86_64": [f"{PRODUCT}-linux-x86_64.tar.gz", f"{PRODUCT}_0.4.0-1_amd64.deb"],
+    "macos-arm64": [f"{PRODUCT}-macos-arm64.tar.gz"],
+    "macos-x86_64": [f"{PRODUCT}-macos-x86_64.tar.gz"],
+}
 
 
-@unittest.skipUnless(WORKFLOW.is_file(), 'requires the source checkout release workflow')
-class ReleaseAssetsTests(unittest.TestCase):
+class ReleaseAssets(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        inputs = self.root / 'release-inputs'
-        self.dist = inputs / 'release-assets-amd64'
-        self.dist.mkdir(parents=True)
-        self.arm = inputs / 'release-assets-arm64'
-        self.arm.mkdir()
-        for name in (ARM_ARCHIVE, ARM_DEB):
-            (self.arm / name).write_bytes(f'fixture {name}'.encode())
-        self.arm_record = self.records(self.arm, ARM_ARCHIVE, ARM_DEB)
-        (self.arm / 'SHA256SUMS').write_text(self.arm_record)
-        self.archive = self.dist / ARCHIVE
-        self.archive.write_bytes(b'fixture archive')
-        self.deb = self.dist / DEB
-        self.deb.write_bytes(b'fixture deb')
-        self.manifest = self.dist / 'SHA256SUMS'
-        self.record = self.records(self.dist, ARCHIVE, DEB)
-        self.manifest.write_text(self.record)
-        self.calls = self.root / 'calls'
-        self.calls.touch()
-        stubs = self.root / 'bin'
-        stubs.mkdir()
-        self.env = {'PATH': f'{stubs}{os.pathsep}{os.defpath}', 'HOME': str(self.root),
-                    'RELEASE_ID': '1', 'RELEASE_TAG': 'v0.3.0', 'CALLS': str(self.calls),
-                    'GITHUB_REPOSITORY': 'example/forge', 'GITHUB_SHA': 'a' * 40}
-        for name, script in {
-            'gh': '''
-                printf 'api\\n' >> "$CALLS"
-                case "$*" in
-                  'api repos/example/forge/releases/1') jq -n --arg tag "$RELEASE_TAG" '{tag_name:$tag,draft:false}' ;;
-                  'api --paginate --slurp repos/example/forge/releases/1/assets?per_page=100') printf '%s\\n' '[[]]' ;;
-                  *) exit 2 ;;
-                esac
-            ''',
-            'git': '''
-                [[ "$1" == ls-remote ]]
-                printf '%s\\trefs/tags/%s\\n' "$GITHUB_SHA" "$RELEASE_TAG"
-            ''',
-            'curl': '''
-                url=${!#}
-                while [[ "$1" != --data-binary ]]; do shift; done
-                name=${2#@}
-                [[ "${url##*?name=}" == "$(jq -rn --arg name "$name" '$name | @uri')" ]]
-                printf '%s\\n' "$name" >> "$CALLS"
-                digest=$(sha256sum -- "$name" | cut -d ' ' -f 1)
-                jq -n --arg name "$name" --arg digest "sha256:$digest" \\
-                  '{name:$name,digest:$digest,state:"uploaded"}'
-            ''',
-        }.items():
-            command = stubs / name
-            command.write_text('#!/bin/bash\nset -euo pipefail\n' + textwrap.dedent(script))
-            command.chmod(0o700)
+        self.payload = self.root / "dist"
+        self.payload.mkdir()
+        self.names = sorted(name for names in MATRIX.values() for name in names)
+        for name in self.names:
+            (self.payload / name).write_text("Synthetic asset " + name)
 
-    @staticmethod
-    def records(directory, *names):
-        return ''.join(f'{hashlib.sha256((directory / name).read_bytes()).hexdigest()}  {name}\n'
-                       for name in names)
+    def test_canonical_archive_ignores_ownership_mode_and_mtime(self):
+        bundle = self.root / "forge"
+        bundle.mkdir()
+        binary = bundle / "soulsteads-forge"
+        binary.write_text("fixture binary")
+        binary.chmod(0o711)
+        a, b = self.root / "a.tar.gz", self.root / "b.tar.gz"
+        exports["pack"](bundle, a, 1_725_000_000)
+        binary.chmod(0o755)
+        exports["pack"](bundle, b, 1_725_000_000)
+        self.assertEqual(a.read_bytes(), b.read_bytes())
+        with tarfile.open(b) as tar:
+            member = tar.getmember("forge/soulsteads-forge")
+            self.assertEqual((member.uid, member.gid, member.mode), (0, 0, 0o755))
+        with self.assertRaises(FileExistsError):
+            exports["pack"](bundle, a, 1_725_000_000)
 
-    def publish(self):
-        step = WORKFLOW.read_text().split('      - name: Verify and upload assets without replacing existing files\n', 1)[1]
-        script = textwrap.dedent(step.split('        run: |\n', 1)[1])
-        return subprocess.run(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', script],
-                              cwd=self.root, env=self.env, capture_output=True, text=True, timeout=10)
+    def test_symlink_archive_is_refused_without_partial_output(self):
+        bundle = self.root / "forge"
+        bundle.mkdir()
+        (bundle / "unexpected").symlink_to("/tmp")
+        output = self.root / "no.tar.gz"
+        with self.assertRaises(ValueError):
+            exports["pack"](bundle, output, 1_725_000_000)
+        self.assertFalse(output.exists())
 
-    def assert_rejected(self):
-        result = self.publish()
-        self.assertEqual(self.calls.read_text(), '', result.stderr)
-        self.assertNotEqual(result.returncode, 0)
+    def test_manifest_is_exact_and_ordered(self):
+        exports["generate_checksums"](TAG, self.payload)
+        manifest = (self.payload / "SHA256SUMS").read_text()
+        self.assertEqual([row.split()[1] for row in manifest.splitlines()], self.names)
+        with self.assertRaises(ValueError):
+            exports["generate_checksums"](TAG, self.payload)
 
-    def test_valid_handoff_uploads_both_architectures_and_one_manifest(self):
-        result = self.publish()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.calls.read_text().splitlines(),
-                         ['api', 'api', ARCHIVE, DEB, ARM_ARCHIVE, ARM_DEB, 'SHA256SUMS'])
-        self.assertEqual((self.root / 'dist/SHA256SUMS').read_text(), self.record + self.arm_record)
+    def test_unexpected_file_or_missing_file_is_refused(self):
+        (self.payload / ".unverified").touch()
+        with self.assertRaises(ValueError):
+            exports["generate_checksums"](TAG, self.payload)
+        (self.payload / ".unverified").unlink()
+        (self.payload / self.names[0]).unlink()
+        with self.assertRaises(ValueError):
+            exports["generate_checksums"](TAG, self.payload)
 
-    def test_missing_arm_handoff_rejected(self):
-        self.arm.rename(self.root / 'missing-arm')
-        self.assert_rejected()
+    def release_fixtures(self):
+        exports["generate_checksums"](TAG, self.payload)
+        assets = [
+            {"name": path.name, "state": "uploaded", "size": path.stat().st_size,
+             "digest": "sha256:" + sha256(path.read_bytes()).hexdigest(),
+             "browser_download_url": f"https://github.com/{REPO}/releases/download/{TAG}/{path.name}"}
+            for path in self.payload.iterdir()
+        ]
+        return assets, (self.payload / "SHA256SUMS").read_bytes()
 
-    def test_changed_arm_archive_rejected(self):
-        (self.arm / ARM_ARCHIVE).write_bytes(b'wrong archive')
-        self.assert_rejected()
+    def verify(self, assets, manifest, target=COMMIT):
+        release = {"id": 42, "tag_name": TAG, "draft": False, "prerelease": False}
+        ref = f"refs/tags/{TAG}"
+        asset_url = f"https://github.com/{REPO}/releases/download/{TAG}/SHA256SUMS"
+        with patch("subprocess.check_output", side_effect=[
+            json.dumps(release), f"{'b' * 40}\t{ref}\n{target}\t{ref}^{{}}\n",
+            json.dumps(assets), manifest,
+        ]) as command:
+            exports["verify_published"](TAG, REPO, "42", COMMIT)
+        ops = [call.args[0] for call in command.call_args_list]
+        self.assertEqual(ops[:3], [
+            ["gh", "api", f"repos/{REPO}/releases/42"],
+            ["git", "ls-remote", f"https://github.com/{REPO}.git", ref, ref + "^{}"],
+            ["gh", "api", f"repos/{REPO}/releases/42/assets?per_page=100"],
+        ])
+        self.assertEqual(ops[3][0], "curl")
+        self.assertEqual(ops[3][-1], asset_url)
+        self.assertNotIn("--request", ops[3])
+        self.assertNotIn("--data-binary", ops[3])
 
-    def test_unexpected_architecture_handoff_rejected(self):
-        (self.arm.parent / 'release-assets-riscv64').mkdir()
-        self.assert_rejected()
+    def test_accepts_only_existing_exact_bytes_and_tag(self):
+        assets, manifest = self.release_fixtures()
+        self.verify(assets, manifest)
+        with self.assertRaisesRegex(ValueError, "peel"):
+            self.verify(assets, manifest, target="c"*40)
+        with self.assertRaisesRegex(ValueError, "checksum manifest bytes"):
+            self.verify(assets, manifest+b"\n")
 
-    def test_missing_deb_rejected(self):
-        self.deb.unlink()
-        self.assert_rejected()
+    def test_no_missing_extra_or_inconsistent_payloads(self):
+        assets, manifest = self.release_fixtures()
+        with self.assertRaisesRegex(ValueError, "six release payloads"):
+            self.verify(assets[:-1], manifest)
+        payload = next(asset for asset in assets if asset["name"] != "SHA256SUMS")
+        payload["digest"] = "sha256:" + "f"*64
+        with self.assertRaisesRegex(ValueError, "must cover"):
+            self.verify(assets, manifest)
 
-    def test_second_deb_rejected(self):
-        (self.dist / DEB.replace('0.3.0', '0.3.1')).write_bytes(b'extra deb')
-        self.assert_rejected()
+    def matrix_fixtures(self, tag=TAG):
+        staging = self.root / "matrix"
+        staging.mkdir()
+        for platform, payloads in MATRIX.items():
+            folder = staging / f"forge-{platform}"
+            folder.mkdir()
+            for original in payloads:
+                name = original.replace("0.4.0-1", "0.4.0~rc.1+build-2-1") if tag != TAG else original
+                (folder / name).write_bytes((self.payload / original).read_bytes())
+            exports["generate_checksums"](tag, folder, platform)
+        return staging
 
-    def test_changed_deb_rejected(self):
-        self.deb.write_bytes(b'different deb')
-        self.assert_rejected()
+    def test_collects_four_platforms_and_one_manifest(self):
+        staging = self.matrix_fixtures()
+        output = self.root / "assets"
+        exports["collect"](TAG, staging, output)
+        self.assertEqual(sorted(path.name for path in output.iterdir()), sorted([*self.names, "SHA256SUMS"]))
+        rows = (output / "SHA256SUMS").read_text().splitlines()
+        self.assertEqual(rows, [f"{sha256((self.payload / name).read_bytes()).hexdigest()}  {name}"
+                                for name in self.names])
 
-    def test_deb_from_a_different_tag_rejected(self):
-        self.env['RELEASE_TAG'] = 'v0.3.1'
-        self.assert_rejected()
+    def test_collects_semver_prerelease_debs(self):
+        tag = "v0.4.0-rc.1+build-2"
+        staging = self.matrix_fixtures(tag)
+        output = self.root / "assets"
+        exports["collect"](tag, staging, output)
+        for arch in ("amd64", "arm64"):
+            self.assertTrue((output / f"{PRODUCT}_0.4.0~rc.1+build-2-1_{arch}.deb").is_file())
+        self.assertEqual(exports["payloads"]("v0.4.0+build-2", "linux-aarch64")[1],
+                         f"{PRODUCT}_0.4.0+build-2-1_arm64.deb")
 
-    def test_prerelease_with_build_metadata_uploads_the_debian_name(self):
-        self.env['RELEASE_TAG'] = 'v0.3.0-rc.1+build-2'
-        name = 'soulsteads-agent-forge_0.3.0~rc.1+build-2-1_amd64.deb'
-        self.deb.rename(self.dist / name)
-        self.manifest.write_text(self.record.replace(DEB, name))
-        arm_name = name.replace('_amd64.deb', '_arm64.deb')
-        (self.arm / ARM_DEB).rename(self.arm / arm_name)
-        (self.arm / 'SHA256SUMS').write_text(self.arm_record.replace(ARM_DEB, arm_name))
-        result = self.publish()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.calls.read_text().splitlines(),
-                         ['api', 'api', ARCHIVE, name, ARM_ARCHIVE, arm_name, 'SHA256SUMS'])
+    def test_rejects_inconsistent_matrix_payloads(self):
+        for defect in ("missing-platform", "extra-platform", "missing-deb", "extra-deb",
+                       "hidden", "changed", "missing-entry", "duplicate", "alternate-path",
+                       "symlink", "wrong-version"):
+            with self.subTest(defect=defect):
+                staging = self.matrix_fixtures()
+                part = staging / "forge-linux-aarch64"
+                archive, deb = (part / name for name in MATRIX["linux-aarch64"])
+                manifest = part / "SHA256SUMS"
+                tag = TAG
+                if defect == "missing-platform":
+                    (staging / "forge-macos-arm64").rename(staging / "forge-macos-arm64-held")
+                elif defect == "extra-platform":
+                    (staging / "forge-linux-riscv64").mkdir()
+                elif defect == "missing-deb":
+                    deb.unlink()
+                elif defect == "extra-deb":
+                    (part / deb.name.replace("0.4.0", "0.4.1")).touch()
+                elif defect == "hidden":
+                    (part / ".unlisted").touch()
+                elif defect == "changed":
+                    archive.write_bytes(b"changed after checksums")
+                elif defect == "missing-entry":
+                    manifest.write_text("")
+                elif defect == "duplicate":
+                    manifest.write_text(manifest.read_text() * 2)
+                elif defect == "alternate-path":
+                    manifest.write_text(manifest.read_text().replace(archive.name, "./" + archive.name))
+                elif defect == "symlink":
+                    archive.unlink()
+                    archive.symlink_to(self.payload / archive.name)
+                elif defect == "wrong-version":
+                    tag = "v0.4.1"
+                output = self.root / "assets"
+                with self.assertRaises(ValueError):
+                    exports["collect"](tag, staging, output)
+                self.assertFalse(output.exists())
+                staging.rename(self.root / defect)
 
-    def test_unlisted_file_rejected(self):
-        (self.dist / 'unlisted').touch()
-        self.assert_rejected()
-
-    def test_hidden_file_rejected(self):
-        (self.dist / '.unlisted').touch()
-        self.assert_rejected()
-
-    def test_missing_entry_rejected(self):
-        self.manifest.write_text('')
-        self.assert_rejected()
-
-    def test_duplicate_entry_rejected(self):
-        self.manifest.write_text(self.record * 2)
-        self.assert_rejected()
-
-    def test_entry_for_manifest_alternate_archive_path_rejected(self):
-        self.manifest.write_text(self.record.replace(ARCHIVE, './' + ARCHIVE))
-        self.assert_rejected()
-
-    def test_symlinked_asset_rejected(self):
-        original = self.archive.rename(self.root / ARCHIVE)
-        self.archive.symlink_to(original)
-        self.assert_rejected()
-
-
-@unittest.skipUnless(WORKFLOW.is_file(), 'requires the source checkout release workflow')
-class ReleasePackagingTests(unittest.TestCase):
-    def test_debian_build_is_not_skipped_on_release(self):
-        workflow = WORKFLOW.read_text()
-        step = workflow.split('      - name: Build and verify Debian package\n', 1)[1]
-        step = step.split('      - name:', 1)[0]
-        self.assertNotIn('if:', step)
-        self.assertIn('scripts/package-deb.py', step)
-        self.assertIn('runner: ubuntu-24.04-arm', workflow)
-        self.assertIn('target: aarch64-unknown-linux-gnu', workflow)
-        self.assertIn('name: release-assets-${{ matrix.arch }}', workflow)
-
-    def test_build_and_smoke_use_the_renamed_executable(self):
-        self.assertIn('scripts/build-linux-bundle.sh', WORKFLOW.read_text())
-        workflow = BUILD_SCRIPT.read_text()
-        self.assertIn('--bin soulsteads-forge >&2\n', workflow)
-        self.assertIn('/release/soulsteads-forge" "$RUNNER_TEMP/$bundle/soulsteads-forge"', workflow)
-        self.assertIn('"$RUNNER_TEMP/$bundle/soulsteads-forge" --help', workflow)
-
-    def test_pr_package_job_is_not_path_filtered(self):
-        trigger = WORKFLOW.read_text().split('\non:\n', 1)[1].split('\npermissions:\n', 1)[0]
-        self.assertRegex(trigger, r'(?m)^  pull_request:$(?!\n(?:[ \t]*\n)* {4}\S)')
+    @unittest.skipUnless((ROOT / ".github/workflows/release.yml").is_file(), "requires the source checkout workflow")
+    def test_actions_build_native_packages_and_verify_release_read_only(self):
+        workflow = (ROOT / ".github/workflows/release.yml").read_text()
+        for runner in ("ubuntu-24.04", "ubuntu-24.04-arm", "macos-15-intel", "macos-15"):
+            self.assertIn(f"runner: {runner},", workflow)
+        self.assertIn("scripts/build-linux-bundle.sh", workflow)
+        self.assertIn("scripts/build-release-bundle.sh", workflow)
+        self.assertIn("scripts/package-deb.py", workflow)
+        self.assertIn("scripts/smoke-release-postgres.sh", workflow)
+        self.assertIn("sudo apt-get install -y --no-install-recommends", workflow)
+        self.assertIn("contents: read", workflow)
+        self.assertNotIn("contents: write", workflow)
+        self.assertNotIn("release upload", workflow)
+        self.assertIn("verify-published", workflow)
+        trigger = workflow.split("\non:\n", 1)[1].split("\npermissions:\n", 1)[0]
+        self.assertRegex(trigger, r"(?m)^  pull_request:$(?!\n(?:[ \t]*\n)* {4}\S)")
+        builder = (ROOT / "scripts/build-release-bundle.sh").read_text()
+        self.assertIn("--bin soulsteads-forge", builder)
+        self.assertIn('soulsteads-forge" --help', builder)
 
     def test_notice_selection_uses_build_tree_not_extra_metadata_packages(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -211,7 +234,7 @@ class ReleasePackagingTests(unittest.TestCase):
             ]}}))
             tree = root / 'tree.txt'
             tree.write_text('fixture v1.0.0 (fixture)\nselected v1.0.0 (proc-macro)\nselected v1.0.0 (*)\n')
-            script = BUILD_SCRIPT.read_text().split("<<'PY'\n", 1)[1].split('\nPY\n', 1)[0]
+            script = (ROOT / "scripts/build-release-bundle.sh").read_text().split("<<'PY'\n", 1)[1].split('\nPY\n', 1)[0]
             result = subprocess.run([sys.executable, '-B', '-c', script, metadata, bundle, tree],
                                     cwd=root, capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -219,3 +242,7 @@ class ReleasePackagingTests(unittest.TestCase):
             self.assertEqual((notices / 'selected-1.0.0/LICENSE').read_bytes(), b'Synthetic notice\r\n')
             self.assertEqual((notices / 'INDEX.tsv').read_text().splitlines()[1:],
                              ['selected-1.0.0\tMIT\tLICENSE'])
+
+
+if __name__ == "__main__":
+    unittest.main()

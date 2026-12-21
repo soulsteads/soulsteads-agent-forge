@@ -1,5 +1,7 @@
 # Harness-backed agent workloads
 
+**[Agent Forge](../README.md)**  /  [All guides](guide.md)
+
 A `harness` work item (or workflow step) runs an agent workload in an explicitly selected **native agent harness** (Codex CLI, Claude Code, OpenCode, Soulsteads) as part of a durable DBOS workflow. DBOS owns ordering, checkpoints, retry and dispatch. The harness owns its own session and tool loop. Forge owns admission, scope, effect fences, output validation and the user-visible outcome. There is no second scheduler or agent framework, and no silent fallback to another runner or to a direct model call.
 
 ## Runner profiles (operator authority)
@@ -169,7 +171,7 @@ Forge extracts that object, validates it against `output_schema`, and returns `{
 Each invocation is contained without privileges. Profile field `containment`: `auto` (default), `cgroup`, `scan`.
 
 - **cgroup v2 (preferred).** Forge creates a leaf cgroup `forge-<invocation>` under its own cgroup (user-delegated under systemd user sessions), and the child joins it before `exec`. Membership is inherited through fork, `setsid`, `setpgid` and double-fork, and `cgroup.kill` terminates the whole set atomically, so a `setsid` or daemonized descendant does not escape. Requires a writable cgroup v2 subtree for the Forge user; if unavailable under `auto`, Forge falls back, and under `cgroup` it refuses before dispatch.
-- **scan (fallback).** Forge becomes a child subreaper and finds descendants by parent ancestry plus the `FORGE_INVOCATION_ID` environment marker, killing repeatedly until none remain. Residual limit: a descendant that scrubs its environment **and** detaches from the ancestry (double fork) can escape; use a cgroup-capable host for strict containment. The attempt record states which mode ran.
+- **scan (fallback).** Forge finds descendants by parent ancestry and the `FORGE_INVOCATION_ID` environment marker. Linux also uses a child subreaper. macOS uses scan under `auto` and refuses an explicit `cgroup` request before dispatch. A descendant that scrubs its environment **and** detaches from the ancestry can escape scan containment. Use a Linux host with a delegated cgroup v2 subtree for strict containment. The attempt record states which mode ran.
 - Residual limit in both modes: Forge cannot contain processes it did not start, effects already performed on external systems, or a harness's own remote daemons.
 
 ### Forge crash and restart (orphan policy)
