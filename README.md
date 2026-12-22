@@ -46,7 +46,7 @@ and a dedicated PostgreSQL database. Its dashboard listens only on localhost.
 Install the published CLI without cloning or building Forge:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/scripts/install-release.sh | bash
+(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/scripts/install-release.sh | bash)
 export PATH="$HOME/.local/bin:$PATH"
 soulsteads-forge --version
 ```
