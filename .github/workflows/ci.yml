@@ -36,6 +36,14 @@ jobs:
             printf 'FORGE_BINARY=%s/forge-install/bin/soulsteads-forge\n' "$RUNNER_TEMP"
             printf 'TMPDIR=%s\n' "$RUNNER_TEMP"
           } >> "$GITHUB_ENV"
+      - name: Install the published release through the README entry point
+        shell: bash
+        run: |
+          qa_home=$(mktemp -d "$RUNNER_TEMP/agent-forge-release-install.XXXXXXXX")
+          trap 'rm -rf -- "$qa_home"' EXIT
+          cat scripts/install-release.sh | env HOME="$qa_home" TMPDIR="$qa_home" XDG_CONFIG_HOME="$qa_home/.config" XDG_DATA_HOME="$qa_home/.local/share" SOULSTEADS_BIN_DIR="$qa_home/.local/bin" bash
+          test -x "$qa_home/.local/bin/soulsteads-forge"
+          "$qa_home/.local/bin/soulsteads-forge" --version | grep -F '0.4.0'
       - name: Offline publication safety
         env:
           FORGE_SOURCE_SCOPE: public
