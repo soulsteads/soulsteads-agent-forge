@@ -3,6 +3,7 @@
 .github/workflows/container.yml
 .github/workflows/release.yml
 .gitignore
+AGENTS.md
 CHANGELOG.md
 CONTRIBUTING.md
 Cargo.lock
@@ -29,6 +30,7 @@ docs/guide.md
 docs/harness.md
 docs/images/forge-dashboard.png
 docs/images/forge-run-steps.png
+docs/install.md
 docs/operations.md
 docs/plugins.md
 docs/recovery.md
@@ -54,6 +56,7 @@ scripts/check_agent_schedule_rejection.py
 scripts/check_notices.py
 scripts/check_public_source.py
 scripts/export_source.py
+scripts/install-release.sh
 scripts/package-deb.py
 scripts/qualify.py
 scripts/qualify_acp.py

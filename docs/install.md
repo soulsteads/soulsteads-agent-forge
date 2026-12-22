@@ -12,7 +12,7 @@ to start the dashboard.
 In Bash, install the published CLI without cloning the repository:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads/main/install.sh -o soulsteads-install.sh && bash soulsteads-install.sh forge
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/scripts/install-release.sh | bash
 export PATH="$HOME/.local/bin:$PATH"
 soulsteads-forge --version
 ```
