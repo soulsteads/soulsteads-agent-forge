@@ -30,41 +30,37 @@ Use [Agent Workboard](https://github.com/soulsteads/soulsteads-agent-workboard) 
 - **Inspect the outcome.** Follow a schedule occurrence to its run, read step output, and see where a failure or uncertain effect needs attention.
 - **Operate from the interface you prefer.** Use the local web dashboard or CLI, or integrate through the authenticated HTTP API, stdio MCP, or optional Streamable HTTP MCP. They use the same actor permissions.
 
-### See it in action
+### What you can do
 
-**Get a release-readiness report every morning.** In the included demo, one step collects a sample input and the next turns it into a report. Schedule it once, then open a run to see the report and the steps behind it. This is a sample checklist, not a real release gate.
+**Get a release-readiness report every morning.** Define what to check against your own project, set a schedule, and open each run to see the report and the steps behind it.
 
 **Review a Rust patch without asking an agent to do the same setup each time.** The [Rust PR review example](examples/rust-pr-review/README.md) uses a configured agent and checks that its findings cite changed lines. Keep the review output with the run so a person can decide which findings to act on.
 
 **Find out what stopped instead of starting over blindly.** If a job is interrupted, look at the completed steps first. If it may have changed something in an outside service, check that service before retrying. Forge can show you where the result became uncertain; it cannot undo the change.
 
-**Early preview.** Forge targets Linux, requires PostgreSQL, and listens on loopback only. The example below needs no model, provider key, harness, or plugin.
-
-[![Agent Forge Workflows view showing the two release-readiness steps, a daily schedule, and a successful run](docs/images/forge-dashboard.png)](docs/images/forge-dashboard.png)
-
-*The Workflows view showing the quick-start example, its daily schedule, and a successful manual run.*
+**Early preview.** Forge keeps workflow history in a persistent local home
+and a dedicated PostgreSQL database. Its dashboard listens only on localhost.
 
 ## Quick start
 
-On Linux x86-64, [check the prerequisites](docs/first-workflow.md#start-with-one-bash-script) and create a dedicated, empty PostgreSQL database. Set `FORGE_DATABASE_URL` privately in your shell to its connection URL. The script uses that database for a disposable demo. Keep the URL out of your shell history and logs.
-
-Run this command in the same shell.
+Install the published CLI without cloning or building Forge:
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash -s -- --empty-database)
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads/main/install.sh -o soulsteads-install.sh && bash soulsteads-install.sh forge
+export PATH="$HOME/.local/bin:$PATH"
+soulsteads-forge --version
 ```
 
-The script starts Forge and runs the two-step release-readiness example once. Open the printed dashboard URL and choose **Runs** to inspect the report.
+Then [initialize and start your own workspace](docs/install.md#2-set-up-your-home-and-start-forge).
+You'll need a PostgreSQL database dedicated to Forge. Setup gives you a private operator token for the dashboard. Restart with the same home and
+database to keep your work and run history.
 
-[![Agent Forge desktop run details: two completed steps and the final report](docs/images/forge-run-steps.png)](docs/images/forge-run-steps.png)
-
-*In the Runs view, you can see what each step returned and the final report from the same successful run.*
-
-To run the example daily, [connect the CLI to the demo](docs/first-workflow.md#use-the-running-demo) and [create a schedule](docs/first-workflow.md#3-put-it-on-a-schedule).
+The setup does not import or run an example, and no other Soulsteads product
+or model account is required to start Forge.
 
 <a name="1-install-and-start-forge"></a><a name="2-run-a-two-step-workflow"></a><a name="3-put-it-on-a-schedule"></a>
 <a name="start-with-one-bash-script"></a><a name="manual-setup-from-source"></a>
-[Bash setup](docs/first-workflow.md#start-with-one-bash-script) · [Manual setup from source](docs/first-workflow.md#manual-setup-from-source)
+[Install and sign in](docs/install.md) · [Register a user service](docs/install.md#install-a-user-service-on-linux) · [Write a workflow](docs/flows.md)
 
 <a name="how-forge-works"></a>
 [Execution and recovery details](docs/first-workflow.md#how-forge-works)
