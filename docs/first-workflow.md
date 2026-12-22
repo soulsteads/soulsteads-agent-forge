@@ -1,6 +1,9 @@
-# Install Forge and run your first workflow
+# Developer example: run a sample workflow
 
 [Back to the project overview](../README.md)
+
+For a persistent installation and your own workflows, start with [the install guide](install.md).
+The example below uses a separate, disposable PostgreSQL database. Do not run it against your Forge workspace.
 
 ## Quick start
 
@@ -8,7 +11,9 @@ Prefer Docker or Podman? See the [container deployment guide](../docs/containers
 For systemd setup or migration from `agent-forge`, see the
 [service installation guide](../docs/operations.md#runner-probes-definitions-transfer-and-the-service-unit).
 
-### Start with one Bash script
+### Run the optional example with Bash
+
+<a name="start-with-one-bash-script"></a>
 
 On Linux x86-64, install Bash, curl, jq, timeout, tar, sha256sum, and the
 PostgreSQL client `psql`. Set `FORGE_DATABASE_URL` privately to a **dedicated,
@@ -128,9 +133,9 @@ Debian packages are available for amd64 and arm64 Linux. Verify the package
 against the same release's `SHA256SUMS` before extraction or installation.
 Run `soulsteads-forge --version` after installation.
 
-The [Linux Bash quickstart](#quick-start) defaults to the verified v0.3.0
+The [optional developer script](#start-with-one-bash-script) defaults to the verified v0.3.0
 Linux x86_64 build. Set `FORGE_BINARY` to use a separately verified CLI.
-The quickstart requires an existing empty PostgreSQL database. The Mac archive
+The developer script requires a separate, empty PostgreSQL database. The Mac archive
 contains the CLI and requires a separate PostgreSQL instance. It has no
 Developer ID signature or notarization.
 
