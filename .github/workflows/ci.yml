@@ -36,22 +36,6 @@ jobs:
             printf 'FORGE_BINARY=%s/forge-install/bin/soulsteads-forge\n' "$RUNNER_TEMP"
             printf 'TMPDIR=%s\n' "$RUNNER_TEMP"
           } >> "$GITHUB_ENV"
-      - name: Check documented bootstrap download failures
-        shell: bash
-        run: |
-          export BOOTSTRAP_QA="$(mktemp -d)"
-          trap 'rm -rf "$BOOTSTRAP_QA"' EXIT
-          printf '#!/bin/bash\nexit 22\n' > "$BOOTSTRAP_QA/curl"
-          chmod +x "$BOOTSTRAP_QA/curl"
-          for doc in README.md docs/install.md; do
-            command=$(grep -F '/main/scripts/install-release.sh | bash' "$doc")
-            if PATH="$BOOTSTRAP_QA:$PATH" bash --noprofile --norc -c "$command"; then
-              echo "Failed download returned success: $doc" >&2
-              exit 1
-            else
-              test "$?" -eq 22
-            fi
-          done
       - name: Install the published release through the README entry point
         shell: bash
         run: |

@@ -12,8 +12,8 @@ to start the dashboard.
 In Bash, install the published CLI without cloning the repository:
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/scripts/install-release.sh | bash)
-export PATH="$HOME/.local/bin:$PATH"
+(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/scripts/install-release.sh | bash) &&
+export PATH="$HOME/.local/bin:$PATH" &&
 soulsteads-forge --version
 ```
 
@@ -46,13 +46,31 @@ shell history, Git, and logs.
 ### Install a user service on Linux
 
 With an active systemd user session, save the URL in a private environment
-file and register Forge under your account. These commands create the file
-only if it does not exist; if Forge already has a service, use its existing
-environment file and stop there rather than replacing its settings.
+file once, in the private Forge home you initialized above. This creates
+`service.env` only if that name is free:
 
 ```bash
-test -n "${FORGE_DATABASE_URL:-}" &&
-(umask 077; set -o noclobber; printf 'FORGE_DATABASE_URL=%s\n' "$FORGE_DATABASE_URL" > "$FORGE_HOME/service.env") &&
+(
+  set -eu
+  cd -- "${FORGE_HOME:?Set FORGE_HOME first}"
+  test -n "${FORGE_DATABASE_URL:-}"
+  umask 077
+  stage=$(mktemp -d ./.service-env.XXXXXXXX)
+  trap 'rm -f -- "$stage/service.env"; rmdir -- "$stage"' EXIT
+  printf 'FORGE_DATABASE_URL=%s\n' "$FORGE_DATABASE_URL" > "$stage/service.env"
+  ln -- "$stage/service.env" .
+)
+```
+
+Before proceeding, make sure `service.env` is a regular file owned by your
+account, with mode `0600` and the URL for this home's database. If the file
+already exists, check it privately rather than recreating it or printing its
+contents. If you already have a working Forge service, keep its settings.
+
+Preview and register the service. If preview or startup fails, fix the
+reported problem and retry just this block with the same home and file:
+
+```bash
 soulsteads-forge service preview --env-file "$FORGE_HOME/service.env" &&
 soulsteads-forge service install --env-file "$FORGE_HOME/service.env" --start
 ```

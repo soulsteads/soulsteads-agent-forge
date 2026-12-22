@@ -169,6 +169,7 @@ tests/safety.rs
 tests/test_acp_qualification.py
 tests/test_debian_package.py
 tests/test_export_source.py
+tests/test_install_docs.py
 tests/test_network_qualification.py
 tests/test_publication_checks.py
 tests/test_quickstart_db_guard.py
