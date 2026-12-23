@@ -51,7 +51,7 @@
   <div><p class="eyebrow" id="connection-title">Sign in to Forge</p><p id="status" role="status">Use an actor token to access this Forge home.</p></div>
   <div id="connection-credentials">
     <form id="connect"><label class="connection-token">Bearer token<input id="token" type="password" autocomplete="off" required aria-describedby="token-help"></label><button id="connect-submit" class="primary">Connect</button></form>
-    <small id="token-help">Use an actor token. The token stays in this tab.</small>
+    <small id="token-help">Use an actor token. Forge exchanges it for a browser-only session that ends at sign-out or after one hour.</small>
     <details class="connection-help"><summary>Where do I find my token?</summary>
       <p>Use the token assigned to you. If you initialized this Forge home, find <code>actors.operator.token</code> in its private <code>config.json</code>. Keep the token private.</p>
       <a href="https://github.com/soulsteads/soulsteads-agent-forge#quick-start" target="_blank" rel="noopener noreferrer">Forge quick start (opens in a new tab)</a>

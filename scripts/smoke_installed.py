@@ -286,8 +286,15 @@ def main():
 
                 def connect(tab=page, actor_token=token):
                     tab.locator('#token').fill(actor_token)
-                    tab.get_by_role('button', name='Connect', exact=True).click()
+                    with tab.expect_response(lambda response: response.url == url + '/api/browser/session'
+                                             and response.request.method == 'POST') as enrolled:
+                        tab.get_by_role('button', name='Connect', exact=True).click()
+                    assert enrolled.value.status == 200
+                    session = enrolled.value.json()['session']
+                    assert session != actor_token
+                    expect(tab.locator('#token')).to_have_value('')
                     expect(tab.locator('#status')).to_contain_text('Current as of')
+                    return session
 
                 def is_method(method):
                     return lambda response: response.url == url + '/api' and (
@@ -348,7 +355,15 @@ def main():
                 page.get_by_role('button', name='Connect', exact=True).press('Enter')
                 expect(page.locator('#status')).to_contain_text('Could not sign in')
                 expect(page.locator('#token')).to_be_focused()
-                connect()
+                session = connect()
+                with page.expect_response(lambda response: response.url == url + '/api/browser/session'
+                                          and response.request.method == 'DELETE') as signed_out:
+                    page.get_by_role('button', name='Sign out', exact=True).click()
+                assert signed_out.value.status == 204
+                expect(page.locator('#token')).to_be_visible()
+                assert page.request.post(url + '/api', headers={'Authorization': 'ForgeSession ' + session},
+                                         data={'method': 'skills', 'params': {}}).status == 401
+                assert connect() != session
                 nav_links = page.locator('#forge-navigation a[data-view]:not([data-plugin-nav])')
                 icons = nav_links.locator('.nav-icon[aria-hidden="true"]')
                 assert nav_links.count() > 0

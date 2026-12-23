@@ -584,3 +584,190 @@ async fn streamable_mcp_over_https_uses_the_configured_certificate() {
         .unwrap();
     exercise_mcp(&client, &base, &core).await;
 }
+
+#[tokio::test]
+async fn dashboard_sessions_keep_actor_scope_revoke_and_exclude_mcp() {
+    let (_home, core) = core();
+    enable_mcp(&core);
+    let base = serve(core.clone()).await;
+    let client = reqwest::Client::new();
+    let login = || client.post(format!("{base}/api/browser/session"));
+    let reader = &core.policy.actors["stranger"].token;
+    assert_eq!(login().send().await.unwrap().status(), 401);
+    assert_eq!(
+        login()
+            .bearer_auth("invalid")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let reply = login().bearer_auth(reader).send().await.unwrap();
+    assert_eq!(reply.status(), 200);
+    assert_eq!(reply.headers()["cache-control"], "no-store");
+    let body: Value = reply.json().await.unwrap();
+    let session = body["session"].as_str().unwrap();
+    assert_ne!(session, reader);
+    assert_eq!(body["expires_in_seconds"], 3600);
+    assert_eq!(body.as_object().unwrap().len(), 2);
+    let auth = format!("ForgeSession {session}");
+    let read = || {
+        client
+            .post(format!("{base}/api"))
+            .json(&json!({"method":"skills","params":{}}))
+    };
+    assert_eq!(
+        read()
+            .header("authorization", &auth)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        read().bearer_auth(session).send().await.unwrap().status(),
+        403
+    );
+    assert_eq!(
+        login()
+            .header("authorization", &auth)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let registration = json!({"method":"register","params":{"work_id":"browser-forbidden","definition":{"type":"echo","input":{"text":"fixture"}}}});
+    assert_eq!(
+        client
+            .post(format!("{base}/api"))
+            .header("authorization", &auth)
+            .json(&registration)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert!(
+        !core.policy.actors["stranger"]
+            .capabilities
+            .contains(&"register".to_owned())
+    );
+    assert_eq!(
+        mcp_request(&client,&base,"initialize",json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"forge-test","version":"1"}}))
+            .header("authorization", &auth).send().await.unwrap().status(),
+        401
+    );
+    // A session cannot read a different actor's run stream.
+    let existing = admit(&core, "browser-session-owned-run");
+    assert_eq!(
+        client
+            .post(format!("{base}/api/stream"))
+            .header("authorization", &auth)
+            .json(&json!({"run_id":existing.dbos_id}))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    // Only the explicit browser session is revoked. The configured actor bearer
+    // remains valid across browser sign-out.
+    assert_eq!(
+        client
+            .delete(format!("{base}/api/browser/session"))
+            .header("authorization", &auth)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        204
+    );
+    assert_eq!(
+        read()
+            .header("authorization", &auth)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        read().bearer_auth(reader).send().await.unwrap().status(),
+        200
+    );
+    assert_eq!(
+        client
+            .delete(format!("{base}/api/browser/session"))
+            .header("authorization", &auth)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        204
+    );
+    assert_eq!(
+        client
+            .delete(format!("{base}/api/browser/session"))
+            .bearer_auth(reader)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let next: Value = login()
+        .bearer_auth(reader)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_ne!(next["session"], session);
+    // A real stream opened by an owner session also closes after that session
+    // is revoked. An already-admitted operation is not restarted or canceled.
+    let operator = &core.policy.actors["operator"].token;
+    let owner: Value = login()
+        .bearer_auth(operator)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let owner_auth = format!("ForgeSession {}", owner["session"].as_str().unwrap());
+    let mut stream = client
+        .post(format!("{base}/api/stream"))
+        .header("authorization", &owner_auth)
+        .json(&json!({"run_id":existing.dbos_id}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stream.status(), 200);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(5), stream.chunk())
+            .await
+            .unwrap()
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        client
+            .delete(format!("{base}/api/browser/session"))
+            .header("authorization", &owner_auth)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        204
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while stream.chunk().await.unwrap().is_some() {}
+    })
+    .await
+    .expect("browser stream remained open after logout");
+}

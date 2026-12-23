@@ -1,7 +1,7 @@
 let token='',selected=null;const $=id=>document.getElementById(id);function text(tag,value){const el=document.createElement(tag);el.textContent=value;return el}function button(label,fn){const b=text('button',label);b.type='button';b.onclick=()=>act(fn);return b}async function call(method, params = {}, credential = token) {
   const response = await fetch("/api", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + credential },
+    headers: { "Content-Type": "application/json", Authorization: "ForgeSession " + credential },
     body: JSON.stringify({ method, params }),
   });
   const body = await response.json();
@@ -48,8 +48,8 @@ function showConnectionTime(value) {
   time.setAttribute('title', value);
   $('status').replaceChildren('Current as of ', time);
 }
-async function pluginFetch(id,sub,init={}){if(typeof sub!=='string'||sub.startsWith('/')||sub.split('/').includes('..'))throw Error('Invalid plugin route');const headers=new Headers(init.headers||{});headers.set('Authorization','Bearer '+token);return fetch('/api/plugins/'+encodeURIComponent(id)+'/'+sub,{...init,headers,credentials:'omit'})}
-async function streamFetch(runId,signal){return fetch('/api/stream',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({run_id:runId}),signal,credentials:'omit'})}
+async function pluginFetch(id,sub,init={}){if(typeof sub!=='string'||sub.startsWith('/')||sub.split('/').includes('..'))throw Error('Invalid plugin route');const headers=new Headers(init.headers||{});headers.set('Authorization','ForgeSession '+token);return fetch('/api/plugins/'+encodeURIComponent(id)+'/'+sub,{...init,headers,credentials:'omit'})}
+async function streamFetch(runId,signal){return fetch('/api/stream',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'ForgeSession '+token},body:JSON.stringify({run_id:runId}),signal,credentials:'omit'})}
 window.forge={call,pluginFetch,stream:streamFetch,parseJson:parseAuthoringJson,connected:()=>!!token,status:t=>{$('status').textContent=t},onConnect:[]};
 $('inspect-detail').onsubmit=e=>{e.preventDefault();const f=new FormData(e.target);act(()=>{const kind=f.get('kind'),value=f.get('selector');let selectors={};if(kind==='effect'){if(!value)throw Error('An effect ID is required');selectors.effect_id=value}if(kind==='step'){const id=Number(value);if(!value||!Number.isSafeInteger(id)||id<0)throw Error('A nonnegative step number is required');selectors.step_id=id}return inspect(f.get('run_id'),selectors)})};
 $('connect').onsubmit = async (event) => {
@@ -65,17 +65,25 @@ $('connect').onsubmit = async (event) => {
   }
   submit.disabled = true;
   $('status').textContent = 'Signing in…';
-  let initial;
+  let initial, browserSession;
   try {
-    initial = await call('snapshot', {}, credential);
+    const response = await fetch('/api/browser/session', {
+      method: 'POST', headers: {Authorization: 'Bearer ' + credential},
+      signal: AbortSignal.timeout(10000)
+    });
+    const body = await response.json();
+    if (!response.ok || !body.session) throw Error(body.error || 'Browser sign-in unavailable');
+    browserSession = body.session;
+    initial = await call('snapshot', {}, browserSession);
   } catch (error) {
+    if (browserSession) await endBrowserSession(browserSession).catch(() => {});
     $('status').textContent = 'Could not sign in. ' + error.message;
     input.focus();
     return;
   } finally {
     submit.disabled = false;
   }
-  token = credential;
+  token = browserSession;
   $('connection-title').textContent = 'Forge connection';
   $('connection-credentials').hidden = true;
   $('connection-actions').hidden = false;
@@ -86,5 +94,25 @@ $('connect').onsubmit = async (event) => {
     $('status').textContent = 'Failed / state may be stale: ' + error.message;
   }
 };
-$('sign-out').onclick = () => location.reload();
+async function endBrowserSession(credential) {
+  const response = await fetch('/api/browser/session', {
+    method: 'DELETE', headers: {Authorization: 'ForgeSession ' + credential},
+    signal: AbortSignal.timeout(10000)
+  });
+  if (!response.ok) throw Error('Browser session revocation unavailable');
+}
+$('sign-out').onclick = async () => {
+  if (!token) return;
+  const credential = token;
+  token = '';
+  $('sign-out').disabled = true;
+  $('status').textContent = 'Signing out…';
+  try {
+    await endBrowserSession(credential);
+  } catch (_) {
+    window.alert('Forge could not confirm server-side sign-out. This tab will lock locally; the browser session also has a fixed expiry.');
+  } finally {
+    location.reload();
+  }
+};
 $('refresh').onclick=()=>act(async()=>{});$('register').onsubmit=e=>{e.preventDefault();const f=new FormData(e.target);act(()=>call('register',{work_id:f.get('work_id'),definition:{type:f.get('type'),input:parseAuthoringJson(f.get('input'))}}))};$('schedule').onsubmit=e=>{e.preventDefault();act(()=>{const f=Object.fromEntries(new FormData(e.target));f.params=parseAuthoringJson(f.params);return call('schedule',f)})};$('reconcile').onsubmit=e=>{e.preventDefault();const f=new FormData(e.target);act(()=>call('reconcile',{run_id:f.get('run_id'),decision:f.get('decision'),note:f.get('note'),output:JSON.parse(f.get('output')),settled:f.has('settled'),...(f.get('effect_id')?{effect_id:f.get('effect_id')}:{})}))};
