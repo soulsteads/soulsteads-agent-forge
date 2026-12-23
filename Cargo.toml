@@ -41,6 +41,7 @@ serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 thiserror = "2"
 sha2 = "=0.10.8"
+ring = "=0.17.14"
 libc = "=0.2.191"
 getrandom = "=0.2.10"
 tokio = { version = "=1.50.0", features = ["macros", "rt-multi-thread", "process", "io-util", "io-std", "signal", "net", "time"] }

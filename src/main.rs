@@ -91,6 +91,10 @@ enum Command {
         command: Backups,
     },
     Serve {
+        /// Issue a one-time browser owner enrollment code for this configured actor.
+        /// Requires an interactive foreground terminal; cannot replace an existing account.
+        #[arg(long)]
+        enroll_browser_owner: Option<String>,
         /// Loopback address. Default: FORGE_HOST, then config.json `server.host`.
         #[arg(long)]
         host: Option<IpAddr>,
@@ -371,7 +375,11 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             println!("Forge home initialized; keep config.json private");
             Ok(())
         }
-        Command::Serve { host, port } => {
+        Command::Serve {
+            host,
+            port,
+            enroll_browser_owner,
+        } => {
             let policy = agent_forge::core::load_policy(&home)?;
             let overrides = Overrides {
                 host,
@@ -379,7 +387,8 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 ..overrides
             };
             let settings = Settings::resolve(home, &policy, &overrides, env)?;
-            agent_forge::server::serve(settings, policy).await
+            agent_forge::server::serve_with_browser_owner(settings, policy, enroll_browser_owner)
+                .await
         }
         Command::Backup { destination } => {
             let policy = agent_forge::core::load_policy(&home)?;

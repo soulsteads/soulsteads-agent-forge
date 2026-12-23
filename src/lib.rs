@@ -13,6 +13,7 @@ mod configstore_files {
 
 pub mod approvals;
 pub mod backup;
+mod browser_owner;
 mod browser_sessions;
 pub mod canonical;
 

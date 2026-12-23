@@ -106,7 +106,37 @@ session lasts at most one hour and does not survive the Forge service restarting
 Closing or refreshing a tab clears its local credential, but only **Sign out**
 confirms server-side revocation; abandoned sessions expire automatically.
 The original configured actor token remains valid for the CLI, HTTP API and MCP;
-sign-out does not rotate it. Browser owner-account enrollment is not yet supported.
+sign-out does not rotate it.
+
+### Optional: create a browser owner account
+
+Use this on a new or existing home when you want a username and password for
+the dashboard instead of entering an actor token. Stop the Forge service or
+foreground process, then start it in an interactive host terminal with the
+same home and PostgreSQL settings:
+
+```bash
+soulsteads-forge serve --enroll-browser-owner operator
+```
+
+`operator` is the explicit existing configured actor name. The command prints
+a one-time setup code when the dashboard is ready. Open the dashboard, choose
+a username and a password of at least 15 characters, and enter the code under
+**Create account**. Sign in using your new credentials. The account has exactly
+the permissions of the selected actor, not a new privilege level.
+
+The code expires after 15 minutes or five failed code attempts, and is
+invalidated when the process ends. A normal startup never issues a code.
+After successful enrollment, start Forge normally; the account persists in its
+private admission database and the enrollment command refuses a second
+account. If an unused code expires, stop the foreground process and issue a
+new code. There is no public registration, password reset, or silent account
+replacement. Existing CLI, API and MCP actor credentials remain independent.
+Rotating or removing the bound actor credential invalidates this browser
+account's access; the independently configured actor-token sign-in remains
+available. Back up the private home carefully because it includes the password
+verifier. Restoring an older backup restores its account state, but never a
+pending code or browser session.
 
 Your workspace starts empty. Follow the [workflow guide](flows.md) to define
 work using your own inputs. Use the dashboard to follow runs and schedules.
