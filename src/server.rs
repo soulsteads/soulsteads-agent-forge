@@ -439,7 +439,9 @@ async fn dispatch(core: &Arc<Core>, actor: &str, request: Request) -> Result<Val
 }
 /// Status and message of a failed operation; never includes internal detail.
 fn failure(error: &anyhow::Error) -> (StatusCode, String) {
-    if let Some(e) = error.downcast_ref::<Denied>() {
+    if error.is::<BrowserSessionEnded>() {
+        (StatusCode::UNAUTHORIZED, error.to_string())
+    } else if let Some(e) = error.downcast_ref::<Denied>() {
         (StatusCode::FORBIDDEN, {
             let _ = e;
             error.to_string()
@@ -478,6 +480,70 @@ fn bearer(core: &Core, headers: &HeaderMap) -> Result<String> {
         .ok_or(Denied("Bearer authentication required"))?;
     core.actor(token)
 }
+// A browser session has its own authorization scheme. It is intentionally
+// accepted only at dashboard HTTP routes, never by authorize_mcp or CLI bearer checks.
+#[derive(Debug)]
+struct BrowserSessionEnded;
+impl std::fmt::Display for BrowserSessionEnded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Browser session ended; sign in again")
+    }
+}
+impl std::error::Error for BrowserSessionEnded {}
+
+fn session_key(headers: &HeaderMap) -> Option<crate::browser_sessions::SessionKey> {
+    headers
+        .get("authorization")?
+        .to_str()
+        .ok()?
+        .strip_prefix("ForgeSession ")
+        .and_then(crate::browser_sessions::SessionKey::parse)
+}
+
+fn dashboard_actor(
+    core: &Core,
+    headers: &HeaderMap,
+) -> Result<(String, Option<crate::browser_sessions::SessionKey>)> {
+    if headers
+        .get("authorization")
+        .and_then(|h| h.to_str().ok())
+        .is_some_and(|value| value.starts_with("ForgeSession "))
+    {
+        let key = session_key(headers).ok_or(BrowserSessionEnded)?;
+        let actor = core
+            .browser_sessions
+            .actor(key)
+            .ok_or(BrowserSessionEnded)?;
+        return Ok((actor, Some(key)));
+    }
+    Ok((bearer(core, headers)?, None))
+}
+
+async fn browser_session_start(State(core): State<Arc<Core>>, headers: HeaderMap) -> Response {
+    let Ok(actor) = bearer(&core, &headers) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error":"Actor credential not accepted"})),
+        )
+            .into_response();
+    };
+    match core.browser_sessions.issue(&actor) {
+        Ok(Some(token)) => Json(json!({"session":token,"expires_in_seconds":crate::browser_sessions::TTL.as_secs()})).into_response(),
+        Ok(None) => (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error":"Too many browser sessions; sign out of another tab or wait for expiry"}))).into_response(),
+        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error":"Browser sign-in unavailable"}))).into_response(),
+    }
+}
+
+async fn browser_session_end(State(core): State<Arc<Core>>, headers: HeaderMap) -> Response {
+    let Some(key) = session_key(&headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    match core.browser_sessions.revoke(key) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
 pub(crate) async fn invoke_mcp(
     core: &Arc<Core>,
     actor: &str,
@@ -533,7 +599,7 @@ async fn plugin_http(
     body: Bytes,
 ) -> Response {
     let result = async {
-        let actor = bearer(&core, &headers)?;
+        let (actor, _) = dashboard_actor(&core, &headers)?;
         core.plugin_api(
             &actor,
             &id,
@@ -602,25 +668,45 @@ async fn stream(
     headers: HeaderMap,
     Json(body): Json<StreamRequest>,
 ) -> Response {
-    let opened = (|| -> Result<()> {
-        let actor = bearer(&core, &headers)?;
+    let opened = (|| -> Result<Option<crate::browser_sessions::SessionKey>> {
+        let (actor, session) = dashboard_actor(&core, &headers)?;
         core.owned(&actor, &body.run_id)?;
-        Ok(())
+        Ok(session)
     })();
-    if let Err(error) = opened {
-        let (status, message) = failure(&error);
-        return (status, Json(json!({"ok":false,"error":message}))).into_response();
-    }
+    let session = match opened {
+        Ok(session) => session,
+        Err(error) => {
+            let (status, message) = failure(&error);
+            return (status, Json(json!({"ok":false,"error":message}))).into_response();
+        }
+    };
+    let authorizer = core.clone();
     let events = futures::stream::unfold(
-        crate::run_logs::RunStream::new(core, body.run_id),
-        |mut state| async move {
+        (
+            crate::run_logs::RunStream::new(core, body.run_id),
+            authorizer,
+            session,
+        ),
+        |(mut state, authorizer, session)| async move {
+            let active =
+                || session.is_none_or(|key| authorizer.browser_sessions.actor(key).is_some());
             let bytes: Vec<u8> = loop {
+                if !active() {
+                    return None;
+                }
                 let batch = state.next_batch().await?;
+                // A session can end while the polling interval is waiting.
+                if !active() {
+                    return None;
+                }
                 if !batch.is_empty() {
                     break batch.iter().flat_map(|b| b.to_vec()).collect();
                 }
             };
-            Some((Ok::<_, std::convert::Infallible>(Bytes::from(bytes)), state))
+            Some((
+                Ok::<_, std::convert::Infallible>(Bytes::from(bytes)),
+                (state, authorizer, session),
+            ))
         },
     );
     let mut response = Response::new(axum::body::Body::from_stream(events));
@@ -647,7 +733,7 @@ async fn api(
     Json(body): Json<Request>,
 ) -> Response {
     let result = async {
-        let actor = bearer(&core, &headers)?;
+        let (actor, _) = dashboard_actor(&core, &headers)?;
         dispatch(&core, &actor, body).await
     }
     .await;
@@ -732,6 +818,10 @@ pub(crate) fn router(core: Arc<Core>) -> Router {
         )
         .route("/assets/{name}", get(static_asset))
         .route("/api", post(api))
+        .route(
+            "/api/browser/session",
+            post(browser_session_start).delete(browser_session_end),
+        )
         .route("/api/stream", post(stream))
         .route("/api/plugins/{id}/{*rest}", any(plugin_http))
         .route("/plugins/{id}/assets/{*path}", get(plugin_asset))

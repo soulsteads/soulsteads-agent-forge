@@ -100,6 +100,14 @@ paste that token into the dashboard's **Sign in** form. This is the Forge
 operator token, not the PostgreSQL password. Keep the file and the token
 private.
 
+Forge exchanges the actor token for a short-lived, browser-only session. Select
+**Sign out** to revoke that browser session and clear the dashboard. The
+session lasts at most one hour and does not survive the Forge service restarting.
+Closing or refreshing a tab clears its local credential, but only **Sign out**
+confirms server-side revocation; abandoned sessions expire automatically.
+The original configured actor token remains valid for the CLI, HTTP API and MCP;
+sign-out does not rotate it. Browser owner-account enrollment is not yet supported.
+
 Your workspace starts empty. Follow the [workflow guide](flows.md) to define
 work using your own inputs. Use the dashboard to follow runs and schedules.
 

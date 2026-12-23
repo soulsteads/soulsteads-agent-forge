@@ -284,6 +284,7 @@ pub struct Core {
     pub settings: OnceLock<Settings>,
     /// Serializes read-modify-write edits of `config.json`.
     pub(crate) config_lock: std::sync::Mutex<()>,
+    pub(crate) browser_sessions: crate::browser_sessions::BrowserSessions,
     pub(crate) schedule_locks: crate::schedule_edit::ScheduleLocks,
     /// The latest online backup started through the service.
     pub(crate) backup_job: std::sync::Mutex<Option<Value>>,
@@ -313,6 +314,7 @@ impl Core {
             client: OnceLock::new(),
             settings: OnceLock::new(),
             config_lock: Default::default(),
+            browser_sessions: Default::default(),
             schedule_locks: Default::default(),
             backup_job: Default::default(),
             probes: Default::default(),
