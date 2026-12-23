@@ -91,6 +91,7 @@ scripts/smoke_quickstart_guard.py
 skills/forge-operations/SKILL.md
 src/approvals.rs
 src/backup.rs
+src/browser_sessions.rs
 src/canonical.rs
 src/cli_views.rs
 src/client.rs
