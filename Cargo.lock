@@ -2687,6 +2687,7 @@ dependencies = [
  "jsonschema",
  "libc",
  "reqwest",
+ "ring",
  "rmcp",
  "rusqlite",
  "serde",
