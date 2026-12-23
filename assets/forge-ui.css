@@ -210,3 +210,45 @@ pre.transcript{max-height:260px;min-height:48px;overflow:auto;white-space:pre-wr
 @media (forced-colors: active) {
   .app-sidebar :focus-visible { outline-color: Highlight; }
 }
+
+/* The signed-out dashboard is a compact sign-in surface, not a second dashboard. */
+.auth-brand { display: none; }
+body.dashboard.auth-pending {
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+.dashboard.auth-pending .app-sidebar,
+.dashboard.auth-pending main > section:not(.connection-bar) { display: none; }
+.dashboard.auth-pending main { width: 100%; max-width: 30rem; padding: 20px; }
+.dashboard.auth-pending .connection-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 18px;
+  margin: 0;
+  padding: clamp(20px, 5vw, 30px);
+}
+.dashboard.auth-pending .auth-brand { display: flex; align-items: center; gap: 10px; }
+.dashboard.auth-pending .auth-brand .brand-mark { inline-size: 42px; block-size: 42px; flex-basis: 42px; }
+.dashboard.auth-pending .auth-brand .suite-label { display: block; font-size: .74rem; font-weight: 700; color: var(--muted); }
+.dashboard.auth-pending .auth-brand strong { display: block; font-size: 1.2rem; line-height: 1.3; }
+.dashboard.auth-pending #connection-title { font-size: clamp(1.35rem, 5vw, 1.65rem); line-height: 1.2; letter-spacing: -.03em; text-transform: none; color: var(--text); margin-bottom: 6px; }
+.dashboard.auth-pending #connection-credentials { flex: auto; inline-size: 100%; }
+.dashboard.auth-pending #connection-credentials form { flex-direction: column; align-items: stretch; gap: 12px; }
+.dashboard.auth-pending #connection-credentials form label,
+.dashboard.auth-pending #connection-credentials form input,
+.dashboard.auth-pending #connection-credentials form button { inline-size: 100%; min-inline-size: 0; }
+.dashboard.auth-pending #connection-credentials form input,
+.dashboard.auth-pending #connection-credentials :is(button, summary) { min-block-size: 44px; }
+.dashboard.auth-pending #connection-credentials summary { display: flex; align-items: center; cursor: pointer; }
+.dashboard.auth-pending #connection-credentials summary::before { content: ''; border-left: 6px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; margin-inline-end: 9px; }
+.dashboard.auth-pending #connection-credentials details[open] summary::before { transform: rotate(90deg); }
+.dashboard.auth-pending #owner-toggle { margin-top: 8px; inline-size: 100%; }
+.dashboard.auth-pending .connection-help { margin: 4px 0; padding: 0; }
+.dashboard.auth-pending #owner-help { margin-block: -4px 0; }
+@media (max-width: 480px) {
+  .dashboard.auth-pending main { padding: 14px; }
+}
