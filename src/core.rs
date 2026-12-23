@@ -284,6 +284,7 @@ pub struct Core {
     pub settings: OnceLock<Settings>,
     /// Serializes read-modify-write edits of `config.json`.
     pub(crate) config_lock: std::sync::Mutex<()>,
+    pub(crate) browser_owner: crate::browser_owner::BrowserOwner,
     pub(crate) browser_sessions: crate::browser_sessions::BrowserSessions,
     pub(crate) schedule_locks: crate::schedule_edit::ScheduleLocks,
     /// The latest online backup started through the service.
@@ -301,7 +302,7 @@ impl Core {
     ) -> Result<Arc<Self>> {
         safety::private_mkdir(&paths.outputs)?;
         safety::private_mkdir(&paths.effect_locks)?;
-        store.write(|c|{c.execute_batch("CREATE TABLE IF NOT EXISTS forge_work(id TEXT PRIMARY KEY,owner TEXT NOT NULL,definition TEXT NOT NULL,enabled INTEGER NOT NULL,created REAL NOT NULL);CREATE TABLE IF NOT EXISTS forge_audit(id INTEGER PRIMARY KEY,actor TEXT,action TEXT,target TEXT,detail TEXT,created REAL);CREATE TABLE IF NOT EXISTS forge_schedules(name TEXT PRIMARY KEY,context TEXT NOT NULL,cron TEXT NOT NULL,tz TEXT NOT NULL);CREATE TABLE IF NOT EXISTS forge_inputs(digest TEXT PRIMARY KEY,payload TEXT NOT NULL);CREATE TABLE IF NOT EXISTS forge_run_fences(run_id TEXT PRIMARY KEY);CREATE TABLE IF NOT EXISTS forge_plugins(id TEXT PRIMARY KEY,version TEXT NOT NULL,state TEXT NOT NULL,manifest TEXT NOT NULL,manifest_sha256 TEXT NOT NULL,installed REAL NOT NULL);CREATE TABLE IF NOT EXISTS forge_plugin_resources(work_id TEXT PRIMARY KEY,plugin_id TEXT NOT NULL,kind TEXT NOT NULL,resource_id TEXT NOT NULL,schedule_name TEXT);CREATE TABLE IF NOT EXISTS forge_flow_effects(run_id TEXT NOT NULL,slot TEXT NOT NULL,invocation_digest TEXT NOT NULL,action_digest TEXT NOT NULL,state TEXT NOT NULL,receipt TEXT,action TEXT NOT NULL,decision TEXT,PRIMARY KEY(run_id,slot));")?;c.execute_batch(crate::approvals::SCHEMA)?;c.execute_batch(crate::lost_runs::SCHEMA)?;crate::schedule_edit::migrate(c)?;Ok(())})?;
+        store.write(|c|{c.execute_batch("CREATE TABLE IF NOT EXISTS forge_work(id TEXT PRIMARY KEY,owner TEXT NOT NULL,definition TEXT NOT NULL,enabled INTEGER NOT NULL,created REAL NOT NULL);CREATE TABLE IF NOT EXISTS forge_audit(id INTEGER PRIMARY KEY,actor TEXT,action TEXT,target TEXT,detail TEXT,created REAL);CREATE TABLE IF NOT EXISTS forge_schedules(name TEXT PRIMARY KEY,context TEXT NOT NULL,cron TEXT NOT NULL,tz TEXT NOT NULL);CREATE TABLE IF NOT EXISTS forge_inputs(digest TEXT PRIMARY KEY,payload TEXT NOT NULL);CREATE TABLE IF NOT EXISTS forge_run_fences(run_id TEXT PRIMARY KEY);CREATE TABLE IF NOT EXISTS forge_plugins(id TEXT PRIMARY KEY,version TEXT NOT NULL,state TEXT NOT NULL,manifest TEXT NOT NULL,manifest_sha256 TEXT NOT NULL,installed REAL NOT NULL);CREATE TABLE IF NOT EXISTS forge_plugin_resources(work_id TEXT PRIMARY KEY,plugin_id TEXT NOT NULL,kind TEXT NOT NULL,resource_id TEXT NOT NULL,schedule_name TEXT);CREATE TABLE IF NOT EXISTS forge_flow_effects(run_id TEXT NOT NULL,slot TEXT NOT NULL,invocation_digest TEXT NOT NULL,action_digest TEXT NOT NULL,state TEXT NOT NULL,receipt TEXT,action TEXT NOT NULL,decision TEXT,PRIMARY KEY(run_id,slot));")?;c.execute_batch(crate::approvals::SCHEMA)?;c.execute_batch(crate::lost_runs::SCHEMA)?;crate::schedule_edit::migrate(c)?;crate::browser_owner::migrate(c)?;Ok(())})?;
         Ok(Arc::new(Self {
             home: paths.home.clone(),
             paths,
@@ -314,6 +315,7 @@ impl Core {
             client: OnceLock::new(),
             settings: OnceLock::new(),
             config_lock: Default::default(),
+            browser_owner: Default::default(),
             browser_sessions: Default::default(),
             schedule_locks: Default::default(),
             backup_job: Default::default(),

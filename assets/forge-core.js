@@ -83,6 +83,9 @@ $('connect').onsubmit = async (event) => {
   } finally {
     submit.disabled = false;
   }
+  await connectedBrowser(browserSession,initial);
+};
+async function connectedBrowser(browserSession,initial) {
   token = browserSession;
   $('connection-title').textContent = 'Forge connection';
   $('connection-credentials').hidden = true;
@@ -93,7 +96,70 @@ $('connect').onsubmit = async (event) => {
   } catch (error) {
     $('status').textContent = 'Failed / state may be stale: ' + error.message;
   }
+}
+let ownerMode='legacy', ownerBusy=false;
+function applyOwnerMode(mode, useOwner=true) {
+  ownerMode=mode;
+  const available=mode==='account'||mode==='enrollment';
+  const show=available&&useOwner;
+  $('owner-connect').hidden=!show;
+  $('connect').hidden=show;
+  $('token-help').hidden=show;
+  $('owner-toggle').hidden=!available;
+  $('owner-toggle').textContent=show?'Use actor token instead':'Use browser account';
+  $('owner-code-label').hidden=mode!=='enrollment';
+  $('owner-code').required=mode==='enrollment';
+  $('owner-password').autocomplete=mode==='enrollment'?'new-password':'current-password';
+  $('owner-submit').textContent=mode==='enrollment'?'Create account':'Sign in';
+  $('owner-help').textContent=mode==='enrollment'?'Use the setup code from the foreground Forge terminal. Choose a password with at least 15 characters.':'Use your enrolled browser account.';
+}
+async function checkOwnerMode() {
+  try {
+    const response=await fetch('/api/browser/account',{signal:AbortSignal.timeout(10000)});
+    if (!response.ok) return;
+    const body=await response.json();
+    if (!token && !ownerBusy && !$('connect-submit').disabled) applyOwnerMode(body.mode);
+  } catch (_) { /* Actor-token login remains available for the existing path. */ }
+}
+$('owner-toggle').onclick=()=>{
+  if (ownerBusy||$('connect-submit').disabled) return;
+  $('owner-code').value='';$('owner-password').value='';$('token').value='';
+  applyOwnerMode(ownerMode,$('owner-connect').hidden);
 };
+$('owner-connect').onsubmit=async event=>{
+  event.preventDefault();
+  if(token||ownerBusy||$('connect-submit').disabled)return;
+  ownerBusy=true;
+  const mode=ownerMode;
+  $('owner-submit').disabled=true;$('connect-submit').disabled=true;$('owner-toggle').disabled=true;
+  const user=$('owner-username').value.trim(),password=$('owner-password').value;
+  const body={username:user,password};
+  if(mode==='enrollment')body.code=$('owner-code').value;
+  $('owner-password').value='';$('owner-code').value='';
+  let browserSession;
+  try {
+    const response=await fetch(mode==='enrollment'?'/api/browser/account':'/api/browser/account/login',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)
+    });
+    if(!response.ok){const data=await response.json();throw Error(data.error||'Browser credentials not accepted');}
+    if(mode==='enrollment'){
+      applyOwnerMode('account');
+      $('status').textContent='Account created. Sign in with your new username and password.';
+      $('owner-password').focus();
+      return;
+    }
+    browserSession=(await response.json()).session;
+    if(!browserSession)throw Error('Browser session unavailable');
+    const initial=await call('snapshot',{},browserSession);
+    await connectedBrowser(browserSession,initial);
+  }catch(e){
+    if(browserSession)await endBrowserSession(browserSession).catch(()=>{});
+    $('status').textContent='Could not complete browser sign-in. '+e.message;
+  }finally{
+    ownerBusy=false;$('owner-submit').disabled=false;$('connect-submit').disabled=false;$('owner-toggle').disabled=false;
+  }
+};
+void checkOwnerMode();
 async function endBrowserSession(credential) {
   const response = await fetch('/api/browser/session', {
     method: 'DELETE', headers: {Authorization: 'ForgeSession ' + credential},

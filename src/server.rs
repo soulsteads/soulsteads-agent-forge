@@ -534,6 +534,98 @@ async fn browser_session_start(State(core): State<Arc<Core>>, headers: HeaderMap
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OwnerEnrollment {
+    code: String,
+    username: String,
+    password: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OwnerLogin {
+    username: String,
+    password: String,
+}
+fn browser_account_unavailable() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({"error":"Browser account unavailable"})),
+    )
+        .into_response()
+}
+fn browser_account_refused() -> Response {
+    (
+        StatusCode::UNAUTHORIZED,
+        Json(json!({"error":"Browser credentials or enrollment not accepted"})),
+    )
+        .into_response()
+}
+fn browser_account_busy() -> Response {
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        Json(json!({"error":"Wait a moment before trying again"})),
+    )
+        .into_response()
+}
+async fn browser_account_mode(State(core): State<Arc<Core>>) -> Response {
+    match core.browser_owner.mode(&core.store) {
+        Ok(mode) => Json(json!({"mode":mode})).into_response(),
+        Err(_) => browser_account_unavailable(),
+    }
+}
+async fn browser_owner_enroll(
+    State(core): State<Arc<Core>>,
+    Json(body): Json<OwnerEnrollment>,
+) -> Response {
+    let result = tokio::task::spawn_blocking(move || {
+        core.browser_owner.attempt(|| {
+            core.browser_owner.enroll(
+                &core.store,
+                &core.policy,
+                &body.code,
+                &body.username,
+                &body.password,
+            )
+        })
+    })
+    .await;
+    match result {
+        Ok(Ok(Some(true))) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Ok(Some(false))) => browser_account_refused(),
+        Ok(Ok(None)) => browser_account_busy(),
+        _ => browser_account_unavailable(),
+    }
+}
+async fn browser_owner_login(
+    State(core): State<Arc<Core>>,
+    Json(body): Json<OwnerLogin>,
+) -> Response {
+    let result = tokio::task::spawn_blocking(move || {
+        core.browser_owner.attempt(|| {
+            let Some(actor) = core.browser_owner.login(
+                &core.store,
+                &core.policy,
+                &body.username,
+                &body.password,
+            )?
+            else {
+                return Ok(None);
+            };
+            core.browser_sessions.issue(&actor)
+        })
+    })
+    .await;
+    match result {
+        Ok(Ok(Some(Some(token)))) => Json(
+            json!({"session":token,"expires_in_seconds":crate::browser_sessions::TTL.as_secs()}),
+        )
+        .into_response(),
+        Ok(Ok(Some(None))) => browser_account_refused(),
+        Ok(Ok(None)) => browser_account_busy(),
+        _ => browser_account_unavailable(),
+    }
+}
 async fn browser_session_end(State(core): State<Arc<Core>>, headers: HeaderMap) -> Response {
     let Some(key) = session_key(&headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
@@ -822,6 +914,11 @@ pub(crate) fn router(core: Arc<Core>) -> Router {
             "/api/browser/session",
             post(browser_session_start).delete(browser_session_end),
         )
+        .route(
+            "/api/browser/account",
+            get(browser_account_mode).post(browser_owner_enroll),
+        )
+        .route("/api/browser/account/login", post(browser_owner_login))
         .route("/api/stream", post(stream))
         .route("/api/plugins/{id}/{*rest}", any(plugin_http))
         .route("/plugins/{id}/assets/{*path}", get(plugin_asset))
@@ -841,6 +938,19 @@ pub(crate) fn router(core: Arc<Core>) -> Router {
         .layer(axum::middleware::map_response(security_headers))
 }
 pub async fn serve(settings: Settings, policy: crate::core::Policy) -> Result<()> {
+    serve_with_browser_owner(settings, policy, None).await
+}
+/// The only enrollment issuance surface: an explicitly selected actor at
+/// foreground startup, on a terminal. No network request can issue a code.
+pub async fn serve_with_browser_owner(
+    settings: Settings,
+    policy: crate::core::Policy,
+    actor: Option<String>,
+) -> Result<()> {
+    use std::io::IsTerminal;
+    if actor.is_some() && (!std::io::stdin().is_terminal() || !std::io::stdout().is_terminal()) {
+        anyhow::bail!("Browser owner enrollment requires an interactive foreground terminal");
+    }
     let (host, port) = (settings.server.host, settings.server.port);
     if !host.is_loopback() {
         return crate::settings::refuse(format!(
@@ -879,6 +989,10 @@ pub async fn serve(settings: Settings, policy: crate::core::Policy) -> Result<()
         store.clone(),
         plugins,
     )?;
+    let enrollment_code = actor
+        .as_deref()
+        .map(|actor| core.browser_owner.issue(&core.store, &core.policy, actor))
+        .transpose()?;
     let _ = core.settings.set(resolved);
     // Before any DBOS recovery can run: terminate orphaned plugin and harness trees
     // from a previous process without retrying their unresolved effect intents.
@@ -933,6 +1047,12 @@ pub async fn serve(settings: Settings, policy: crate::core::Policy) -> Result<()
     runtime.launch().await?;
     // A decision recorded just before a crash may not have woken its waiting run.
     core.approvals_redeliver().await?;
+    if let Some(code) = enrollment_code {
+        println!("Browser owner enrollment code (expires after 15 minutes; one use): {code}");
+        println!(
+            "Open the Forge dashboard and create your account. Existing actor credentials are unchanged."
+        );
+    }
     let app = router(core.clone());
     let shutdown = async {
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
