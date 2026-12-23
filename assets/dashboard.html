@@ -2,7 +2,7 @@
 <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
 <link rel="stylesheet" href="/assets/forge-base.css">
 <link rel="stylesheet" href="/assets/forge-ui.css">
-<body class="dashboard">
+<body class="dashboard auth-pending">
 <header class="app-sidebar">
   <div class="app-brand"><img class="brand-mark" src="/assets/favicon.svg" width="38" height="38" alt=""><div><span class="suite-label">Soulsteads</span><h1>Agent Forge</h1></div></div>
   <button id="forge-navigation-toggle" type="button" aria-controls="forge-navigation" aria-expanded="true" hidden>Navigation</button>
@@ -48,15 +48,19 @@
 </header>
 <main id="forge-main" tabindex="-1">
 <section class="connection-bar" aria-labelledby="connection-title">
-  <div><p class="eyebrow" id="connection-title">Sign in to Forge</p><p id="status" role="status">Use an actor token to access this Forge home.</p></div>
+  <div class="auth-brand" aria-hidden="true"><img class="brand-mark" src="/assets/favicon.svg" width="42" height="42" alt=""><div><span class="suite-label">Soulsteads</span><strong>Agent Forge</strong></div></div>
+  <div class="auth-heading"><p class="eyebrow" id="connection-title">Sign in</p><p id="status" role="status">Use an actor token to access this Forge home.</p></div>
   <div id="connection-credentials">
     <form id="owner-connect" hidden>
-      <label id="owner-code-label" hidden>One-time setup code<input id="owner-code" type="password" autocomplete="off" maxlength="32"></label>
+      <label id="owner-code-label" hidden>One-time enrollment code<input id="owner-code" type="password" autocomplete="off" maxlength="32"></label>
       <label>Username<input id="owner-username" autocomplete="username" required maxlength="48"></label>
       <label>Password<input id="owner-password" type="password" autocomplete="current-password" required minlength="15" maxlength="512"></label>
       <button id="owner-submit" type="submit" class="primary">Sign in</button>
       <small id="owner-help"></small>
     </form>
+    <details class="connection-help" id="enrollment-help" hidden><summary>Where to find the enrollment code</summary>
+      <p>Use the code displayed in the interactive terminal on the machine running Forge. To start enrollment, stop Forge and run <code>soulsteads-forge serve --enroll-browser-owner operator</code> using your existing home and database settings. Replace <code>operator</code> only with your configured actor name. Keep the code private; it expires after 15 minutes.</p>
+    </details>
     <button type="button" id="owner-toggle" hidden>Use actor token instead</button>
     <form id="connect"><label class="connection-token">Bearer token<input id="token" type="password" autocomplete="off" required aria-describedby="token-help"></label><button id="connect-submit" class="primary">Connect</button></form>
     <small id="token-help">Use an actor token. Forge exchanges it for a browser-only session that ends at sign-out or after one hour.</small>
