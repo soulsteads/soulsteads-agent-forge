@@ -105,13 +105,16 @@ function applyOwnerMode(mode, useOwner=true) {
   $('owner-connect').hidden=!show;
   $('connect').hidden=show;
   $('token-help').hidden=show;
+  $('token-details').hidden=show;
+  $('connection-title').textContent=show&&mode==='enrollment'?'Create your Forge account':'Sign in to Forge';
+  $('status').textContent=show?(mode==='enrollment'?'Enter the one-time setup code from your Forge terminal.':'Sign in with your username and password.'):'Use an actor token to access this Forge home.';
   $('owner-toggle').hidden=!available;
-  $('owner-toggle').textContent=show?'Use actor token instead':'Use browser account';
+  $('owner-toggle').textContent=show?'Use actor token instead':mode==='enrollment'?'Use setup code instead':'Use browser account';
   $('owner-code-label').hidden=mode!=='enrollment';
   $('owner-code').required=mode==='enrollment';
   $('owner-password').autocomplete=mode==='enrollment'?'new-password':'current-password';
   $('owner-submit').textContent=mode==='enrollment'?'Create account':'Sign in';
-  $('owner-help').textContent=mode==='enrollment'?'Use the setup code from the foreground Forge terminal. Choose a password with at least 15 characters.':'Use your enrolled browser account.';
+  $('owner-help').textContent=mode==='enrollment'?'Choose a password with at least 15 characters.':'Use your enrolled browser account.';
 }
 async function checkOwnerMode() {
   try {
