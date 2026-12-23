@@ -87,6 +87,7 @@ $('connect').onsubmit = async (event) => {
 };
 async function connectedBrowser(browserSession,initial) {
   token = browserSession;
+  document.body.classList.remove('auth-pending');
   $('connection-title').textContent = 'Forge connection';
   $('connection-credentials').hidden = true;
   $('connection-actions').hidden = false;
@@ -106,8 +107,9 @@ function applyOwnerMode(mode, useOwner=true) {
   $('connect').hidden=show;
   $('token-help').hidden=show;
   $('token-details').hidden=show;
-  $('connection-title').textContent=show&&mode==='enrollment'?'Create your Forge account':'Sign in to Forge';
-  $('status').textContent=show?(mode==='enrollment'?'Enter the one-time setup code from your Forge terminal.':'Sign in with your username and password.'):'Use an actor token to access this Forge home.';
+  $('enrollment-help').hidden=!(show&&mode==='enrollment');
+  $('connection-title').textContent=show&&mode==='enrollment'?'Create the first owner account':'Sign in';
+  $('status').textContent=show?(mode==='enrollment'?'Enter the one-time enrollment code from your Forge terminal.':'Sign in with your username and password.'):'Use an actor token to access this Forge home.';
   $('owner-toggle').hidden=!available;
   $('owner-toggle').textContent=show?'Use actor token instead':mode==='enrollment'?'Use setup code instead':'Use browser account';
   $('owner-code-label').hidden=mode!=='enrollment';
