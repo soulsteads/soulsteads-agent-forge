@@ -22,6 +22,10 @@
 
 Forge is open-source, self-hosted workflow automation. Define the steps of a recurring job once, run it on demand or on a schedule, and inspect the record of each run. When a step fails or an outside action has an uncertain outcome, you have a record to investigate instead of starting over blindly.
 
+[![Agent Forge Runs view showing two completed sample steps and their final report](docs/images/forge-run-steps.png)](docs/images/forge-run-steps.png)
+
+*Completed two-step sample run, captured in Forge v0.3.0. [Try this optional demo](docs/first-workflow.md#run-the-optional-example-with-bash) with a separate, empty PostgreSQL database.*
+
 **For example:** The [Rust PR review example](examples/rust-pr-review/README.md) records the patch identity, the review findings, and their citation checks. A person decides what to do with the report: the example does not approve or merge the PR.
 
 ## Why Agent Forge?
