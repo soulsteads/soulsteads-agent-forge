@@ -3,7 +3,7 @@
 ![Agent Forge product mark](assets/masthead.svg)
 
 <p align="center">
-  <strong>Run recurring workflows on your own machine. See exactly what happened.</strong>
+  <strong>Run repeatable agent jobs for your team. See exactly what happened.</strong>
 </p>
 
 <p align="center">
@@ -19,6 +19,10 @@
   <a href="docs/recovery.md">Backup and recovery</a> ·
   <a href="docs/guide.md">All guides</a>
 </p>
+
+Forge is open-source, self-hosted workflow automation for teams that want jobs to have explicit triggers, steps, outputs and run history. A morning release check or a patch-review workflow should have its own visible run, not disappear into a long assistant conversation.
+
+*Part of [Soulsteads team agent infrastructure](https://github.com/soulsteads/soulsteads). Forge runs independently; configure each workflow and its agent or other steps yourself.*
 
 ## Why Agent Forge?
 
