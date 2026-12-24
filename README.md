@@ -3,7 +3,7 @@
 ![Agent Forge product mark](assets/masthead.svg)
 
 <p align="center">
-  <strong>Run repeatable agent jobs for your team. See exactly what happened.</strong>
+  <strong>Turn recurring agent work into repeatable workflows. See each run’s results.</strong>
 </p>
 
 <p align="center">
@@ -20,15 +20,13 @@
   <a href="docs/guide.md">All guides</a>
 </p>
 
-Forge is open-source, self-hosted workflow automation for teams that want jobs to have explicit triggers, steps, outputs and run history. A morning release check or a patch-review workflow should have its own visible run, not disappear into a long assistant conversation.
+Forge is open-source, self-hosted workflow automation. Define the steps of a recurring job once, run it on demand or on a schedule, and inspect the record of each run. When a step fails or an outside action has an uncertain outcome, you have a record to investigate instead of starting over blindly.
 
-*Part of [Soulsteads team agent infrastructure](https://github.com/soulsteads/soulsteads). Forge runs independently; configure each workflow and its agent or other steps yourself.*
+**For example:** The [Rust PR review example](examples/rust-pr-review/README.md) records the patch identity, the review findings, and their citation checks. A person decides what to do with the report: the example does not approve or merge the PR.
 
 ## Why Agent Forge?
 
-Use Forge when a job needs to run repeatedly and you want more than a scheduler log. Forge gives operators and teams a record of each run: what started it, which steps finished, and what each step returned.
-
-Use [Agent Workboard](https://github.com/soulsteads/soulsteads-agent-workboard) to assign tasks, see who owns them, and review submissions. Use Forge to run a process repeatedly, such as collecting a daily status report, and inspect the result of each step.
+Use [Agent Workboard](https://github.com/soulsteads/soulsteads-agent-workboard) to assign tasks, see who owns them, and review submissions. Use Forge to execute the steps of a recurring process and record the result.
 
 - **Define the work once.** Write a workflow with explicit steps and inputs. Run it on demand or on a schedule in your chosen time zone.
 - **Inspect the outcome.** Follow a schedule occurrence to its run, read step output, and see where a failure or uncertain effect needs attention.
@@ -38,7 +36,7 @@ Use [Agent Workboard](https://github.com/soulsteads/soulsteads-agent-workboard) 
 
 **Get a release-readiness report every morning.** Define what to check against your own project, set a schedule, and open each run to see the report and the steps behind it.
 
-**Review a Rust patch without asking an agent to do the same setup each time.** The [Rust PR review example](examples/rust-pr-review/README.md) uses a configured agent and checks that its findings cite changed lines. Keep the review output with the run so a person can decide which findings to act on.
+**Review a Rust patch with a repeatable process.** Use the configured agent to produce findings tied to changed lines, keep them with the run, and inspect the review limitations before acting.
 
 **Find out what stopped instead of starting over blindly.** If a job is interrupted, look at the completed steps first. If it may have changed something in an outside service, check that service before retrying. Forge can show you where the result became uncertain; it cannot undo the change.
 
@@ -83,6 +81,8 @@ or model account is required to start Forge.
 
 <a name="debian-package"></a><a name="release-packages"></a>
 [Download a release](https://github.com/soulsteads/soulsteads-agent-forge/releases/latest) · [Native archives and Debian packages](docs/first-workflow.md#release-packages) · [Contributing](CONTRIBUTING.md)
+
+*Part of [Soulsteads team agent infrastructure](https://github.com/soulsteads/soulsteads). Forge runs independently; configure each workflow and its agent or other steps yourself.*
 
 ## License
 
