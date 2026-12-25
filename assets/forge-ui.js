@@ -401,7 +401,7 @@ async function workflowList() {
   const count = h("p", { class: "hint wf-count", role: "status" });
   const empty = h("p", { id: "wf-empty", class: "empty" });
   const table = scrollTable("Workflow library", h("table", { id: "wf-table" }, h("thead", {},
-    h("tr", {}, ["Workflow", "State", "Schedules", "Created", "Activity"].map((label) => h("th", { scope: "col", text: label })))), rows));
+    h("tr", {}, ["Workflow", "State", "Schedules", "Created (local time)", "Actions"].map((label) => h("th", { scope: "col", text: label })))), rows));
   const search = h("input", { id: "wf-search", type: "search", placeholder: "Search by workflow ID…", oninput: render });
   const state = h("select", { id: "wf-state", onchange: render },
     h("option", { value: "", text: "All states" }), h("option", { value: "enabled", text: "Enabled" }), h("option", { value: "disabled", text: "Disabled" }));
@@ -417,7 +417,7 @@ async function workflowList() {
       h("td", {}, chip(w.enabled ? "Enabled" : "Disabled")),
       h("td", { text: String(scheduleCounts.get(w.id) || 0) }),
       h("td", { text: when(w.created) }),
-      h("td", {}, h("a", { href: "#/runs?work=" + encodeURIComponent(w.id), "aria-label": "View runs for " + w.id, text: "View runs →" })))));
+      h("td", {}, h("a", { href: "#/workflows/" + encodeURIComponent(w.id), "aria-label": "Open " + w.id, text: "Open" }), " \u00b7 ", h("a", { href: "#/workflows/" + encodeURIComponent(w.id), "aria-label": "Run " + w.id, text: w.enabled ? "Run\u2026" : "Run (disabled)" }), " \u00b7 ", h("a", { href: "#/runs?work=" + encodeURIComponent(w.id), "aria-label": "View runs for " + w.id, text: "View runs \u2192" })))));
   }
   const metric = (label, value) => h("div", { class: "wf-metric" }, h("dt", { text: label }), h("dd", { text: String(value) }));
   render();
