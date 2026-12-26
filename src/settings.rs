@@ -48,14 +48,13 @@ pub const ENV_HOST: &str = "FORGE_HOST";
 pub const ENV_PORT: &str = "FORGE_PORT";
 pub const ENV_HARNESS_PATH: &str = "FORGE_HARNESS_PATH";
 pub const ENV_CGROUP_ROOT: &str = "FORGE_CGROUP_ROOT";
-const ENV_XDG_DATA_HOME: &str = "XDG_DATA_HOME";
 const ENV_USER_HOME: &str = "HOME";
 const ENV_XDG_CONFIG_HOME: &str = "XDG_CONFIG_HOME";
 
 // ---- Defaults (the only place these literals may live) ----------------------
-/// Subdirectory of the XDG data directory holding the default home.
+/// Product directory within the per-user Soulsteads root.
 const DEFAULT_HOME_NAME: &str = "forge";
-const DEFAULT_HOME_FALLBACK: &str = ".local/share";
+const DEFAULT_HOME_ROOT: &str = ".soulsteads";
 pub const DEFAULT_HOST: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 pub const DEFAULT_PORT: u16 = 8110;
 pub const DEFAULT_MAX_CONNECTIONS: u32 = 8;
@@ -230,21 +229,19 @@ pub struct Overrides {
 }
 
 // ---- Home -----------------------------------------------------------------------
-/// `--home`, then `FORGE_HOME`, then `$XDG_DATA_HOME/forge`, then `$HOME/.local/share/forge`.
+/// `--home`, then `FORGE_HOME`, then `$HOME/.soulsteads/forge`.
 pub fn resolve_home(flag: Option<PathBuf>, env: Env) -> Result<PathBuf> {
     let chosen = if let Some(path) = flag {
         path
     } else if let Some(value) = env(ENV_HOME) {
         PathBuf::from(value)
-    } else if let Some(xdg) = env(ENV_XDG_DATA_HOME).filter(|v| Path::new(v).is_absolute()) {
-        Path::new(&xdg).join(DEFAULT_HOME_NAME)
     } else if let Some(user) = env(ENV_USER_HOME).filter(|v| Path::new(v).is_absolute()) {
         Path::new(&user)
-            .join(DEFAULT_HOME_FALLBACK)
+            .join(DEFAULT_HOME_ROOT)
             .join(DEFAULT_HOME_NAME)
     } else {
         return refuse(format!(
-            "no Forge home: pass --home, set {ENV_HOME}, or set {ENV_XDG_DATA_HOME} or {ENV_USER_HOME}"
+            "no Forge home: pass --home, set {ENV_HOME}, or set {ENV_USER_HOME}"
         ));
     };
     if chosen.as_os_str().is_empty() {
@@ -1029,10 +1026,10 @@ mod tests {
     }
 
     #[test]
-    fn home_precedence_flag_env_xdg_then_user_home() {
+    fn home_precedence_flag_env_then_soulsteads_home() {
         let all = env_of(&[
             (ENV_HOME, "/env/home"),
-            (ENV_XDG_DATA_HOME, "/xdg"),
+            ("XDG_DATA_HOME", "/xdg"),
             (ENV_USER_HOME, "/u"),
         ]);
         assert_eq!(
@@ -1040,18 +1037,21 @@ mod tests {
             Path::new("/flag")
         );
         assert_eq!(resolve_home(None, &all).unwrap(), Path::new("/env/home"));
-        let xdg = env_of(&[(ENV_XDG_DATA_HOME, "/xdg"), (ENV_USER_HOME, "/u")]);
-        assert_eq!(resolve_home(None, &xdg).unwrap(), Path::new("/xdg/forge"));
+        let xdg = env_of(&[("XDG_DATA_HOME", "/xdg"), (ENV_USER_HOME, "/u")]);
+        assert_eq!(
+            resolve_home(None, &xdg).unwrap(),
+            Path::new("/u/.soulsteads/forge")
+        );
         let user = env_of(&[(ENV_USER_HOME, "/u")]);
         assert_eq!(
             resolve_home(None, &user).unwrap(),
-            Path::new("/u/.local/share/forge")
+            Path::new("/u/.soulsteads/forge")
         );
-        // A relative XDG value is ignored, as the specification requires.
-        let relative = env_of(&[(ENV_XDG_DATA_HOME, "rel"), (ENV_USER_HOME, "/u")]);
+        // XDG_DATA_HOME does not influence the new product configuration default.
+        let relative = env_of(&[("XDG_DATA_HOME", "rel"), (ENV_USER_HOME, "/u")]);
         assert_eq!(
             resolve_home(None, &relative).unwrap(),
-            Path::new("/u/.local/share/forge")
+            Path::new("/u/.soulsteads/forge")
         );
         assert!(resolve_home(None, &env_of(&[])).is_err());
     }

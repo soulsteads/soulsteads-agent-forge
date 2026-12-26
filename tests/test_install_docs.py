@@ -29,7 +29,7 @@ def service_blocks():
 class InstallDocsTests(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.bin = self.home / ".local/bin"
+        self.bin = self.home / ".soulsteads/bin"
         self.bin.mkdir(parents=True)
         self.env = {
             "HOME": str(self.home),
