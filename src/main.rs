@@ -15,7 +15,7 @@ use std::{net::IpAddr, path::PathBuf};
     after_help = "Guides: https://github.com/soulsteads/soulsteads-agent-forge/blob/main/docs/guide.md"
 )]
 struct Cli {
-    /// Forge home. Default: FORGE_HOME, then $XDG_DATA_HOME/forge, then ~/.local/share/forge.
+    /// Forge home. Default: FORGE_HOME, then ~/.soulsteads/forge.
     #[arg(long, global = true)]
     home: Option<PathBuf>,
     /// Service URL. Default: FORGE_URL, then the home's config.json `server` section.
