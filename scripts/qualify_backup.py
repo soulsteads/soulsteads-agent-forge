@@ -83,6 +83,25 @@ def qualify_ci():
                         child.wait(timeout=5)
                         raise AssertionError(('service did not stop cleanly', label))
 
+    def checkpoint_snapshot(run_id, row, db):
+        # Native checkpoints are persisted DBOS evidence, not just a nonempty
+        # timeline. Read each exact selector independently of the parent detail.
+        fields = ('function_id', 'function_name', 'started_at', 'completed_at', 'output', 'error')
+        steps = {step['function_id']: {field: step[field] for field in fields}
+                 for step in row['steps']}
+        assert steps and len(steps) == len(row['steps'])
+        assert all(step['error'] is None for step in steps.values())
+        names = {step['function_name'] for step in steps.values()}
+        assert {'forge.flow.root/step:produce', 'forge.flow.root/step:consume'} <= names
+        selectors = {}
+        for step_id, step in steps.items():
+            selected = cli('runs', 'inspect', run_id, '--step-id', str(step_id), db=db)
+            assert selected == {'run_id': run_id, 'work_id': row['work_id'],
+                                'status': row['status'], 'step': step}
+            selectors[step_id] = selected
+        return {'run': {key: row[key] for key in ('run_id', 'work_id', 'status', 'output')},
+                'steps': steps, 'selectors': selectors}
+
     def completed_run(key):
         run_id = cli('work', 'run', 'backup-report', '--key', key)['run_id']
         for _ in range(120):
@@ -91,7 +110,7 @@ def qualify_ci():
                 assert row['status'] == 'SUCCESS'
                 assert row['output']['output'] == {'report': 'Observed: backup fixture'}
                 assert row['steps'] and not row.get('effects')
-                return run_id, {key: row[key] for key in ('run_id', 'work_id', 'status', 'output')}
+                return run_id, checkpoint_snapshot(run_id, row, source_url)
             time.sleep(.25)
         raise AssertionError('run completion deadline')
 
@@ -141,6 +160,9 @@ def qualify_ci():
         second_id, second = completed_run('after-online')
         assert first_id != second_id
         assert {row['run_id'] for row in cli('runs', 'list')} == {first_id, second_id}
+        # Re-read the first run at the stopped-backup cut as well; the later
+        # source work must not change its persisted checkpoint evidence.
+        assert checkpoint_snapshot(first_id, cli('runs', 'inspect', first_id), source_url) == first
     # The source stays stopped throughout restore/readback. No duplicate active
     # executor with the same home/workflow identity, and no external effects.
     subprocess.run([str(binary), '--home', str(home), 'backup', str(offline)],
@@ -181,8 +203,8 @@ def qualify_ci():
             assert all(row['effect_count'] == 0 for row in rows)
             for run_id, want in expected.items():
                 observed = cli('runs', 'inspect', run_id, db=db)
-                assert {key: observed[key] for key in want} == want
-                assert observed['steps'] and not observed.get('effects')
+                assert not observed.get('effects')
+                assert checkpoint_snapshot(run_id, observed, db) == want
             # Read-only verification of the exact cut; don't submit work to a restored copy.
             assert {row['run_id'] for row in cli('runs', 'list', db=db)} == set(expected)
         refuse(archive, state / ('refused-nonempty-' + label), db,
@@ -194,6 +216,7 @@ def qualify_ci():
                       'online_completed_while_source_running': True,
                       'online_restored_runs': 1, 'offline_restored_runs': 2,
                       'exact_policy_and_manifest_readback': True,
+                      'exact_checkpoint_selectors_and_readback': True,
                       'tampered_and_incomplete_refused': True,
                       'nonempty_targets_refused': True, 'external_effects': 0,
                       'all_executors_stopped': True}))
