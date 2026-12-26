@@ -1,5 +1,7 @@
 # Soulsteads Agent Forge
 
+🌐 [English](README.md) · [简体中文](README.zh-CN.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [日本語](README.ja.md) · [Deutsch](README.de.md) · [Bahasa Indonesia](README.id.md) · [Русский](README.ru.md) · [Français](README.fr.md)
+
 ![Agent Forge product mark](assets/masthead.svg)
 
 <p align="center">
