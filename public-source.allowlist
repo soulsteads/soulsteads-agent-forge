@@ -12,6 +12,7 @@ Dockerfile
 LICENSE
 NOTICE
 README.md
+SECURITY.md
 THIRD_PARTY_NOTICES.md
 assets/banner.svg
 assets/dashboard.html
