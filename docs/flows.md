@@ -165,10 +165,11 @@ Use the canonical schedule name returned by Forge for pause, resume and delete. 
 
 | Field | Meaning |
 | --- | --- |
-| `sched-NAME-TIME` | Native occurrence identity |
+| `occurrence_id` | Native firing identity: `sched-NAME-TIME` for a due tick; `sched-NAME-trigger-TIME` for a manual trigger in current source. |
 | `scheduled_time` | Due time |
 | `handoff` | Native firing handoff status |
-| `run_id` | Single admitted run with a bounded summary of its status/output; at most one per occurrence. `null` means no admission exists, for example refusal before admission or not-yet-admitted handoff. |
+| `run_id` | String ID of the single admitted run; at most one per occurrence. `null` means no admission exists, for example refusal before admission or not-yet-admitted handoff. |
+| `run` | Separate bounded object summarizing the admitted run’s status and output, or `null` when no run was admitted. |
 
 Readback resolves a run from deterministic admission identity, not the handoff acknowledgement. A failed or in-progress handoff after admission still reports the run that maintenance submits and executes. Retained native firings and admissions survive restart, pause and delete. Reading needs `read` authority and is scoped to the schedule's own actor. Creating a schedule or admitting a run does not prove completion.
 
