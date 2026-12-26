@@ -2,6 +2,10 @@
 
 **[Agent Forge](../README.md)**  /  [All guides](guide.md)
 
+Choose this guide when a workflow step needs an operator-approved native harness. A runner profile determines the executable and permission ceiling; a workload cannot introduce a different executable or widen its access.
+
+**On this page:** [Runner profiles (operator authority)](#runner-profiles-operator-authority) · [Soulsteads native adapter](#soulsteads-native-adapter) · [ACP and Pi transports](#acp-and-pi-transports) · [Workload definition](#workload-definition) · [Execution and result](#execution-and-result) · [Durability, recovery and limits](#durability-recovery-and-limits)
+
 A `harness` work item (or workflow step) runs an agent workload in an explicitly selected **native agent harness** (Codex CLI, Claude Code, OpenCode, Soulsteads) as part of a durable DBOS workflow. DBOS owns ordering, checkpoints, retry and dispatch. The harness owns its own session and tool loop. Forge owns admission, scope, effect fences, output validation and the user-visible outcome. There is no second scheduler or agent framework, and no silent fallback to another runner or to a direct model call.
 
 ## Runner profiles (operator authority)
@@ -34,7 +38,12 @@ Authentication stays in the harness's native home (`~/.codex`, `~/.claude`, ...)
 
 For one-shot `opencode`, Forge uses the invocation directory as the child working directory. OpenCode 2.x takes its workspace from that directory and runs with a private `--standalone` server; older releases retain the explicit `--dir` flag. Unrecognized major versions are refused before dispatch. Use `opencode-acp` for ACP-based runs.
 
-Dispatch freshly probes executable availability/version before recording an effect intent; the runner table's short-lived cache is not dispatch authority. Missing authentication may only become observable when the native harness contacts its provider: that failure remains an uncertain attempt, never a fallback. The executable path and profile are operator authority, not an immutable installation: Forge does not pin the executable's bytes, native configuration files, or provider deployment. Keep those stable while work is admitted/running, record their versions with qualification evidence, and requalify after upgrades. A version probe is not proof of a served model; unsupported required served-model observation refuses before dispatch.
+Before admitting new work, verify the actual runner, not only the table in the dashboard:
+
+- Dispatch freshly probes executable availability and version before recording an effect intent. The runner table's short-lived cache is not dispatch authority.
+- Missing authentication may be observable only when the native harness contacts its provider. That failure is an uncertain attempt, never a fallback.
+- Executable path and profile are operator authority, not immutable installation. Forge does not pin executable bytes, native configuration files or provider deployment. Keep them stable during admitted/running work and record versions with your qualification evidence. Requalify after upgrades.
+- A version probe is not proof of a served model. If required served-model observation is unsupported, dispatch refuses.
 
 Existing homes must add `harness` to the actor's allowed `types`; new homes include it. `soulsteads-forge runners list`, MCP `forge_runners`, the dashboard and `snapshot.runners` list profiles read-only with version probe, availability and the adapter capability matrix. `soulsteads-forge runners test NAME` (MCP `forge_runner_test`, the Providers **Test** button) re-probes one profile now, uncached: executable, sandbox launcher, `--version`, and which passed-through environment variables are set. It sends no prompt and uses no model; it is not a substitute for a real harness run.
 
@@ -66,15 +75,14 @@ Forge supplies its usual minimal PATH when absent. No native user home/config,
 MCP servers, skill roots, instruction files, proxy environment or new grants are
 inherited. Broader native configurations and interactive approvals are unsupported.
 
-Forge generates `native.toml` and a private `native-home/` next to the invocation's
-workspace, then runs `--config PATH --home PATH run --format jsonl -` with the
-existing prompt on stdin. The effective workspace grant is exactly that invocation's
-workspace. `read-only` grants `read_file` and `list_dir`; `workspace-write` also
-grants `write_file`. The workload permission must fit the profile ceiling. These
-are native built-in file-tool restrictions, **not an OS sandbox**. No approval
-bypass, session resume, grant-change acknowledgment or replacement launch is used.
-The native engine's default turn/tool limits remain in force; Forge supplies the
-profile deadline/output bounds and a 4 MiB per-write bound.
+For each invocation Forge creates `native.toml` and a private `native-home/` beside its workspace, then runs `--config PATH --home PATH run --format jsonl -` with the existing prompt on stdin. The effective workspace grant is exactly that invocation's workspace.
+
+| Requested permission | Native file tools |
+| --- | --- |
+| `read-only` | `read_file`, `list_dir` |
+| `workspace-write` | `read_file`, `list_dir`, `write_file` |
+
+The workload permission must fit the profile ceiling. These built-in file-tool restrictions are **not an OS sandbox**. No approval bypass, session resume, grant-change acknowledgment or replacement launch is used. The native engine's default turn/tool limits stay in force; Forge supplies profile deadline/output bounds and a 4 MiB per-write bound.
 
 Only `structured_output`, `tool_use` and `session_correlation` are declared. Usage
 and served-model reporting are not mapped in this first packet, even when native

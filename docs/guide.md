@@ -2,8 +2,12 @@
 
 **[Agent Forge](../README.md)**  /  [Start here](../README.md#quick-start)
 
+Start with a private home and one small workflow. Add runners, credentials, schedules and remote clients only after you have verified the basic workflow.
+
 ## Run a workflow and inspect each step
 
+- [Install and sign in](install.md): prepare your own Forge home and dedicated database.
+- [Run a disposable sample](first-workflow.md): test the workflow wiring without using your persistent workspace.
 - [Workflows and tool-using agents](flows.md)
 - [Harness-backed agent workloads](harness.md)
 - [Operating Forge](operations.md)

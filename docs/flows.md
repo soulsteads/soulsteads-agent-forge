@@ -2,6 +2,10 @@
 
 **[Agent Forge](../README.md)**  /  [All guides](guide.md)
 
+Use a workflow for a planned sequence of steps, or an agent for a model-directed tool loop. Start with one small work item, then inspect the recorded output before adding schedules or external effects.
+
+**On this page:** [Deterministic data flow](#deterministic-data-flow) · [Workflow credentials](#workflow-credentials) · [Real agent tool loops](#real-agent-tool-loops) · [Parameters, schedules and control](#parameters-schedules-and-control) · [Reading workflow results](#reading-workflow-results) · [Durability and effect evidence](#durability-and-effect-evidence)
+
 Choose a `workflow` when you can specify the steps and how data moves between them. Choose an `agent` when a configured model needs to decide which permitted tools to call. Both use immutable work definitions and can run on demand or on a native DBOS schedule. The dashboard, CLI, HTTP API, and MCP use the same actor policy.
 
 The actor needs access to the top-level work type and every nested work type it uses. New operator homes include `workflow` and `agent`, but never install or grant plugins automatically. Operators configure model aliases and trusted executables; a work definition cannot supply new endpoints, paths, credentials, actors, or tool permissions.
@@ -153,7 +157,20 @@ soulsteads-forge schedules list
 
 `--params -` reads one JSON object from stdin. Explicit values shallowly override definition defaults. The canonical `run` and `schedule` API/MCP methods accept the same optional `params` object; the dashboard has corresponding JSON fields. Parameter bytes are stored immutably and digest-bound to admission. Reusing a request key with different parameters is refused. Nonempty invocation parameters require a root workflow or agent; ordinary root leaves keep their existing behavior.
 
-Use the returned canonical schedule name for pause, resume and delete. Verify an actual due run and its terminal output with `soulsteads-forge schedules occurrences NAME` (MCP `forge_schedule_occurrences`, API `schedule_occurrences` with `name` and optional `limit` 1–100). Each entry carries the native occurrence identity `sched-NAME-TIME`, its `scheduled_time`, the native `handoff` status of the firing, and the single admitted `run_id` with a bounded summary of that run's own status and output; one occurrence admits at most one run. The run is resolved from the occurrence's deterministic admission identity, not from the handoff's acknowledgement, so a handoff that failed or is still in progress after admitting still reports the run that maintenance submits and executes. `run_id: null` means no admission exists for that occurrence (for example a refusal before admission, or a handoff not yet admitted). Readback uses retained native firings and admissions, so it survives service restart, pause and delete. It requires `read` authority and is limited to the schedule's own actor. Creating a schedule or admitting a run does not prove completion.
+Use the canonical schedule name returned by Forge for pause, resume and delete. To verify an actual due run and terminal output:
+
+- CLI: `soulsteads-forge schedules occurrences NAME`
+- MCP: `forge_schedule_occurrences`
+- API: `schedule_occurrences` with `name` and optional `limit` (1–100)
+
+| Field | Meaning |
+| --- | --- |
+| `sched-NAME-TIME` | Native occurrence identity |
+| `scheduled_time` | Due time |
+| `handoff` | Native firing handoff status |
+| `run_id` | Single admitted run with a bounded summary of its status/output; at most one per occurrence. `null` means no admission exists, for example refusal before admission or not-yet-admitted handoff. |
+
+Readback resolves a run from deterministic admission identity, not the handoff acknowledgement. A failed or in-progress handoff after admission still reports the run that maintenance submits and executes. Retained native firings and admissions survive restart, pause and delete. Reading needs `read` authority and is scoped to the schedule's own actor. Creating a schedule or admitting a run does not prove completion.
 
 ## Reading workflow results
 
@@ -167,7 +184,16 @@ Invalid definitions are refused before storage with the authored step position a
 
 Orchestration runs in the native DBOS workflow body. Every deterministic action, model round and tool call has a stable separate DBOS checkpoint. Echo delays use native durable sleep outside the action step. No parent waits for a child queued behind it; all flows share the existing two-slot native queue.
 
-Each external call has its own immutable effect identity, resolved action/destination digest, intent, receipt and output. Inspect exposes an `effects` array with exact `effect_id` values. The snapshot contains bounded run/work summaries; read a full definition with `work show ID` (MCP `forge_work`, API `work`). Default inspection keeps the final output and summarizes nested definition, parameter, step-output, effect-action and effect-output values larger than 2048 bytes as `{summary:true,bytes,preview}`. Read an exact effect with `runs inspect RUN_ID --effect-id EFFECT_ID`, or one native step with `--step-id NUMBER`; the selectors are mutually exclusive. The corresponding MCP/API `inspect` parameters are `effect_id` and `step_id`. Selected responses contain run identity/status plus `effect` or `step`, without duplicating the entire transcript. Recent audit history is bounded to 100 entries. Completed checkpoints are replayed from DBOS, and publication verifies retained receipts and current authority. A crash during a call leaves uncertainty and prevents automatic resend. Cancellation persistently fences future flow calls; it cannot undo an active external operation. A completed receipt remains retained even when cancellation prevents normal workflow publication.
+Each external call has its own immutable effect identity, resolved action/destination digest, intent, receipt and output. Use readback at the level you need:
+
+| Inspect | How |
+| --- | --- |
+| Work definition | `work show ID` (MCP `forge_work`, API `work`) |
+| Run overview | `runs inspect RUN_ID` shows bounded summaries, final output, exact effect IDs and recent audit history (up to 100 entries). Nested definition, parameter, step-output, effect-action and effect-output values larger than 2048 bytes are summarized as `{summary:true,bytes,preview}`. |
+| One effect | `runs inspect RUN_ID --effect-id EFFECT_ID` (MCP/API `inspect` parameter `effect_id`) |
+| One native step | `runs inspect RUN_ID --step-id NUMBER` (MCP/API `inspect` parameter `step_id`) |
+
+Effect and step selectors are mutually exclusive; selected responses carry run identity/status plus the selected effect or step, without duplicating the entire transcript. Completed checkpoints replay from DBOS and publication verifies retained receipts and current authority. A crash during an external call leaves uncertainty and prevents automatic resend. Cancellation persistently fences future flow calls but cannot undo an active external operation. A completed receipt remains even when cancellation prevents normal publication.
 
 An authorized operator can record settled provider evidence:
 

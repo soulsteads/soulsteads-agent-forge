@@ -2,6 +2,10 @@
 
 **[Agent Forge](../README.md)**  /  [All guides](guide.md)
 
+Choose the verification path for the capability you need. Local fixtures, an installed package, an actual database and a multi-actor deployment are different levels of evidence.
+
+**On this page:** [Requirements](#requirements) · [Tested preview path](#tested-preview-path) · [Verification](#verification) · [Installed smoke test](#installed-smoke-test) · [Streamable HTTP multi-actor qualification](#streamable-http-multi-actor-qualification)
+
 ## Requirements
 
 | What you are doing | What you need |

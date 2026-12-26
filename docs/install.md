@@ -2,6 +2,9 @@
 
 [Back to the project overview](../README.md)
 
+**Goal:** start a persistent Forge home with one private database and an authenticated dashboard. The published installer pins v0.4.0; current-source features are identified separately below. Choose [Linux user service](#install-a-user-service-on-linux) or [foreground startup](#start-without-systemd) after initializing the home.
+
+
 Use this path for your own workflows. Forge needs a dedicated PostgreSQL
 database and a private local home. It does not create the database, install
 PostgreSQL, or add any workflows for you. No model account or agent is needed
@@ -102,7 +105,9 @@ paste that token into the dashboard's **Sign in** form. This is the Forge
 operator token, not the PostgreSQL password. Keep the file and the token
 private.
 
-Forge exchanges the actor token for a short-lived, browser-only session. Select
+The published v0.4.0 dashboard keeps the actor token in browser memory and **Sign out** reloads the page. It does not revoke that actor token.
+
+**Current-source browser-session preview (not in the pinned v0.4.0 CLI):** Forge exchanges the actor token for a short-lived, browser-only session. Select
 **Sign out** to revoke that browser session and clear the dashboard. The
 session lasts at most one hour and does not survive the Forge service restarting.
 Closing or refreshing a tab clears its local credential, but only **Sign out**
@@ -112,8 +117,7 @@ sign-out does not rotate it.
 
 ### Optional: create a browser owner account
 
-Use this on a new or existing home when you want a username and password for
-the dashboard instead of entering an actor token. Stop the Forge service or
+This optional owner-account flow is available in current source, not the pinned v0.4.0 CLI. Use a build that includes `--enroll-browser-owner` on a new or existing home when you want a username and password for the dashboard instead of entering an actor token. Stop the Forge service or
 foreground process, then start it in an interactive host terminal with the
 same home and PostgreSQL settings:
 

@@ -2,6 +2,8 @@
 
 [Back to the project overview](../README.md)
 
+**Goal:** verify a simple workflow and inspect its step output before connecting a real agent. This is a development exercise with disposable state, not an installer for a production service.
+
 For a persistent installation and your own workflows, start with [the install guide](install.md).
 The example below uses a separate, disposable PostgreSQL database. Do not run it against your Forge workspace.
 

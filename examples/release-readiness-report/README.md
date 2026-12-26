@@ -2,6 +2,10 @@
 
 **[Agent Forge](../../README.md)**  /  [All guides](../../docs/guide.md)
 
+Use this example to learn what a pinned release-readiness report proves on synthetic metadata. It does not qualify a real release or publish one.
+
+**On this page:** [Import and configure](#import-and-configure) · [Report and proof boundary](#report-and-proof-boundary) · [Synthetic fixture coverage](#synthetic-fixture-coverage)
+
 This is a separate example from `examples/release-readiness/`. It runs the
 configured Forge stdio plugin `plugin.release-readiness-report` against named,
 offline synthetic fixtures. `import.json` shows a pinned 40-character commit,
