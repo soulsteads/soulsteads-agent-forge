@@ -2,6 +2,8 @@
 
 **[Agent Forge](../README.md)**  /  [All guides](guide.md)
 
+Use this page before publishing a source snapshot. Confirm the exact tracked source and notice metadata; source checks alone do not qualify binary packaging.
+
 A public source snapshot contains the files needed to build, inspect and test Agent Forge. `public-source.allowlist` lists its complete tracked file set. `THIRD_PARTY_NOTICES.md` lists the locked dependencies and their declared licenses. This check is for source snapshots; binary distributions and vendored dependencies must carry their required license texts and notices separately. Check the exact committed tree with:
 
 ```sh

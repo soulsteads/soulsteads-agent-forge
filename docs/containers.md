@@ -2,6 +2,10 @@
 
 **[Agent Forge](../README.md)**  /  [All guides](guide.md)
 
+Use this guide to build a private container and connect it to a separately provisioned PostgreSQL database. Preserve both the home and database when replacing the container.
+
+**On this page:** [Initialize and run Forge](#initialize-and-run-forge) · [Retain the home and the database](#retain-the-home-and-the-database)
+
 Build a Linux image from this repository with Docker or Podman. Run these
 commands from the root of a Git checkout that contains `Dockerfile`. You need
 a running container engine and network access for the public build dependencies.

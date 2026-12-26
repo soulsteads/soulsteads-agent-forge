@@ -2,6 +2,10 @@
 
 **[Agent Forge](../README.md)**  /  [All guides](guide.md)
 
+Use the plugin interface only when a built-in work type does not fit your task. Review the executable, its permissions and lifecycle before installation.
+
+**On this page:** [Manifest reference](#manifest-reference) · [Lifecycle](#lifecycle) · [Protocol 2](#protocol-2) · [Surfaces](#surfaces) · [Security model](#security-model) · [Process environment](#process-environment) · [Configured executables (protocol 1)](#configured-executables-protocol-1)
+
 Forge supports two kinds of executable plugin. Both speak JSON over stdio and run under the service's operating-system user. The [environment allowlist](#process-environment) limits inherited variables; it does not sandbox the executable. Install only code you trust.
 
 | Use | Choose |

@@ -2,6 +2,10 @@
 
 **[Agent Forge](../README.md)**  /  [All guides](guide.md)
 
+**Goal:** recover durable work without launching a competing executor or replaying uncertain external effects. Keep the original home and database as a coherent backup, then verify the restored copy before allowing new work.
+
+**On this page:** [Offline backup](#offline-backup) · [Explicit restore](#explicit-restore) · [Failed or uncertain work](#failed-or-uncertain-work) · [Verify a restored home](#verify-a-restored-home) · [Supported upgrades](#supported-upgrades) · [Diagnosing with doctor](#diagnosing-with-doctor) · [Online backup consistency and lost runs](#online-backup-consistency-and-lost-runs)
+
 Back up the **Forge home and its dedicated PostgreSQL database together**. The home contains configuration, local admissions, and effect receipts; PostgreSQL contains DBOS execution state. An offline backup requires Forge to be stopped. If you need to keep the source running during backup, use the [online backup command](#online-backup-consistency-and-lost-runs).
 
 Never run a restored executor alongside its source. Both retain the same workflow, schedule, and external-effect identities.
@@ -71,17 +75,13 @@ Before resuming schedules, compare the restored definitions, schedule state, run
 
 ## Supported upgrades
 
-Stop the source service and its owned children after pausing user schedules and
-inspecting pending work and uncertain effects. Take an offline backup with the
-old installed binary. Preserve that archive and inventory. For a compatible
-schema, install the reviewed new binary and restart the same stopped home against
-its existing database. To qualify on an isolated copy first, restore the backup
-into a new home and empty database using the public `restore` command, inspect
-policy, stop the old binary, and start the candidate against that copy. A restored
-copy has a new binding; never copy or edit identity files to bypass it. Use matching
-PostgreSQL major/client tools. Compare definitions, schedule intent, run IDs,
-checkpoints, admissions and effect receipts; replay only a retained completed
-request key after verifying effects. A new request key is new work.
+Use this order for a compatible-home upgrade:
+
+1. Pause user schedules and inspect pending work and uncertain effects. Stop the source service and its owned children.
+2. Take an offline backup with the old installed binary. Preserve the archive and inventory.
+3. To qualify on an isolated copy, use the public `restore` command with a new home and empty database, inspect policy, stop the old binary and start the candidate against the copy. A restored copy has a new binding; never copy or edit identity files to bypass it.
+4. For a compatible schema, install the reviewed new binary and restart the same stopped home with its existing database. Use matching PostgreSQL major/client tools.
+5. Compare definitions, scheduled intent, run IDs, checkpoints, admissions and effect receipts. Replay only a retained completed request key after verifying effects. A new request key is new work.
 
 The current admission database uses application ID `0x46444231`; the backup and
 invocation envelope formats are version 1. There is no general schema-version
@@ -101,4 +101,13 @@ Before and after any recovery, `soulsteads-forge doctor` (read-only; see [operat
 
 An online backup (`backups start`, MCP `forge_backup_start`) takes one consistent cut: the admission store's single writer is held across **both** the PostgreSQL dump and the copy of the home, so no admission, submission confirmation, receipt or audit write commits in between. New admissions therefore pause for the duration of the dump (typically seconds; bounded at 300 seconds, after which the backup is aborted and admissions resume). A submission acknowledged by PostgreSQL after the dump began is recorded in the copied store as not yet confirmed, and the submission bridge confirms it idempotently after a restore.
 
-As a safety net, restore and every service start compare admissions with native workflows. An admission recorded as submitted whose workflow does not exist (a backup from an older build, a database restored from a different point, manual damage) is marked and reported as `RECOVERY_REQUIRED` with a reachable reconcile action; it is never replayed. Reconcile it with evidence: `runs reconcile ID --decision completed --settled --note ... [--output FILE]` settles it as `SUCCESS`; `not_applied` settles it as `ERROR`, which permits an explicit linked `runs retry`. Cancel is refused for such a run (there is nothing to cancel). Native workflows with no Forge admission are reported (audit action `orphan_native_workflow` and a startup line) and are not run on Forge's behalf.
+Restore and every service start compare admissions with native workflows to detect lost or inconsistent execution state.
+
+| Evidence | What Forge does | Operator action |
+| --- | --- | --- |
+| A submitted admission has no native workflow | Marks it `RECOVERY_REQUIRED` with a reachable reconcile action; never replays it. | Use evidence to reconcile. Cancel is refused because there is nothing to cancel. |
+| Evidence confirms completion | `runs reconcile ID --decision completed --settled --note ... [--output FILE]` settles it as `SUCCESS`. | Retain the evidence and output. |
+| Evidence confirms no effect | `not_applied` settles it as `ERROR`. | An explicit linked `runs retry` becomes possible. |
+| Native workflow has no Forge admission | Reports audit action `orphan_native_workflow` and a startup line; does not run it on Forge's behalf. | Examine the inconsistent state. |
+
+Missing workflows can come from an older backup, a database restored from a different point or manual damage. Do not assume a missing workflow means no effect.

@@ -2,6 +2,10 @@
 
 **[Agent Forge](../README.md)**  /  [All guides](guide.md)
 
+Use Forge day to day after creating the private home and dedicated PostgreSQL database. Configure actor access, submit work, inspect results and resolve uncertain outcomes rather than resending requests.
+
+**On this page:** [Install and run](#install-and-run) · [Configuration](#configuration) · [Harness-backed agent workloads](#harness-backed-agent-workloads) · [Operational CLI](#operational-cli) · [MCP and operating skill](#mcp-and-operating-skill) · [Work, schedules, and effects](#work-schedules-and-effects) · [Web dashboard](#web-dashboard) · [Approvals and work-queue slots](#approvals-and-work-queue-slots) · [Doctor](#doctor) · [Runner probes, definitions transfer and the service unit](#runner-probes-definitions-transfer-and-the-service-unit) · [Authority errors and `soulsteads-forge doctor`](#authority-errors-and-soulsteads-forge-doctor)
+
 Use this guide to configure the service and operate it from the dashboard, CLI, HTTP API, or MCP. For a complete first run with no optional integrations, follow the [quick start](../README.md#quick-start).
 
 ## Install and run
@@ -22,7 +26,18 @@ In source builds with the new layout, the home defaults to `~/.soulsteads/forge`
 
 Open <http://127.0.0.1:8110> and enter the scoped token from the Forge home's private `config.json` (`actors.operator.token` in a new home). The listener accepts numeric loopback addresses only. Every API operation, including reads, requires authentication. Work definitions and run history belong to the actor that owns them.
 
-`config.json` contains the stable `home_id`, `actors`, `models`, `plugins`, and harness `runners`. An actor has a private `token`, `capabilities`, and allowed work `types`. Capabilities are `read`, `register`, `execute`, `schedule`, `reconcile`, `plugins` (install, enable, disable and uninstall [installed plugins](plugins.md)), `approve` (decide approval steps), `configure` (edit settings, model aliases and runner profiles) and `transfer` (start online backups). New homes grant all of them, and the `approval` work type, to `operator`; existing homes add them while the service is stopped. Configure these while the service is stopped; changes take effect on restart. Keep the home and its files private to the operating user.
+`config.json` contains the stable `home_id`, `actors`, `models`, `plugins` and harness `runners`. Each actor has a private `token`, `capabilities` and allowed work `types`.
+
+| Capability | What it allows |
+| --- | --- |
+| `read`, `register`, `execute`, `schedule` | Inspect work, register definitions, dispatch runs and schedule work respectively. |
+| `reconcile` | Settle work or effects with the required evidence. |
+| `plugins` | Install, enable, disable and uninstall [installed plugins](plugins.md). |
+| `approve` | Decide approval steps. |
+| `configure` | Edit settings, model aliases and runner profiles. |
+| `transfer` | Start online backups. |
+
+New homes grant all of these, plus the `approval` work type, to `operator`; existing homes add them while the service is stopped. Configure them while stopped and restart to apply changes. Keep the home and files private to the operating user.
 
 A model alias maps to an explicit OpenAI-compatible endpoint:
 
@@ -50,7 +65,12 @@ For settings that support multiple sources, precedence is **command-line flag �
 
 The `harness.default_path` applies only to a runner that neither passes `PATH` through nor sets `env.PATH`. Prefer `database.url_env` so the credential stays out of `config.json`; a literal `database.url` works but makes `config.json` a secret of its own (it already holds actor tokens, so keep it private). Prefer the environment to `--database-url`, because command-line values are visible to other local users. `database.url` and `database.url_env` are mutually exclusive, and error messages name a setting but never print its value.
 
-The `paths` section relocates runtime directories. A relative value resolves against the home; an absolute value is used as given; `..` is refused. `init` creates only the home and `config.json`; `serve` creates every runtime directory privately (mode 0700, including each missing intermediate level, below the home or outside it). A symbolic link or non-directory anywhere on a configured path is refused naming the setting. The first `serve` records the state location in `.state-location`; a later change of `paths.state` / `FORGE_STATE_DIR` on that home is refused with the recorded and configured locations, because the admission store and DBOS identity live there (move the directory yourself, then replace the marker). `init` deliberately leaves no `state/owner.lock`.
+Use `paths` when you need to place runtime directories on different local storage.
+
+- Relative paths resolve against the home; absolute paths are used as given. `..` is refused.
+- `init` creates only the home and `config.json`. It deliberately leaves no `state/owner.lock`.
+- `serve` creates runtime directories privately (mode 0700), including missing intermediate levels inside or outside the home. Symbolic links or non-directories anywhere on a configured path are refused, naming the setting.
+- The first `serve` records the state location in `.state-location`. A later change to `paths.state` / `FORGE_STATE_DIR` on that home is refused with recorded/configured locations because admission and DBOS identity live there. Move the directory yourself, then replace the marker.
 
 | `paths` key | Environment | Default |
 | --- | --- | --- |
