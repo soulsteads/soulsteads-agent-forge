@@ -22,6 +22,17 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U forge -d forge_ci"
           --health-interval 5s --health-timeout 5s --health-retries 12
+      backup_postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: forge
+          POSTGRES_PASSWORD: fixture-only
+          POSTGRES_DB: forge_backup_source_ci
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U forge -d forge_backup_source_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
     env:
       CARGO_BUILD_JOBS: '1'
       PYTHONDONTWRITEBYTECODE: '1'
@@ -137,6 +148,21 @@ jobs:
           FORGE_DATABASE_URL="$(printf '%s://%s:%s@%s:%s/%s' postgresql forge "$SMOKE_DB_FIXTURE_PASSWORD" 127.0.0.1 5432 forge_ci)"
           export FORGE_DATABASE_URL
           python3 scripts/smoke_installed.py
+      - name: Installed stopped and online PostgreSQL backup and restore
+        env:
+          BACKUP_POSTGRES_CONTAINER: ${{ job.services.backup_postgres.id }}
+          SMOKE_DB_FIXTURE_PASSWORD: fixture-only
+        run: |
+          test -x /usr/lib/postgresql/16/bin/pg_dump
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          docker exec "$BACKUP_POSTGRES_CONTAINER" createdb -U forge forge_backup_online_ci
+          docker exec "$BACKUP_POSTGRES_CONTAINER" createdb -U forge forge_backup_offline_ci
+          export FORGE_TEST_STATE="$RUNNER_TEMP/forge-backup-restore"
+          export FORGE_DATABASE_URL FORGE_ONLINE_RESTORE_DATABASE_URL FORGE_RESTORE_DATABASE_URL
+          FORGE_DATABASE_URL="$(printf '%s://%s:%s@%s:%s/%s' postgresql forge "$SMOKE_DB_FIXTURE_PASSWORD" 127.0.0.1 5433 forge_backup_source_ci)"
+          FORGE_ONLINE_RESTORE_DATABASE_URL="$(printf '%s://%s:%s@%s:%s/%s' postgresql forge "$SMOKE_DB_FIXTURE_PASSWORD" 127.0.0.1 5433 forge_backup_online_ci)"
+          FORGE_RESTORE_DATABASE_URL="$(printf '%s://%s:%s@%s:%s/%s' postgresql forge "$SMOKE_DB_FIXTURE_PASSWORD" 127.0.0.1 5433 forge_backup_offline_ci)"
+          python3 scripts/qualify_backup.py --ci
       - name: Refuse quickstart on nonempty PostgreSQL catalogs
         env:
           SMOKE_DB_FIXTURE_PASSWORD: fixture-only
