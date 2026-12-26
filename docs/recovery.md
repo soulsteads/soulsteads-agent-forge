@@ -80,7 +80,7 @@ Use this order for a compatible-home upgrade:
 1. Pause user schedules and inspect pending work and uncertain effects. Stop the source service and its owned children.
 2. Take an offline backup with the old installed binary. Preserve the archive and inventory.
 3. To qualify on an isolated copy, use the public `restore` command with a new home and empty database, inspect policy, stop the old binary and start the candidate against the copy. A restored copy has a new binding; never copy or edit identity files to bypass it.
-4. For a compatible schema, install the reviewed new binary and restart the same stopped home with its existing database. Use matching PostgreSQL major/client tools.
+4. Stop the isolated restored candidate and confirm its process and owned children have closed before restarting the original home. Never run both executors. For a compatible schema, install the reviewed new binary and restart the original stopped home with its existing database. Use matching PostgreSQL major/client tools.
 5. Compare definitions, scheduled intent, run IDs, checkpoints, admissions and effect receipts. Replay only a retained completed request key after verifying effects. A new request key is new work.
 
 The current admission database uses application ID `0x46444231`; the backup and
