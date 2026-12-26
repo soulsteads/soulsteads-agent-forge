@@ -561,6 +561,25 @@ fn sqlite_check(paths: &Paths, home_id: &str) -> Result<()> {
     Ok(())
 }
 
+/// Copy the home and bind the archived policy to the bytes used for backup
+/// preflight. Both the stopped and live backup paths use this operation; a
+/// configuration change before the copy must leave the archive incomplete.
+fn copy_home_with_policy(
+    home: &Path,
+    destination: &Path,
+    layout: &Layout,
+    expected_policy: &[u8],
+) -> Result<()> {
+    copy_tree(home, destination, home, layout)?;
+    let archived = safety::read_private(&settings::config_file(destination))?;
+    if archived != expected_policy {
+        return settings::refuse(
+            "configuration changed during backup; retry after reviewing the current policy",
+        );
+    }
+    Ok(())
+}
+
 /// Longest an online backup holds admissions paused for the database dump.
 const DUMP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
@@ -638,7 +657,7 @@ async fn backup_with(
     } else {
         None
     };
-    let policy = crate::core::load_policy(&home)?;
+    let (policy, expected_policy) = crate::core::load_policy_snapshot(&home)?;
     let runtime = settings.runtime_config(&policy)?;
     let identity: Value = serde_json::from_slice(&safety::read_private(&paths.dbos_identity)?)?;
     ensure!(
@@ -670,7 +689,7 @@ async fn backup_with(
     )?;
     new_dir(&destination.join("home"))?;
     if online.is_none() {
-        copy_tree(&home, &destination.join("home"), &home, &layout)?;
+        copy_home_with_policy(&home, &destination.join("home"), &layout, &expected_policy)?;
     }
     let dump = destination.join("database.dump");
     // pg_dump opens the private precreated file, keeping its mode 0600.
@@ -694,12 +713,7 @@ async fn backup_with(
         // (a submission acknowledged afterwards is simply recorded as not yet confirmed,
         // and the bridge confirms it idempotently after a restore). New admissions pause
         // for the duration of the dump (bounded by DUMP_TIMEOUT).
-        let (from, to, root, layout) = (
-            home.clone(),
-            destination.join("home"),
-            home.clone(),
-            layout.clone(),
-        );
+        let (from, to, layout) = (home.clone(), destination.join("home"), layout.clone());
         let handle = tokio::runtime::Handle::current();
         let url = database_url.clone();
         let store = store.clone();
@@ -721,7 +735,7 @@ async fn backup_with(
                                 })?
                         })
                         .and_then(|_| regular(&dump).and_then(|f| Ok(f.sync_all()?)))
-                        .and_then(|()| copy_tree(&from, &to, &root, &layout));
+                        .and_then(|()| copy_home_with_policy(&from, &to, &layout, &expected_policy));
                     Ok(())
                 })
                 .map_err(|e| anyhow::anyhow!("admission store unavailable: {e}"))?;
@@ -971,6 +985,57 @@ mod tests {
     fn test_layout(root: &Path) -> Layout {
         Layout::of(&Paths::defaults(root)).unwrap()
     }
+    #[test]
+    fn backup_copy_refuses_policy_changed_after_preflight() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        crate::core::init(&home).unwrap();
+        let (_, expected) = crate::core::load_policy_snapshot(&home).unwrap();
+        let backup = temp.path().join("backup");
+        new_dir(&backup).unwrap();
+        let archived = backup.join("home");
+        new_dir(&archived).unwrap();
+        safety::write_new(&backup.join("INCOMPLETE"), b"Backup has not completed\n").unwrap();
+        // Model a valid, independently saved policy edit after preflight and
+        // before the copy cut. Keep the same identity, change the listener.
+        let mut changed: Value = serde_json::from_slice(&expected).unwrap();
+        changed["server"] = json!({"port": 18110});
+        let bytes = serde_json::to_vec_pretty(&changed).unwrap();
+        let worker_home = home.clone();
+        let worker_bytes = bytes.clone();
+        std::thread::spawn(move || {
+            let stage = worker_home.join(".edit");
+            safety::write_new(&stage, &worker_bytes).unwrap();
+            fs::rename(stage, settings::config_file(&worker_home)).unwrap();
+            File::open(worker_home).unwrap().sync_all().unwrap();
+        })
+        .join()
+        .unwrap();
+        let layout = test_layout(&home);
+        let error = copy_home_with_policy(&home, &archived, &layout, &expected).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("configuration changed during backup")
+        );
+        assert!(backup.join("INCOMPLETE").is_file());
+        assert!(!backup.join("manifest.json").exists());
+        assert_eq!(
+            safety::read_private(&settings::config_file(&home)).unwrap(),
+            bytes
+        );
+        // A fresh preflight captures and archives the current exact bytes.
+        let (_, current) = crate::core::load_policy_snapshot(&home).unwrap();
+        assert_eq!(current, bytes);
+        let retry = temp.path().join("retry");
+        new_dir(&retry).unwrap();
+        copy_home_with_policy(&home, &retry, &layout, &current).unwrap();
+        assert_eq!(
+            safety::read_private(&settings::config_file(&retry)).unwrap(),
+            current
+        );
+    }
+
     #[test]
     fn snapshot_refuses_links_and_detects_tampering() {
         let temp = tempfile::tempdir().unwrap();

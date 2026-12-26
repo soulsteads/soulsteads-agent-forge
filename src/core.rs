@@ -230,6 +230,12 @@ pub fn validate_model(name: &str, model: &Model) -> Result<()> {
     Ok(())
 }
 pub fn load_policy(home: &Path) -> Result<Policy> {
+    load_policy_snapshot(home).map(|(policy, _)| policy)
+}
+
+/// Return the exact bytes that were parsed and validated, without reopening
+/// the selected file after validation. Backup binds its archive to this snapshot.
+pub(crate) fn load_policy_snapshot(home: &Path) -> Result<(Policy, Vec<u8>)> {
     if settings::restore_marker(home).exists() {
         return settings::refuse("restore incomplete; finish recovery before startup");
     }
@@ -241,7 +247,7 @@ pub fn load_policy(home: &Path) -> Result<Policy> {
     })?;
     let policy: Policy = serde_json::from_slice(&bytes).map_err(settings::config_parse_error)?;
     validate_policy(home, &policy)?;
-    Ok(policy)
+    Ok((policy, bytes))
 }
 pub fn init(home: &Path) -> Result<()> {
     if settings::restore_marker(home).exists() {
