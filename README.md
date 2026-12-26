@@ -83,3 +83,5 @@ or model account is required to start Forge.
 ## License
 
 Licensed under [Apache-2.0](LICENSE). See [third-party licenses](THIRD_PARTY_NOTICES.md) for the dependency inventory.
+
+<!-- Soulsteads project concept and direction: Scott Glover (scottgl@gmail.com). -->
