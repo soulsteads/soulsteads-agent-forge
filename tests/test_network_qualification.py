@@ -35,16 +35,29 @@ class NetworkQualificationContractTests(unittest.TestCase):
 
     def test_ci_fixture_database_urls_use_the_declared_password_and_database(self):
         workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
-        assignments = re.findall(r'^\s*(FORGE_DATABASE_URL=.*)$', workflow, re.MULTILINE)
-        databases = ("forge_ci", "forge_browser_ci", "forge_network_ci", "forge_recovery_ci")
-        self.assertIn("createdb -U forge forge_browser_ci", workflow)
-        self.assertEqual(len(assignments), len(databases))
+        assignments = re.findall(
+            r'^\s*((FORGE_(?:ONLINE_RESTORE_|RESTORE_)?DATABASE_URL)=.*)$',
+            workflow, re.MULTILINE,
+        )
+        fixtures = (
+            ('FORGE_DATABASE_URL', 5432, 'forge_ci'),
+            ('FORGE_DATABASE_URL', 5433, 'forge_backup_source_ci'),
+            ('FORGE_ONLINE_RESTORE_DATABASE_URL', 5433, 'forge_backup_online_ci'),
+            ('FORGE_RESTORE_DATABASE_URL', 5433, 'forge_backup_offline_ci'),
+            ('FORGE_DATABASE_URL', 5432, 'forge_browser_ci'),
+            ('FORGE_DATABASE_URL', 5432, 'forge_network_ci'),
+            ('FORGE_DATABASE_URL', 5432, 'forge_recovery_ci'),
+        )
+        for database in ('forge_browser_ci', 'forge_backup_online_ci', 'forge_backup_offline_ci'):
+            self.assertIn(f'createdb -U forge {database}', workflow)
+        self.assertEqual(len(assignments), len(fixtures))
         password = "synthetic-probe"
-        authority = f"forge:{password}@127.0.0.1:5432"
-        for assignment, database in zip(assignments, databases):
+        for (assignment, variable), (expected_variable, port, database) in zip(assignments, fixtures):
             with self.subTest(database=database):
+                self.assertEqual(variable, expected_variable)
+                authority = f"forge:{password}@127.0.0.1:{port}"
                 result = subprocess.run(
-                    ["bash", "-ec", assignment + '\n[[ "$FORGE_DATABASE_URL" == "$EXPECTED" ]]'],
+                    ["bash", "-ec", assignment + f'\n[[ "${variable}" == "$EXPECTED" ]]'],
                     env={
                         "SMOKE_DB_FIXTURE_PASSWORD": password,
                         "EXPECTED": f"postgresql://{authority}/{database}",

@@ -52,9 +52,9 @@ jobs:
         run: |
           qa_home=$(mktemp -d "$RUNNER_TEMP/agent-forge-release-install.XXXXXXXX")
           trap 'rm -rf -- "$qa_home"' EXIT
-          cat scripts/install-release.sh | env HOME="$qa_home" TMPDIR="$qa_home" XDG_CONFIG_HOME="$qa_home/.config" XDG_DATA_HOME="$qa_home/.local/share" SOULSTEADS_BIN_DIR="$qa_home/.local/bin" bash
-          test -x "$qa_home/.local/bin/soulsteads-forge"
-          "$qa_home/.local/bin/soulsteads-forge" --version | grep -F '0.4.0'
+          cat scripts/install-release.sh | env -u SOULSTEADS_BIN_DIR HOME="$qa_home" TMPDIR="$qa_home" XDG_CONFIG_HOME="$qa_home/.config" XDG_DATA_HOME="$qa_home/.local/share" bash
+          test -x "$qa_home/.soulsteads/bin/soulsteads-forge"
+          "$qa_home/.soulsteads/bin/soulsteads-forge" --version | grep -F '0.4.0'
       - name: Offline publication safety
         env:
           FORGE_SOURCE_SCOPE: public
@@ -90,6 +90,21 @@ jobs:
           cargo +1.100.0 clippy --locked --all-targets -j 1
       - name: Locked installed binary
         run: cargo +1.100.0 install --locked --path . --root "$RUNNER_TEMP/forge-install" -j 1
+      - name: Verify the installed CLI user home default
+        shell: bash
+        run: |
+          qa_home=$(mktemp -d "$RUNNER_TEMP/agent-forge-home.XXXXXXXX")
+          trap 'rm -rf -- "$qa_home"' EXIT
+          env -u FORGE_HOME HOME="$qa_home" XDG_DATA_HOME="$qa_home/unrelated-data" "$FORGE_BINARY" init
+          config="$qa_home/.soulsteads/forge/config.json"
+          test -f "$config"
+          test "$(stat -c %a "$config")" = 600
+          test "$(stat -c %a "$(dirname "$config")")" = 700
+          test ! -e "$qa_home/unrelated-data/forge"
+          test ! -e "$qa_home/.local/share/forge"
+          before=$(sha256sum "$config")
+          env -u FORGE_HOME HOME="$qa_home" "$FORGE_BINARY" init
+          test "$before" = "$(sha256sum "$config")"
       - name: Dashboard regressions
         run: node --test tests/dashboard-*.test.cjs
       - name: Locked Rust tests

@@ -13,7 +13,7 @@ In Bash, install the published CLI without cloning the repository:
 
 ```bash
 (set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/scripts/install-release.sh | bash) &&
-export PATH="$HOME/.local/bin:$PATH" &&
+export PATH="$HOME/.soulsteads/bin:$PATH" &&
 soulsteads-forge --version
 ```
 
@@ -28,10 +28,12 @@ PostgreSQL administrator for one. Don't point a new home at a database used by
 another application or Forge instance. For an existing Forge installation, use
 its original home and database instead of initializing a new one.
 
-Run these steps in the same Bash terminal:
+Run these steps in the same Bash terminal. Keep the explicit `FORGE_HOME`
+assignment for the published v0.4.0 CLI; source builds with the new
+layout use this path by default:
 
 ```bash
-export FORGE_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/forge"
+export FORGE_HOME="$HOME/.soulsteads/forge"
 soulsteads-forge init &&
 read -r -s -p 'Forge PostgreSQL connection URL: ' FORGE_DATABASE_URL &&
 printf '\n' &&
