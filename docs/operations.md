@@ -18,7 +18,7 @@ export FORGE_DATABASE_URL='postgresql://user@127.0.0.1:5432/forge'
 soulsteads-forge serve --port 8110
 ```
 
-The home defaults to `$XDG_DATA_HOME/forge` (`~/.local/share/forge` when `XDG_DATA_HOME` is unset), not `./forge-home`; there is no default database, and `serve`, `backup` and `restore` refuse to start without one. Set database credentials privately when required (for example in `~/.pgpass` or a private environment). The connection must specify its host, port, user, and database. Do not put credentials in a committed configuration or command history. `serve` runs in the foreground; stop it with Ctrl-C or SIGTERM. Restarting it with the same home and database resumes the same work, runs and schedules.
+In source builds with the new layout, the home defaults to `~/.soulsteads/forge`; use an explicit `FORGE_HOME` for the published v0.4.0 CLI. No existing home is searched or moved; there is no default database, and `serve`, `backup` and `restore` refuse to start without one. Set database credentials privately when required (for example in `~/.pgpass` or a private environment). The connection must specify its host, port, user, and database. Do not put credentials in a committed configuration or command history. `serve` runs in the foreground; stop it with Ctrl-C or SIGTERM. Restarting it with the same home and database resumes the same work, runs and schedules.
 
 Open <http://127.0.0.1:8110> and enter the scoped token from the Forge home's private `config.json` (`actors.operator.token` in a new home). The listener accepts numeric loopback addresses only. Every API operation, including reads, requires authentication. Work definitions and run history belong to the actor that owns them.
 
@@ -38,7 +38,7 @@ For settings that support multiple sources, precedence is **command-line flag â†
 
 | Setting | Flag | Environment | `config.json` | Default |
 | --- | --- | --- | --- | --- |
-| Home | `--home` | `FORGE_HOME` | n/a (it locates the file) | `$XDG_DATA_HOME/forge`, else `~/.local/share/forge` |
+| Home | `--home` | `FORGE_HOME` | n/a (it locates the file) | `~/.soulsteads/forge` (new source default) |
 | Database URL | `--database-url` | `FORGE_DATABASE_URL` | `database.url`, or `database.url_env` (name of a variable holding the URL) | none: refused with instructions |
 | Pool / connect timeout | | | `database.max_connections` (2 to 100), `database.connect_timeout_seconds` (1 to 300) | 8 / 5 |
 | Listener | `serve --host`, `serve --port` | `FORGE_HOST`, `FORGE_PORT` | `server.host`, `server.port` | `127.0.0.1`, `8110` (loopback only) |
@@ -309,15 +309,20 @@ A home upgraded from before the approval/configure/transfer milestone has operat
 
 Install `soulsteads-forge` under a root-owned path, such as `/usr/local/bin`.
 Create a dedicated non-root account and initialize a private Forge home as
-that account. The system unit runs with the permissions of that account;
+that account, for example at `/var/lib/soulsteads/forge`. Forge currently
+keeps its config, layout and restore markers, and backup-bound files together
+in this private durable home. Do not set its home to `/etc/soulsteads/forge`;
+separating the system config from the durable home requires additional support.
+The root-owned service environment file can live in `/etc/soulsteads/forge`.
+The system unit runs with the permissions of that account;
 Forge reads the home and resolves its listener and database settings at startup.
 It does not copy the installer shell's environment. If the database URL is
 provided through the environment, put it in a root-owned, mode-0600 file in a
-root-owned directory and pass `--env-file /etc/forge/db.env` to both commands.
+root-owned directory and pass `--env-file /etc/soulsteads/forge/db.env` to both commands.
 
 ```sh
-/usr/local/bin/soulsteads-forge --home /srv/forge/home service preview --system --run-as forge
-sudo /usr/local/bin/soulsteads-forge --home /srv/forge/home service install --system --run-as forge
+/usr/local/bin/soulsteads-forge --home /var/lib/soulsteads/forge service preview --system --run-as forge
+sudo /usr/local/bin/soulsteads-forge --home /var/lib/soulsteads/forge service install --system --run-as forge
 ```
 
 The installer writes the fixed `/etc/systemd/system/agent-forge.service`
@@ -328,8 +333,10 @@ and confirmed no other Forge instance is using that home or database, run
 Manage system units with `systemctl`; the CLI's `service status` and
 `service uninstall` still operate on user units only.
 
-**Upgrading an existing user unit:** the default unit name and Forge home do
-not change. Before retiring the old executable, schedule a stop, save the
+**Upgrading an existing user unit:** the default unit name does not change.
+The unit retains its explicitly selected home; a new invocation without an
+explicit home uses the new source default. Before retiring the old executable,
+schedule a stop, save the
 existing unit and drop-ins, and preview the new `ExecStart`. Update the
 existing unit to use the new executable while preserving its settings and
 drop-ins, then reload and start it. The installer does not overwrite a

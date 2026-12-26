@@ -53,7 +53,7 @@ Install the published CLI without cloning or building Forge:
 
 ```bash
 (set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/scripts/install-release.sh | bash) &&
-export PATH="$HOME/.local/bin:$PATH" &&
+export PATH="$HOME/.soulsteads/bin:$PATH" &&
 soulsteads-forge --version
 ```
 
