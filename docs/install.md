@@ -97,6 +97,9 @@ Leave that terminal open. Ctrl-C stops the process without deleting anything.
 Restart with the same home and PostgreSQL URL to keep your workflows and
 history.
 
+If the selected loopback address is already in use, choose another
+`--port` and use the same port in the browser URL and CLI `--url`.
+
 ## 3. Sign in and create your own workflow
 
 Open <http://127.0.0.1:8110/> in a browser on the machine running Forge. Look up

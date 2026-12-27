@@ -1,6 +1,6 @@
 use crate::core::{Core, Denied, Invalid};
 use crate::settings::Settings;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use axum::{
     Json, Router,
     body::Bytes,
@@ -969,9 +969,16 @@ pub async fn serve_with_browser_owner(
     settings.install();
     settings.paths.ensure_dirs()?;
     settings.paths.check_layout()?;
-    let listener = tokio::net::TcpListener::bind(SocketAddr::new(host, port))
-        .await
-        .context("loopback listener unavailable")?;
+    let address = SocketAddr::new(host, port);
+    let listener = tokio::net::TcpListener::bind(address).await.map_err(|error| {
+        let advice = match error.kind() {
+            std::io::ErrorKind::AddrInUse => "That address is already in use. Choose another --port or stop the existing listener.",
+            std::io::ErrorKind::AddrNotAvailable => "That loopback address is unavailable. Check the configured --host.",
+            std::io::ErrorKind::PermissionDenied => "The service account cannot open that port. Choose another --port.",
+            _ => "Check the configured loopback host and port.",
+        };
+        crate::settings::ConfigError(format!("Forge could not listen on {address}. {advice}"))
+    })?;
     let mut runtime = crate::dbos::Runtime::new(&settings.paths, config.clone())?;
     // Runtime retains the exclusive home owner lock across lifecycle recovery,
     // describe and later close, so these fixed lifecycle identities are never

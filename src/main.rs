@@ -171,6 +171,11 @@ async fn main() -> std::process::ExitCode {
             ) = error.downcast_ref::<agent_forge::dbos::Error>()
             {
                 e
+            } else if matches!(
+                error.downcast_ref::<agent_forge::dbos::Error>(),
+                Some(agent_forge::dbos::Error::BootstrapTimeout)
+            ) {
+                "Forge timed out preparing PostgreSQL. Check the database with doctor --offline and review database.connect_timeout_seconds."
             } else {
                 "Operation failed: check explicit configuration, active home ownership, database connectivity and recovery markers"
             };

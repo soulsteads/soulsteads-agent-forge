@@ -21,3 +21,44 @@ fn private_files_refuse_links_and_mutable_aliases() {
     assert!(read_private(&file).is_err());
     assert!(write_new(&file, b"replacement").is_err());
 }
+
+#[test]
+fn occupied_loopback_port_has_an_actionable_diagnostic_without_credentials() {
+    use std::{net::TcpListener, process::Command};
+
+    let temp = tempfile::tempdir().unwrap();
+    private_mkdir(temp.path()).unwrap();
+    let home = temp.path().join("forge");
+    let binary = env!("CARGO_BIN_EXE_soulsteads-forge");
+    let initialized = Command::new(binary)
+        .env_clear()
+        .env("HOME", temp.path())
+        .arg("--home")
+        .arg(&home)
+        .arg("init")
+        .output()
+        .unwrap();
+    assert!(initialized.status.success());
+
+    let occupied = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = occupied.local_addr().unwrap();
+    let credential = "fixture-only-database-password";
+    let startup = Command::new(binary)
+        .env_clear()
+        .env("HOME", temp.path())
+        .env(
+            "FORGE_DATABASE_URL",
+            format!("postgresql://forge:{credential}@{address}/fixture"),
+        )
+        .arg("--home")
+        .arg(&home)
+        .args(["serve", "--port", &address.port().to_string()])
+        .output()
+        .unwrap();
+    assert!(!startup.status.success());
+    let diagnostic = String::from_utf8(startup.stderr).unwrap();
+    assert!(diagnostic.contains(&address.to_string()));
+    assert!(diagnostic.contains("already in use") && diagnostic.contains("--port"));
+    assert!(!diagnostic.contains(credential));
+    drop(occupied);
+}
