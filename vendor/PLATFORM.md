@@ -1,27 +1,42 @@
-# Vendored Platform build helper
+# Pinned Soulsteads Platform source
 
-This source-only snapshot is the `python-release` component of
-[Soulsteads Platform at d036642](https://github.com/soulsteads/soulsteads-platform/tree/d036642ebb17d26dd33fc299cff35f9639c768e2).
-It is used only by the release build tooling, not installed with the product
-or downloaded at runtime. Platform is Apache-2.0; the exact upstream
-license and notice are beside this bundle.
+The fixed `platform/` Git submodule is the reviewed source of truth:
+[Soulsteads Platform at ea2e08e](https://github.com/soulsteads/soulsteads-platform/tree/ea2e08ec4a86508fa34d7a32b639c0ee8504b59a).
+Only the selected generated source snapshots are retained for reproducible
+builds and standalone source archives.
 
-The manifest SHA-256 is
-`fe3e6e2b08680f20d72494d59a718bc9253f7dd17eb5b1c91f5f0e29b52cb7bf`.
-From the product repository root, verify the reviewed manifest, component
-and license pins before release tests:
+- `python-release` supplies the release build helper; its source bytes are unchanged.
+
+The bundle manifest SHA-256 is `faeac291ec006c642ecd5331ee8169d6f031164434091c1f44a8012b368e32bb`.
+The exact upstream Apache-2.0 license and NOTICE are beside this snapshot.
+No new Cargo dependency, runtime fetch, or service authorization is introduced.
+
+## Verify a fresh Git checkout
+
+From the repository root, with the reviewed Gitlink and no initialized
+submodule, run the same preflight as CI. It checks the exact canonical
+declaration and pinned commit before initializing only `platform/`
+(nonrecursive), then verifies the snapshot against committed Platform source.
+
+```bash
+bash scripts/verify-platform.sh
+```
+
+For an already initialized clean checkout, or when refreshing the reviewed
+pin, follow the [canonical component distribution guide](https://github.com/soulsteads/soulsteads-platform/blob/ea2e08ec4a86508fa34d7a32b639c0ee8504b59a/docs/component-distribution.md).
+Update the exact Gitlink, selected bundle, independent manifest pin, and
+companion checksums together. Keep product-specific native packaging,
+provenance, digest and publication gates in place.
+
+## Verify a standalone source archive
+
+A source archive includes the generated snapshot, not the submodule checkout.
+No network or Git history is required to use these build inputs. Verify the
+committed fallback bytes and upstream license/NOTICE pins before release tests:
 
 ```bash
 (cd vendor && shasum -a 256 -c soulsteads-platform.sha256)
 ```
 
-To refresh, obtain a reviewed public Platform commit by the normal Git
-source process. Use the
-[canonical component exporter](https://github.com/soulsteads/soulsteads-platform/blob/f9efef3e5ef0945962360a83533f7fa8f66d9d33/tooling/component_bundle.py)
-with `--component python-release`, exact full source commit, and a new
-temporary output directory; verify the bundle using the independently
-reviewed manifest pin. Replace the checked-in snapshot and the companion
-pin file only through an explicit reviewed source update. Include the
-upstream license/notice if changed. The product-specific release, native
-packaging, provenance, digest and publication gates remain required.
-No network access or publication is needed to use the checked-in helper.
+Do not use the archive-only check as a substitute for the Git checkout
+source-verification gate in CI.
