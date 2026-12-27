@@ -6,9 +6,11 @@ Only the selected generated source snapshots are retained for reproducible
 builds and standalone source archives.
 
 - `python-release` supplies the release build helper; its source bytes are unchanged.
+- `python-json-pairs` supplies duplicate JSON field rejection only. Forge retains its exact public-source classification, manifest and pin validation, and exception types/messages.
 
-The bundle manifest SHA-256 is `faeac291ec006c642ecd5331ee8169d6f031164434091c1f44a8012b368e32bb`.
-The exact upstream Apache-2.0 license and NOTICE are beside this snapshot.
+The bundle manifest SHA-256 is `5e1ce84262e8433ad425ec779c08cb23f0c26a91fa86dd151a349cfe6d05241c`.
+The root LICENSE covers the same Apache-2.0 terms and the root NOTICE
+retains the exact Platform attribution. Each is distributed once.
 No new Cargo dependency, runtime fetch, or service authorization is introduced.
 
 ## Verify a fresh Git checkout
@@ -32,7 +34,7 @@ provenance, digest and publication gates in place.
 
 A source archive includes the generated snapshot, not the submodule checkout.
 No network or Git history is required to use these build inputs. Verify the
-committed fallback bytes and upstream license/NOTICE pins before release tests:
+committed fallback bytes and consolidated root LICENSE/NOTICE pins before release tests:
 
 ```bash
 (cd vendor && shasum -a 256 -c soulsteads-platform.sha256)
