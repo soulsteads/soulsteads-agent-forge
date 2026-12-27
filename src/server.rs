@@ -491,7 +491,7 @@ impl std::fmt::Display for BrowserSessionEnded {
 }
 impl std::error::Error for BrowserSessionEnded {}
 
-fn session_key(headers: &HeaderMap) -> Option<crate::browser_sessions::SessionKey> {
+pub(crate) fn session_key(headers: &HeaderMap) -> Option<crate::browser_sessions::SessionKey> {
     headers
         .get("authorization")?
         .to_str()
@@ -630,9 +630,12 @@ async fn browser_session_end(State(core): State<Arc<Core>>, headers: HeaderMap) 
     let Some(key) = session_key(&headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    match core.browser_sessions.revoke(key) {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    let session = core.browser_sessions.revoke(key);
+    let reviews = core.storage_reviews.revoke(&key);
+    if session.is_ok() && reviews.is_ok() {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE.into_response()
     }
 }
 
@@ -840,6 +843,16 @@ async fn api(
 /// The dashboard's static assets, compiled in: no build step and no filesystem access.
 const ASSETS: &[(&str, &str, &str)] = &[
     (
+        "config-storage.js",
+        "text/javascript; charset=utf-8",
+        include_str!("../vendor/soulsteads-platform/config-storage.js"),
+    ),
+    (
+        "config-storage.css",
+        "text/css; charset=utf-8",
+        include_str!("../vendor/soulsteads-platform/config-storage.css"),
+    ),
+    (
         "favicon.svg",
         "image/svg+xml",
         include_str!("../assets/favicon.svg"),
@@ -910,6 +923,19 @@ pub(crate) fn router(core: Arc<Core>) -> Router {
         )
         .route("/assets/{name}", get(static_asset))
         .route("/api", post(api))
+        .route("/api/settings/storage", get(crate::storage_web::status))
+        .route(
+            "/api/settings/storage/preview",
+            post(crate::storage_web::preview),
+        )
+        .route(
+            "/api/settings/storage/apply",
+            post(crate::storage_web::apply),
+        )
+        .route(
+            "/api/settings/storage/cancel",
+            post(crate::storage_web::cancel),
+        )
         .route(
             "/api/browser/session",
             post(browser_session_start).delete(browser_session_end),

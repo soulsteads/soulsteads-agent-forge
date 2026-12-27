@@ -34,7 +34,7 @@ Open <http://127.0.0.1:8110> and enter the scoped token from the Forge home's pr
 | `reconcile` | Settle work or effects with the required evidence. |
 | `plugins` | Install, enable, disable and uninstall [installed plugins](plugins.md). |
 | `approve` | Decide approval steps. |
-| `configure` | Edit settings, model aliases and runner profiles. |
+| `configure` | Edit settings, manage settings storage, and edit model aliases and runner profiles. |
 | `transfer` | Start online backups. |
 
 New homes grant all of these, plus the `approval` work type, to `operator`; existing homes add them while the service is stopped. Configure them while stopped and restart to apply changes. Keep the home and files private to the operating user.
@@ -180,6 +180,67 @@ Requests and input files are limited to 1 MiB and responses to 4 MiB. Redirects 
 | `backups list` / `backups start [--name N]` | Archives in `paths.backups`, latest job state and the restore instruction; start an online backup (needs `transfer`) |
 
 Reconciliation requires the literal `--settled` flag and operator authority. A cancellation or timeout does not establish that an external operation settled. For flow reconciliation, add `--effect-id ID` from inspection; omit it only for one unambiguous unresolved effect. Flow reconciliation records evidence without resuming terminal work, and flow retry is refused after any external-effect history. The existing `init`, `serve`, `backup`, `restore`, `mcp`, and `skill` commands retain their lifecycle roles.
+
+## Optional settings storage
+
+Forge can keep a reviewed copy of these saved capacity settings in its local
+SQLite store or in a shared PostgreSQL scope. A home starts with its existing
+`config.json` as the source of its startup settings. Choose **Settings →
+Settings storage** in the dashboard with a session that has the `configure`
+capability, or use `soulsteads-forge storage` as the local owner of the Forge home.
+
+| Portable field | Default |
+| --- | ---: |
+| `database.max_connections` | 8 |
+| `database.connect_timeout_seconds` | 5 |
+| `dbos.work_concurrency` | 2 |
+| `dbos.model_concurrency` | 2 |
+| `dbos.server_concurrency` | 1 |
+
+A pull or merge stages reviewed fields in `config.json`. Restart Forge to
+activate the saved capacity settings. Actors, credentials, service bindings,
+workflow definitions, execution history, and DBOS identity stay with their
+original installation. Forge continues to require its own workflow PostgreSQL
+database.
+
+For SQLite, run the first two commands and repeat the second with the displayed
+review value. Use `--home PATH` to select a different initialized home.
+
+```sh
+soulsteads-forge storage status
+soulsteads-forge storage sqlite
+soulsteads-forge storage sqlite --confirm REVIEW
+```
+
+For sharing, have your database administrator provision a dedicated PostgreSQL
+settings database with TLS and SCRAM channel binding. Use schema
+`soulsteads_forge_settings` and the login role `soulsteads_forge_settings_owner`.
+The role owns only this schema and has CONNECT on the settings database.
+Revoke public database privileges and public access to the default public
+schema, and give this role no role memberships, database creation privileges,
+or access to other schemas. Use the hostname or IP covered by the certificate.
+The dashboard accepts the connection details and an optional private CA PEM.
+The CLI can read a mode-0600 JSON file containing `host`, `port`, `database`,
+`password`, and optional `ca_pem` (PEM text).
+
+```sh
+soulsteads-forge storage postgres --profile /private/settings.json --scope team
+soulsteads-forge storage postgres --profile /private/settings.json --scope team --confirm REVIEW
+```
+
+The first installation creates an empty scope from its settings. Each later
+installation reviews the changes it would make by joining that same scope.
+After editing settings through Forge, use `storage sync` to review a merge.
+Use `storage pull` to take the stored copy or `storage publish` to take the
+current installation's copy when automatic merge reports a conflict. Repeat
+the reviewed command with `--confirm REVIEW` to apply it. Every command
+supports `--json` for automation.
+
+The dashboard and `storage status` can inspect the local binding without the
+settings database. To keep the current saved settings and disconnect an
+unreachable shared database, review and confirm `storage sqlite`. Treat
+Forge home backups as private because they include any saved connection
+profile.
 
 ## MCP and operating skill
 

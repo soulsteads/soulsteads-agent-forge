@@ -1,3 +1,24 @@
+#[rustfmt::skip]
+#[path = "../vendor/soulsteads-platform/config_reviews.rs"]
+mod config_reviews;
+#[rustfmt::skip]
+#[path = "../vendor/soulsteads-platform/config_cli.rs"]
+mod config_cli;
+#[rustfmt::skip]
+#[path = "../vendor/soulsteads-platform/config_postgres.rs"]
+mod config_postgres;
+#[rustfmt::skip]
+#[path = "../vendor/soulsteads-platform/config_sqlite.rs"]
+mod config_sqlite;
+#[rustfmt::skip]
+#[path = "../vendor/soulsteads-platform/config_store.rs"]
+mod config_store;
+#[rustfmt::skip]
+#[path = "../vendor/soulsteads-platform/product_settings.rs"]
+mod product_settings;
+#[rustfmt::skip]
+#[path = "../vendor/soulsteads-platform/product_json_fields.rs"]
+mod product_json_fields;
 pub mod client;
 pub mod dbos;
 #[rustfmt::skip]
@@ -76,3 +97,7 @@ mod server_tests;
 mod m4_tests;
 #[cfg(test)]
 mod parity_tests;
+
+mod config_file;
+pub mod settings_storage;
+mod storage_web;

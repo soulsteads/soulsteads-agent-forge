@@ -15,6 +15,16 @@ import tomllib
 TABLE_ROW = re.compile(r'^\| ([A-Za-z0-9_-]+) \| ([0-9][^|\s]*) \| ([^|\n]+) \|$', re.M)
 
 
+COMPILED_PLATFORM_FILES = {
+    f'vendor/soulsteads-platform/{name}' for name in (
+        'config_cli.rs', 'config_postgres.rs', 'config_reviews.rs',
+        'config_sqlite.rs', 'config_store.rs', 'config-storage.js',
+        'config-storage.css', 'local_decision.rs', 'owner_input.rs',
+        'product_json_fields.rs', 'product_settings.rs', 'strict_json.rs',
+    )
+}
+
+
 def check(root, read_bytes=None, *, cargo_home=None):
     read_bytes = read_bytes or (lambda path: (root / path).read_bytes())
     lock = tomllib.loads(read_bytes('Cargo.lock').decode())
@@ -73,6 +83,7 @@ def check_package_list(paths):
     required = {'LICENSE', 'THIRD_PARTY_NOTICES.md'}
     examples = {
         'examples/README.md',
+        'examples/workboard-report/workflow.json',
         'examples/release-readiness/import.json',
         'examples/rust-pr-review/README.md',
         'examples/rust-pr-review/import.json',
@@ -83,6 +94,9 @@ def check_package_list(paths):
         errors.append(f'Cargo package omits license files: {sorted(required - paths)}')
     if examples - paths:
         errors.append(f'Cargo package omits workflow example files: {sorted(examples - paths)}')
+    missing = COMPILED_PLATFORM_FILES - paths
+    if missing:
+        errors.append(f'Cargo package omits compiled Platform sources: {sorted(missing)}')
     if any(p.split('/')[0].casefold() in ('internal', '.git', '.serena') for p in paths):
         errors.append('Cargo package includes private material')
     return errors

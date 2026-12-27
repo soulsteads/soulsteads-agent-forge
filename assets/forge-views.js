@@ -351,13 +351,21 @@ async function providers() {
 
 // ------------------------------------------------------------------ settings
 const parseSetting = (raw) => { const t = raw.trim(); if (!t) throw Error("Enter a value, or use Unset to restore the default."); try { return JSON.parse(t); } catch { return t; } };
+let settingsStorage;
+function clearSettingsStorage() {
+  settingsStorage?.destroy();
+  settingsStorage = undefined;
+}
 async function settings() {
+  const generation = U.routeGeneration();
   const body = $("settings-body"), diag = $("settings-alert");
   const reload = () => settings();
   const v = await F.call("settings");
   const savedValue = (value) => value == null ? "-" : h("code", { text: typeof value === "string" ? value : JSON.stringify(value) });
+  const savedCells = new Map();
   const rows = v.settings.map((s) => {
     const saved = td(savedValue(s.saved));
+    savedCells.set(s.key, saved);
     const input = h("input", { type: "text", size: 26, "aria-label": "New value for " + s.key, placeholder: "new value" });
     let pending = false;
     let editRevision = 0;
@@ -394,13 +402,35 @@ async function settings() {
       td(s.editable ? h("span", { class: "setting-edit" }, input, save, clear)
         : h("span", { class: "hint", text: s.secret ? "never editable here" : "startup only" })));
   });
+  const service = await serviceCard(diag);
+  if (generation !== U.routeGeneration() || U.parseHash().view !== "settings") return;
+  const storage = h("div", { id: "st-storage" });
+  clearSettingsStorage();
   body.replaceChildren(
     h("div", { class: "row-actions" }, h("h2", { text: "Settings" }), refreshButton(() => guarded(diag, reload))),
     h("div", { class: "alert info", id: "st-note", text: v.restart_note }),
+    ...(v.storage_configurable ? [h("div", {}, storage,
+      h("p", { class: "hint", text: "Storage covers five database and job capacity settings. Workflow execution continues to use the Forge workflow database." }))] : []),
     h("p", { class: "hint", text: "Local Vela choices are off by default. An operator may set vela.enabled to true and vela.port to the trusted loopback service port, then restart. The host must also explicitly grant vela_choice to the intended actor; Vela never approves work or changes its permissions." }),
     h("p", { text: "Effective values come from the startup resolver: a command-line flag overrides an environment variable, which overrides config.json, which overrides the default. Secret values are redacted. Saved shows what config.json currently holds." }),
     U.scrollTable("Effective settings", table(["Setting", "Effective", "Source", "Saved", "Edit"], rows, { id: "st-table" })),
-    await serviceCard(diag));
+    service);
+  if (v.storage_configurable) {
+    settingsStorage = window.SoulsteadsConfigStorage.mount(storage, {
+      product: "forge",
+      status: () => F.storageRequest("status"),
+      preview: (intent) => F.storageRequest("preview", intent),
+      apply: (ticket) => F.storageRequest("apply", { ticket }),
+      cancel: (ticket) => F.storageRequest("cancel", { ticket }),
+      onSaved: () => void guarded(diag, async () => {
+        const next = await F.call("settings");
+        if (!storage.isConnected) return;
+        for (const setting of next.settings) {
+          savedCells.get(setting.key)?.replaceChildren(savedValue(setting.saved));
+        }
+      }),
+    });
+  }
 }
 async function serviceCard(diag) {
   const st = await F.call("service", { action: "status" });
@@ -600,6 +630,7 @@ function panel(runId, key, signature, build) {
 }
 window.addEventListener("hashchange", () => {
   const r = U.parseHash();
+  if (r.view !== "settings") clearSettingsStorage();
   if (r.view !== "runs" || r.id !== cache.runId) { cache.abort?.abort(); cache.runId = null; cache.panels = new Map(); cache.abort = null; }
 });
 

@@ -48,6 +48,7 @@ docs/reference.md
 docs/source-release.md
 docs/sqlite-execution-plan.md
 docs/support.md
+docs/workboard.md
 examples/README.md
 examples/release-readiness-report/README.md
 examples/release-readiness-report/collector.py
@@ -58,6 +59,7 @@ examples/rust-pr-review/README.md
 examples/rust-pr-review/import.json
 examples/rust-pr-review/review_packet.py
 examples/vela-review/workflow.json
+examples/workboard-report/workflow.json
 install.sh
 platform
 public-source.allowlist
@@ -111,6 +113,7 @@ src/canonical.rs
 src/cli_views.rs
 src/client.rs
 src/config_admin.rs
+src/config_file.rs
 src/containment.rs
 src/core.rs
 src/dbos/admission.rs
@@ -154,7 +157,9 @@ src/server.rs
 src/server_tests.rs
 src/service_unit.rs
 src/settings.rs
+src/settings_storage.rs
 src/skills.rs
+src/storage_web.rs
 src/subagents.rs
 src/tls.rs
 src/transfer.rs
@@ -198,8 +203,17 @@ tests/workflow_credentials.rs
 vendor/PLATFORM.md
 vendor/soulsteads-platform.sha256
 vendor/soulsteads-platform/components.json
+vendor/soulsteads-platform/config-storage.css
+vendor/soulsteads-platform/config-storage.js
+vendor/soulsteads-platform/config_cli.rs
+vendor/soulsteads-platform/config_postgres.rs
+vendor/soulsteads-platform/config_reviews.rs
+vendor/soulsteads-platform/config_sqlite.rs
+vendor/soulsteads-platform/config_store.rs
 vendor/soulsteads-platform/local_decision.rs
 vendor/soulsteads-platform/owner_input.rs
 vendor/soulsteads-platform/platform_json_pairs.py
 vendor/soulsteads-platform/platform_release.py
+vendor/soulsteads-platform/product_json_fields.rs
+vendor/soulsteads-platform/product_settings.rs
 vendor/soulsteads-platform/strict_json.rs

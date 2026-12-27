@@ -7,6 +7,7 @@ license = "Apache-2.0"
 description = "Standalone native Rust DBOS execution with dashboard and authenticated MCP"
 include = [
     "src/*.rs", "src/dbos/*.rs", "src/dbos/*.sql",
+    "vendor/soulsteads-platform/*.rs", "vendor/soulsteads-platform/config-storage.*",
     "assets/*.html", "assets/*.js", "assets/*.css", "assets/favicon.svg", "skills/*/SKILL.md", "docs/**",
     "install.sh", "examples/README.md",
     "examples/release-readiness/import.json",
@@ -17,6 +18,7 @@ include = [
     "examples/rust-pr-review/README.md",
     "examples/rust-pr-review/import.json",
     "examples/rust-pr-review/review_packet.py",
+    "examples/workboard-report/workflow.json",
     "Cargo.toml", "Cargo.lock", "README.md", "CHANGELOG.md", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md",
 ]
 
@@ -45,6 +47,15 @@ ring = "=0.17.14"
 libc = "=0.2.191"
 getrandom = "=0.2.10"
 tokio = { version = "=1.50.0", features = ["macros", "rt-multi-thread", "process", "io-util", "io-std", "signal", "net", "time"] }
+tokio-postgres = "0.7.19"
+tokio-postgres-rustls = { version = "0.14.0", default-features = false, features = ["ring"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
+rustls-pemfile = "2"
+webpki-roots = "1"
+uuid = { version = "=1.23.0", features = ["v4", "serde"] }
+rustix = { version = "1", features = ["fs", "process"] }
+rpassword = "7"
+tempfile = "3"
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "json"] }
 jsonschema = { version = "=0.61.1", default-features = false }
@@ -55,6 +66,3 @@ futures = { version = "=0.3.34", default-features = false, features = ["std", "a
 [features]
 # Test-only generic stdio harness adapter; never part of a default build.
 test-adapters = []
-
-[dev-dependencies]
-tempfile = "3"

@@ -80,6 +80,8 @@ enum Command {
         #[command(subcommand)]
         command: Settings,
     },
+    /// Review and manage optional portable settings storage for this Forge home.
+    Storage(agent_forge::settings_storage::StorageArgs),
     /// Model aliases and runner profiles: saved versus running; validated edits.
     Providers {
         #[command(subcommand)]
@@ -153,6 +155,10 @@ async fn main() -> std::process::ExitCode {
             }
             if let Some(refusal) = error.downcast_ref::<agent_forge::backup::RestoreRefusal>() {
                 eprintln!("{refusal}");
+                return std::process::ExitCode::FAILURE;
+            }
+            if let Some(storage) = error.downcast_ref::<agent_forge::settings_storage::Error>() {
+                eprintln!("{storage}");
                 return std::process::ExitCode::FAILURE;
             }
             let denied = error
@@ -237,6 +243,10 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             return Operation::Settings(command)
                 .execute(&client_url()?, &cli.token_env)
                 .await;
+        }
+        Command::Storage(args) => {
+            let home = settings::resolve_home(cli.home, env)?;
+            return agent_forge::settings_storage::cli(&home, args).await;
         }
         Command::Providers { command } => {
             return Operation::Providers(command)

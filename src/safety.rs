@@ -12,19 +12,19 @@ use std::{
     path::Path,
 };
 
-const MAX_PRIVATE_BYTES: u64 = 4 * 1024 * 1024;
+pub(crate) const MAX_PRIVATE_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct FileIdentity {
-    dev: u64,
-    ino: libc::ino_t,
+pub(crate) struct FileIdentity {
+    pub(crate) dev: u64,
+    pub(crate) ino: libc::ino_t,
     mode: u32,
     nlink: u64,
     size: libc::off_t,
     mtime_sec: libc::time_t,
     mtime_nsec: libc::c_long,
-    ctime_sec: libc::time_t,
-    ctime_nsec: libc::c_long,
+    pub(crate) ctime_sec: libc::time_t,
+    pub(crate) ctime_nsec: libc::c_long,
 }
 
 fn identity(metadata: &fs::Metadata) -> FileIdentity {
@@ -230,7 +230,6 @@ pub fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     .sync_all()
 }
 pub fn read_private(path: &Path) -> io::Result<Vec<u8>> {
-    use std::io::Read;
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("file parent missing"))?;
@@ -238,8 +237,16 @@ pub fn read_private(path: &Path) -> io::Result<Vec<u8>> {
         .file_name()
         .ok_or_else(|| io::Error::other("file name missing"))?;
     let directory = directory(parent)?;
+    read_private_at(&directory, name).map(|(bytes, _)| bytes)
+}
+
+pub(crate) fn read_private_at(
+    directory: &File,
+    name: &std::ffi::OsStr,
+) -> io::Result<(Vec<u8>, FileIdentity)> {
+    use std::io::Read;
     let mut f = open_at(
-        &directory,
+        directory,
         name,
         libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
     )?;
@@ -260,13 +267,13 @@ pub fn read_private(path: &Path) -> io::Result<Vec<u8>> {
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_PRIVATE_BYTES
         || identity(&f.metadata()?) != expected
-        || entry_identity(&directory, name)? != expected
+        || entry_identity(directory, name)? != expected
     {
         return Err(io::Error::other(
             "private file changed or exceeded its bounded read",
         ));
     }
-    Ok(bytes)
+    Ok((bytes, expected))
 }
 
 #[cfg(test)]

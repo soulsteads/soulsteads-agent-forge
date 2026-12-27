@@ -50,7 +50,24 @@ function showConnectionTime(value) {
 }
 async function pluginFetch(id,sub,init={}){if(typeof sub!=='string'||sub.startsWith('/')||sub.split('/').includes('..'))throw Error('Invalid plugin route');const headers=new Headers(init.headers||{});headers.set('Authorization','ForgeSession '+token);return fetch('/api/plugins/'+encodeURIComponent(id)+'/'+sub,{...init,headers,credentials:'omit'})}
 async function streamFetch(runId,signal){return fetch('/api/stream',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'ForgeSession '+token},body:JSON.stringify({run_id:runId}),signal,credentials:'omit'})}
-window.forge={call,pluginFetch,stream:streamFetch,parseJson:parseAuthoringJson,connected:()=>!!token,status:t=>{$('status').textContent=t},onConnect:[]};
+async function storageRequest(action, payload) {
+  const isStatus = action === "status";
+  const path = "/api/settings/storage" + (isStatus ? "" : "/" + action);
+  const response = await fetch(path, {
+    method: isStatus ? "GET" : "POST",
+    headers: { "Content-Type": "application/json", Authorization: "ForgeSession " + token },
+    body: isStatus ? undefined : JSON.stringify(payload),
+    credentials: "omit",
+  });
+  if (response.status === 204) return;
+  const result = await response.json();
+  if (!response.ok) {
+    const message = result.error || "Forge settings storage is unavailable.";
+    throw Object.assign(Error(message), { publicMessage: message });
+  }
+  return result;
+}
+window.forge={call,storageRequest,pluginFetch,stream:streamFetch,parseJson:parseAuthoringJson,connected:()=>!!token,status:t=>{$('status').textContent=t},onConnect:[]};
 $('inspect-detail').onsubmit=e=>{e.preventDefault();const f=new FormData(e.target);act(()=>{const kind=f.get('kind'),value=f.get('selector');let selectors={};if(kind==='effect'){if(!value)throw Error('An effect ID is required');selectors.effect_id=value}if(kind==='step'){const id=Number(value);if(!value||!Number.isSafeInteger(id)||id<0)throw Error('A nonnegative step number is required');selectors.step_id=id}return inspect(f.get('run_id'),selectors)})};
 $('connect').onsubmit = async (event) => {
   event.preventDefault();

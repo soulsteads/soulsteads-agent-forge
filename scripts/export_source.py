@@ -63,6 +63,26 @@ PLATFORM_CHOICE_SOURCES = {
     'rust-local-decision': ('vendor/soulsteads-platform/local_decision.rs',
                             'crates/platform-local-decision/src/local_decision.rs'),
 }
+PLATFORM_STORAGE_SOURCES = {
+    'rust-config-cli': ('vendor/soulsteads-platform/config_cli.rs',
+                        'crates/platform-config-store/src/config_cli.rs'),
+    'rust-config-postgres': ('vendor/soulsteads-platform/config_postgres.rs',
+                             'crates/platform-config-store/src/config_postgres.rs'),
+    'rust-config-reviews': ('vendor/soulsteads-platform/config_reviews.rs',
+                            'crates/platform-config-store/src/config_reviews.rs'),
+    'rust-config-sqlite': ('vendor/soulsteads-platform/config_sqlite.rs',
+                           'crates/platform-config-store/src/config_sqlite.rs'),
+    'rust-config-store': ('vendor/soulsteads-platform/config_store.rs',
+                          'crates/platform-config-store/src/config_store.rs'),
+    'rust-product-json-fields': ('vendor/soulsteads-platform/product_json_fields.rs',
+                                 'crates/platform-product-adapters/src/product_json_fields.rs'),
+    'rust-product-settings': ('vendor/soulsteads-platform/product_settings.rs',
+                              'crates/platform-config/src/product_settings.rs'),
+    'ui-config-storage': ('vendor/soulsteads-platform/config-storage.js',
+                          'ui/config-storage.js'),
+    'ui-config-storage-css': ('vendor/soulsteads-platform/config-storage.css',
+                              'ui/config-storage.css'),
+}
 PLATFORM_MANIFEST = 'vendor/soulsteads-platform/components.json'
 PLATFORM_PIN = 'vendor/soulsteads-platform.sha256'
 PLATFORM_LICENSE = 'vendor/soulsteads-platform.LICENSE'
@@ -101,6 +121,10 @@ def platform_gitlink(entries, allowed, read_blob=None):
         if PLATFORM_OWNER_INPUT not in entries:
             raise SystemExit('incomplete Platform source selection')
         selected.update(PLATFORM_CHOICE_SOURCES)
+    if any(path in entries for path, _ in PLATFORM_STORAGE_SOURCES.values()):
+        if not PLATFORM_CHOICE_SOURCES.keys() <= selected.keys():
+            raise SystemExit('incomplete Platform source selection')
+        selected.update(PLATFORM_STORAGE_SOURCES)
     component_paths = tuple(path for path, _ in selected.values())
     # Old immutable one-component revisions used the retained vendor legal
     # copies; the reviewed combined revision consolidates them at root.

@@ -292,9 +292,13 @@ pub struct Core {
     /// The settings resolved at startup, with the source of each value.
     pub settings: OnceLock<Settings>,
     /// Serializes read-modify-write edits of `config.json`.
-    pub(crate) config_lock: std::sync::Mutex<()>,
     pub(crate) browser_owner: crate::browser_owner::BrowserOwner,
     pub(crate) browser_sessions: crate::browser_sessions::BrowserSessions,
+    pub(crate) storage_reviews: crate::config_reviews::Reviews<
+        crate::browser_sessions::SessionKey,
+        crate::storage_web::Pending,
+    >,
+    pub(crate) storage_worker: tokio::sync::Semaphore,
     pub(crate) schedule_locks: crate::schedule_edit::ScheduleLocks,
     /// The latest online backup started through the service.
     pub(crate) backup_job: std::sync::Mutex<Option<Value>>,
@@ -323,9 +327,10 @@ impl Core {
             bridge: OnceLock::new(),
             client: OnceLock::new(),
             settings: OnceLock::new(),
-            config_lock: Default::default(),
             browser_owner: Default::default(),
             browser_sessions: Default::default(),
+            storage_reviews: Default::default(),
+            storage_worker: tokio::sync::Semaphore::new(1),
             schedule_locks: Default::default(),
             backup_job: Default::default(),
             probes: Default::default(),

@@ -6,42 +6,35 @@
 //! The running service keeps the policy it loaded: every edit reports
 //! `restart_required` and there is deliberately no restart operation. Credentials are
 //! only ever environment-variable NAMES; no operation accepts or returns a value.
+use crate::config_file::ConfigFile;
 use crate::core::{Core, Denied, Invalid, Model, Policy};
 use crate::harness::RunnerProfile;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::{Value, json};
-use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 
 impl Core {
     fn read_config(&self) -> Result<Value> {
         let bytes = crate::safety::read_private(&self.paths.config_file())?;
         Ok(serde_json::from_slice(&bytes)?)
     }
+    fn config_for_edit(&self) -> Result<(ConfigFile<'_>, Value)> {
+        let source = ConfigFile::open(&self.home, true).map_err(|_| {
+            Invalid("config.json is unavailable for editing; check ownership and recovery or retry")
+        })?;
+        let config = serde_json::from_slice(&source.bytes)?;
+        Ok((source, config))
+    }
+
     /// Validate a whole candidate config, then replace `config.json` atomically (mode
     /// 0600, fsynced temp file renamed over it).
-    fn write_config(&self, candidate: &Value) -> Result<()> {
+    fn write_config(&self, source: &ConfigFile<'_>, candidate: &Value) -> Result<()> {
         let policy: Policy = serde_json::from_value(candidate.clone())
             .map_err(|_| Invalid("configuration section or field is not supported"))?;
         crate::core::validate_policy(&self.home, &policy)
             .map_err(|e| crate::settings::ConfigError(e.to_string()))?;
-        if crate::settings::restore_marker(&self.home).exists() {
-            return Err(Invalid("restore incomplete; finish recovery first").into());
-        }
-        let target = self.paths.config_file();
-        let temp = target.with_file_name(format!(".config.json.edit-{}", std::process::id()));
-        let _ = std::fs::remove_file(&temp);
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(&temp)?;
-        file.write_all(serde_json::to_string_pretty(candidate)?.as_bytes())?;
-        file.sync_all()?;
-        std::fs::rename(&temp, &target).context("config replace failed")?;
-        std::fs::File::open(&self.home)?.sync_all()?;
-        Ok(())
+        source
+            .stage(&serde_json::to_vec_pretty(candidate)?)?
+            .publish()
     }
 
     /// The effective resolved settings with each value's source (`flag`, `env`,
@@ -71,6 +64,7 @@ impl Core {
         Ok(json!({
             "settings": rows,
             "editable": crate::settings::EDITABLE,
+            "storage_configurable": self.permit(actor, "configure", None).is_ok(),
             "restart_note": "Edits are saved to config.json and take effect when the service is restarted by its operator. A flag or environment value still overrides a saved one.",
         }))
     }
@@ -84,11 +78,7 @@ impl Core {
             );
         }
         let (section, name) = key.split_once('.').ok_or(Invalid("invalid setting key"))?;
-        let _guard = self
-            .config_lock
-            .lock()
-            .map_err(|_| anyhow::anyhow!("lock"))?;
-        let mut config = self.read_config()?;
+        let (source, mut config) = self.config_for_edit()?;
         let object = config
             .as_object_mut()
             .ok_or(Invalid("config.json must be an object"))?;
@@ -106,7 +96,7 @@ impl Core {
                 .ok_or(Invalid("config section must be an object"))?
                 .insert(name.to_owned(), value.clone());
         }
-        self.write_config(&config)?;
+        self.write_config(&source, &config)?;
         self.record(actor, "settings_set", "config.json", key)?;
         Ok(json!({"key":key,"saved":true,"restart_required":true}))
     }
@@ -225,11 +215,7 @@ impl Core {
                 .into());
             }
         }
-        let _guard = self
-            .config_lock
-            .lock()
-            .map_err(|_| anyhow::anyhow!("lock"))?;
-        let mut config = self.read_config()?;
+        let (source, mut config) = self.config_for_edit()?;
         config
             .as_object_mut()
             .ok_or(Invalid("config.json must be an object"))?
@@ -238,7 +224,7 @@ impl Core {
             .as_object_mut()
             .ok_or(Invalid("config section must be an object"))?
             .insert(name.to_owned(), definition.clone());
-        self.write_config(&config)?;
+        self.write_config(&source, &config)?;
         self.record(actor, &format!("provider_set_{kind}"), name, "")?;
         Ok(json!({"kind":kind,"name":name,"saved":true,"restart_required":true}))
     }
@@ -266,11 +252,7 @@ impl Core {
         if !referenced.is_empty() {
             return Err(Invalid("refused: registered work still references this provider").into());
         }
-        let _guard = self
-            .config_lock
-            .lock()
-            .map_err(|_| anyhow::anyhow!("lock"))?;
-        let mut config = self.read_config()?;
+        let (source, mut config) = self.config_for_edit()?;
         let removed = config
             .get_mut(section)
             .and_then(Value::as_object_mut)
@@ -278,7 +260,7 @@ impl Core {
         if removed.is_none() {
             return Err(Denied("provider is not in the saved configuration").into());
         }
-        self.write_config(&config)?;
+        self.write_config(&source, &config)?;
         self.record(actor, &format!("provider_remove_{kind}"), name, "")?;
         Ok(json!({"kind":kind,"name":name,"removed":true,"restart_required":true}))
     }

@@ -120,15 +120,19 @@ class PublicationTests(unittest.TestCase):
         notices = {'LICENSE', 'THIRD_PARTY_NOTICES.md'}
         examples = {
             'examples/README.md',
+            'examples/workboard-report/workflow.json',
             'examples/release-readiness/import.json',
             'examples/rust-pr-review/README.md',
             'examples/rust-pr-review/import.json',
             'examples/rust-pr-review/review_packet.py',
         }
-        expected = notices | examples
+        expected = notices | examples | check_notices.COMPILED_PLATFORM_FILES
         self.assertEqual(check_notices.check_package_list(expected), [])
         self.assertTrue(check_notices.check_package_list(expected - {'THIRD_PARTY_NOTICES.md'}))
         self.assertTrue(check_notices.check_package_list(expected | {'internal/private.md'}))
+        asset = 'vendor/soulsteads-platform/config-storage.js'
+        self.assertEqual(check_notices.check_package_list(expected - {asset}),
+                         [f'Cargo package omits compiled Platform sources: {[asset]}'])
         for path in sorted(examples):
             with self.subTest(path=path):
                 self.assertEqual(check_notices.check_package_list(expected - {path}),

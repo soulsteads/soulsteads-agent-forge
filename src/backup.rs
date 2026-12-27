@@ -570,6 +570,12 @@ fn copy_home_with_policy(
     layout: &Layout,
     expected_policy: &[u8],
 ) -> Result<()> {
+    let config_directory = safety::directory(home)?;
+    rustix::fs::flock(
+        &config_directory,
+        rustix::fs::FlockOperation::NonBlockingLockShared,
+    )
+    .context("settings are being saved; retry the backup when the edit finishes")?;
     copy_tree(home, destination, home, layout)?;
     let archived = safety::read_private(&settings::config_file(destination))?;
     if archived != expected_policy {
