@@ -61,6 +61,8 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             [[ "$GITHUB_REF" == refs/heads/main && "$EXPECTED_SHA" == "$actual" ]]
           fi
+      - name: Verify pinned Platform release helper
+        run: (cd vendor && shasum -a 256 -c soulsteads-platform.sha256)
       - name: Test release manifest validation
         run: python3 -B -m unittest discover -s tests -p 'test_release_assets.py' -v
       - name: Prepare native Linux compiler and PostgreSQL
@@ -201,6 +203,8 @@ jobs:
         with:
           pattern: forge-*
           path: matrix
+      - name: Verify pinned Platform release helper
+        run: (cd vendor && shasum -a 256 -c soulsteads-platform.sha256)
       - name: Collect the six exact packages under one manifest
         run: |
           set -euo pipefail
@@ -226,6 +230,8 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Verify pinned Platform release helper
+        run: (cd vendor && shasum -a 256 -c soulsteads-platform.sha256)
       - name: Validate the existing release assets
         env:
           GH_TOKEN: ${{ github.token }}

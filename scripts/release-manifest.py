@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Create native release artifacts and validate a prepopulated GitHub Release."""
 import argparse
-import gzip
 from hashlib import file_digest, sha256
 import json
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
-import tarfile
 from urllib.parse import quote, unquote
+
+# Release build helper from the reviewed public Platform source bundle.
+# The CI pin check verifies the manifest, module and source license/notice.
+_PLATFORM = runpy.run_path(str(Path(__file__).resolve().parents[1] / "vendor" / "soulsteads-platform" / "platform_release.py"))
 
 PRODUCT = "soulsteads-agent-forge"
 PLATFORMS = {"linux-x86_64": "amd64", "linux-aarch64": "arm64", "macos-arm64": None, "macos-x86_64": None}
@@ -17,7 +20,6 @@ SEMVER = re.compile(
     r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
     r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
 )
-CHECKSUM = re.compile(r"([0-9a-f]{64})  ([a-zA-Z0-9_+~.-]+)")
 
 
 def payloads(tag, platform):
@@ -30,61 +32,21 @@ def payloads(tag, platform):
 
 
 def expected_names(tag, platform=None):
-    return sorted(payloads(tag, platform) if platform else
-                  [name for item in PLATFORMS for name in payloads(tag, item)])
+    return _PLATFORM["expected_names"](tag, PLATFORMS, payloads, platform,
+                                       allow_debian_tilde=True)
 
 
 def pack(bundle, output, epoch):
-    if not bundle.is_dir() or bundle.is_symlink():
-        raise ValueError("Expected a real release bundle directory.")
-    created = False
-    try:
-        with output.open("xb") as raw:
-            created = True
-            with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=epoch) as compressed:
-                with tarfile.open(fileobj=compressed, mode="w", format=tarfile.PAX_FORMAT) as tar:
-                    for entry in [bundle, *sorted(bundle.rglob("*"))]:
-                        if entry.is_symlink() or not (entry.is_dir() or entry.is_file()):
-                            raise ValueError(f"Unexpected bundle entry: {entry.name}")
-                        info = tar.gettarinfo(str(entry), arcname=entry.relative_to(bundle.parent).as_posix())
-                        info.uid = info.gid = 0
-                        info.uname = info.gname = "root"
-                        info.mode = 0o755 if entry.is_dir() or info.mode & 0o111 else 0o644
-                        info.mtime = epoch
-                        info.pax_headers = {}
-                        if entry.is_file():
-                            with entry.open("rb") as content:
-                                tar.addfile(info, content)
-                        else:
-                            tar.addfile(info)
-    except Exception:
-        if created:
-            output.unlink()
-        raise
+    return _PLATFORM["pack"](bundle, output, epoch)
 
 
 def generate_checksums(tag, directory, platform=None):
-    names = expected_names(tag, platform)
-    if {path.name for path in directory.iterdir()} != set(names):
-        raise ValueError("Unexpected or missing staged release asset.")
-    lines = []
-    for name in names:
-        path = directory / name
-        if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
-            raise ValueError(f"Expected a nonempty regular file: {name}")
-        with path.open("rb") as stream:
-            lines.append(f"{file_digest(stream, 'sha256').hexdigest()}  {name}\n")
-    with (directory / "SHA256SUMS").open("x", encoding="ascii", newline="\n") as manifest:
-        manifest.writelines(lines)
+    _PLATFORM["generate_checksums"](directory, expected_names(tag, platform),
+                                    allow_debian_tilde=True)
 
 
 def read_manifest(data, names):
-    if not data.endswith(b"\n"):
-        raise ValueError("A manifest must end in a newline.")
-    rows = [CHECKSUM.fullmatch(row) for row in data.decode("ascii").splitlines()]
-    if not all(rows) or [row[2] for row in rows] != names:
-        raise ValueError("A manifest must cover each expected payload exactly once in name order.")
-    return {row[2]: row[1] for row in rows}
+    return _PLATFORM["read_manifest"](data, names, allow_debian_tilde=True)
 
 
 def collect(tag, staging, output):

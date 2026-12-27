@@ -48,6 +48,7 @@ jobs:
         env:
           FORGE_SOURCE_SCOPE: public
         run: |
+          (cd vendor && shasum -a 256 -c soulsteads-platform.sha256)
           python3 -m unittest discover -s tests -p 'test_*.py' -v
           python3 scripts/check_public_source.py --revision HEAD --scope "$FORGE_SOURCE_SCOPE"
           python3 scripts/check_notices.py --revision HEAD

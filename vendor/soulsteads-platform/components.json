@@ -1,0 +1,13 @@
+{
+  "components": {
+    "python-release": {
+      "bytes": 9941,
+      "file": "platform_release.py",
+      "sha256": "94167973b49de7e6d383ad2b15b32dca9109d2d417ea67bbbec956c2e2a4f0f1",
+      "source": "tooling/platform_release.py"
+    }
+  },
+  "repository": "https://github.com/soulsteads/soulsteads-platform",
+  "schema_version": 1,
+  "source_commit": "d036642ebb17d26dd33fc299cff35f9639c768e2"
+}
