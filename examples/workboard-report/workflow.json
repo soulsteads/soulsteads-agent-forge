@@ -1,0 +1,32 @@
+{
+  "type": "workflow",
+  "input": {
+    "params": {
+      "issue": "local exercise"
+    },
+    "steps": [
+      {
+        "id": "prepare",
+        "action": {
+          "type": "echo",
+          "input": {
+            "text": { "$ref": "/params/issue" }
+          }
+        }
+      },
+      {
+        "id": "report",
+        "needs": ["prepare"],
+        "action": {
+          "type": "echo",
+          "input": {
+            "text": "Checklist complete for ${/steps/prepare/output/text}"
+          }
+        }
+      }
+    ],
+    "output": {
+      "report": { "$ref": "/steps/report/output/text" }
+    }
+  }
+}

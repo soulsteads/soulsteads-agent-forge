@@ -33,6 +33,7 @@ Forge is open-source, self-hosted workflow automation. Define the steps of a rec
 ## Why Agent Forge?
 
 Use [Agent Workboard](https://github.com/soulsteads/soulsteads-agent-workboard) to assign tasks, see who owns them, and review submissions. Use Forge to execute the steps of a recurring process and record the result.
+The [first-project walkthrough](docs/workboard.md) shows how to attach a Forge run to a Workboard issue for independent review.
 
 - **Define the work once.** Write a workflow with explicit steps and inputs. Run it on demand or on a schedule in your chosen time zone.
 - **Inspect the outcome.** Follow a schedule occurrence to its run, read step output, and see where a failure or uncertain effect needs attention.
