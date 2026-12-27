@@ -56,6 +56,7 @@ PLATFORM_MODULES = (
 ).encode('ascii')
 PLATFORM_COMPONENT = 'vendor/soulsteads-platform/platform_release.py'
 PLATFORM_JSON_PAIRS = 'vendor/soulsteads-platform/platform_json_pairs.py'
+PLATFORM_OWNER_INPUT = 'vendor/soulsteads-platform/owner_input.rs'
 PLATFORM_MANIFEST = 'vendor/soulsteads-platform/components.json'
 PLATFORM_PIN = 'vendor/soulsteads-platform.sha256'
 PLATFORM_LICENSE = 'vendor/soulsteads-platform.LICENSE'
@@ -81,12 +82,15 @@ def platform_gitlink(entries, allowed, read_blob=None):
     commit = entry[2]
     if len(commit) != 40 or any(c not in '0123456789abcdef' for c in commit):
         raise SystemExit('invalid Platform commit pin')
-    # Keep the previously reviewed single-component source revision
-    # exportable. The only additional admitted component is this exact
-    # second regular source path, never an arbitrary manifest selection.
+    # Preserve older one- and two-component snapshots. Only reviewed
+    # component paths may enter the standalone source archive.
     selected = {'python-release': (PLATFORM_COMPONENT, 'tooling/platform_release.py')}
     if PLATFORM_JSON_PAIRS in entries:
         selected['python-json-pairs'] = (PLATFORM_JSON_PAIRS, 'tooling/platform_json_pairs.py')
+    if PLATFORM_OWNER_INPUT in entries:
+        if PLATFORM_JSON_PAIRS not in entries:
+            raise SystemExit('incomplete Platform source selection')
+        selected['rust-owner-input'] = (PLATFORM_OWNER_INPUT, 'crates/platform-auth/src/owner_input.rs')
     component_paths = tuple(path for path, _ in selected.values())
     # Old immutable one-component revisions used the retained vendor legal
     # copies; the reviewed combined revision consolidates them at root.

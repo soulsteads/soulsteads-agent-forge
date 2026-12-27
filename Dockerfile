@@ -3,6 +3,7 @@ WORKDIR /src
 ENV CARGO_BUILD_JOBS=2
 COPY Cargo.toml Cargo.lock ./
 COPY src/ src/
+COPY vendor/soulsteads-platform/owner_input.rs vendor/soulsteads-platform/owner_input.rs
 COPY assets/ assets/
 COPY skills/ skills/
 RUN cargo build --release --locked --bin soulsteads-forge

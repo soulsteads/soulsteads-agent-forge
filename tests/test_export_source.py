@@ -179,7 +179,7 @@ class ExportTests(unittest.TestCase):
         self.refused(self.export())
         self.assertFalse((self.base / 'export').exists())
 
-    def platform_fixture(self, include_json_pairs=False):
+    def platform_fixture(self, include_json_pairs=False, include_owner=False):
         # A real Gitlink entry points to a synthetic local commit. No provider
         # or network access and no checkout content is admitted to the archive.
         commit = self.git('rev-parse', 'HEAD').decode().strip()
@@ -204,6 +204,14 @@ class ExportTests(unittest.TestCase):
                 'sha256': hashlib.sha256(fixture).hexdigest(),
                 'source': 'tooling/platform_json_pairs.py',
             }
+        if include_owner:
+            owner = b'// owner validation fixture\n'
+            self.write(export_source.PLATFORM_OWNER_INPUT, owner)
+            manifest['components']['rust-owner-input'] = {
+                'bytes': len(owner), 'file': 'owner_input.rs',
+                'sha256': hashlib.sha256(owner).hexdigest(),
+                'source': 'crates/platform-auth/src/owner_input.rs',
+            }
         self.write(export_source.PLATFORM_MANIFEST, (
             json.dumps(manifest, sort_keys=True, indent=2, ensure_ascii=True) + '\n'
         ).encode('ascii'))
@@ -211,6 +219,8 @@ class ExportTests(unittest.TestCase):
                  *legal_paths)
         if include_json_pairs:
             files += (export_source.PLATFORM_JSON_PAIRS,)
+        if include_owner:
+            files += (export_source.PLATFORM_OWNER_INPUT,)
         self.write(export_source.PLATFORM_PIN, ''.join(
             f"{hashlib.sha256((self.repo / path).read_bytes()).hexdigest()}  {('../' + path) if path in ('LICENSE', 'NOTICE') else path.removeprefix('vendor/')}\n"
             for path in files).encode('ascii'))
@@ -245,6 +255,19 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(tar.extractfile('forge-source/.gitmodules').read(), export_source.PLATFORM_MODULES)
             self.assertEqual(tar.extractfile('forge-source/' + export_source.PLATFORM_COMPONENT).read(),
                              b'public release fixture\n')
+
+    def test_owner_input_is_packaged_and_checked(self):
+        self.platform_fixture(include_json_pairs=True, include_owner=True)
+        self.assertEqual(self.check_source().returncode, 0)
+        result = self.export()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with tarfile.open(self.base / 'export/forge-source.tar') as tar:
+            path = 'forge-source/' + export_source.PLATFORM_OWNER_INPUT
+            self.assertEqual(tar.extractfile(path).read(), b'// owner validation fixture\n')
+        self.write(export_source.PLATFORM_OWNER_INPUT, b'changed input fixture')
+        self.git('add', export_source.PLATFORM_OWNER_INPUT)
+        self.git('commit', '-qm', 'changed owner input fixture')
+        self.refused(self.check_source())
 
     def test_two_exact_selected_components_and_duplicate_diagnostics(self):
         with self.assertRaisesRegex(SystemExit, '^duplicate exclusion paths$'):

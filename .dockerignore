@@ -8,6 +8,9 @@
 !src/**
 !assets/**
 !skills/**
+!vendor/
+!vendor/soulsteads-platform/
+!vendor/soulsteads-platform/owner_input.rs
 
 # Keep local credentials and Python artifacts out even under source directories.
 **/.env
