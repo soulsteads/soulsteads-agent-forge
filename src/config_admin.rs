@@ -314,6 +314,27 @@ mod tests {
     }
 
     #[test]
+    fn config_edit_preserves_existing_unrelated_staging_file() {
+        let (home, core) = core();
+        let occupied = home
+            .path()
+            .join(format!(".config.json.edit-{}", std::process::id()));
+        crate::safety::write_new(&occupied, b"unrelated local fixture").unwrap();
+        let saved = core
+            .settings_set("operator", "dbos.work_concurrency", &json!(3))
+            .unwrap();
+        assert_eq!(saved["restart_required"], true);
+        assert_eq!(
+            std::fs::read(&occupied).unwrap(),
+            b"unrelated local fixture"
+        );
+        let on_disk: Value =
+            serde_json::from_slice(&std::fs::read(home.path().join("config.json")).unwrap())
+                .unwrap();
+        assert_eq!(on_disk["dbos"]["work_concurrency"], 3);
+    }
+
+    #[test]
     fn effective_settings_show_sources_and_never_a_secret() {
         let (_home, core) = core();
         let view = core.settings_view("operator").unwrap();

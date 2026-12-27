@@ -142,6 +142,33 @@ impl StagedConfig<'_, '_> {
 
 impl Drop for StagedConfig<'_, '_> {
     fn drop(&mut self) {
-        let _ = fs::unlinkat(&self.source.directory, self.name.as_str(), AtFlags::empty());
+        let directory = &self.source.directory;
+        // Only clean up the file created by this edit. If the name was
+        // published or replaced, leave whatever is there now alone.
+        if safety::rebind_entry(directory, &self.file, OsStr::new(&self.name)).is_ok() {
+            let _ = fs::unlinkat(directory, self.name.as_str(), AtFlags::empty());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn abandons_a_replaced_stage_without_removing_its_replacement() {
+        let home = tempfile::tempdir().unwrap();
+        crate::core::init(home.path()).unwrap();
+        let source = ConfigFile::open(home.path(), true).unwrap();
+        let staged = source.stage(&source.bytes).unwrap();
+        let path = home.path().join(&staged.name);
+        std::fs::remove_file(&path).unwrap();
+        safety::write_new(&path, b"unrelated replacement").unwrap();
+        assert!(staged.publish().is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"unrelated replacement");
+        assert_eq!(
+            safety::read_private(&settings::config_file(home.path())).unwrap(),
+            source.bytes
+        );
     }
 }
