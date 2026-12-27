@@ -82,6 +82,8 @@ enum Command {
     },
     /// Review and manage optional portable settings storage for this Forge home.
     Storage(agent_forge::settings_storage::StorageArgs),
+    /// Review a saved DBOS queue capacity change with the Forge home stopped and drained.
+    QueuePolicy(agent_forge::dbos::queue_policy::Args),
     /// Model aliases and runner profiles: saved versus running; validated edits.
     Providers {
         #[command(subcommand)]
@@ -404,6 +406,9 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             let settings = Settings::resolve(home, &policy, &overrides, env)?;
             agent_forge::server::serve_with_browser_owner(settings, policy, enroll_browser_owner)
                 .await
+        }
+        Command::QueuePolicy(args) => {
+            agent_forge::dbos::queue_policy::run(&home, &overrides, env, args).await
         }
         Command::Backup { destination } => {
             let policy = agent_forge::core::load_policy(&home)?;

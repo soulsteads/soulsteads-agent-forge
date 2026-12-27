@@ -3,13 +3,14 @@ pub mod admission;
 mod config;
 pub mod effects;
 mod maintenance;
+pub mod queue_policy;
 use crate::settings::Paths;
 use ::dbos::sysdb::{INTERNAL_QUEUE, SystemDatabase, postgres};
 use ::dbos::{Client, DBOS, Queue, QueueConflict, QueueOptions};
 pub use config::RuntimeConfig;
 use serde::{Serialize, de::DeserializeOwned};
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -57,58 +58,53 @@ fn private_directory(path: &Path) -> Result<File> {
     }
     Ok(directory)
 }
-fn seal_identity(paths: &Paths, config: &RuntimeConfig) -> Result<()> {
-    let home = &paths.home;
-    let path = paths.dbos_identity.clone();
-    let identity_directory = path
-        .parent()
-        .ok_or(Error::Home("identity file requires a parent directory"))?
-        .to_path_buf();
+fn identity_document(home: &Path, config: &RuntimeConfig) -> Result<serde_json::Value> {
     let origin = home.canonicalize()?;
     let origin = origin
         .to_str()
         .ok_or(Error::Home("home origin must be UTF-8"))?;
-    let value = serde_json::json!({"format_version":1,"home_id":config.home_id,"home_origin":origin,"database_binding":config.database_binding(),"application":config.application,"schema":config.schema,"app_version":config.app_version,"executor_id":config.executor_id});
+    Ok(
+        serde_json::json!({"format_version":1,"home_id":config.home_id,"home_origin":origin,"database_binding":config.database_binding(),"application":config.application,"schema":config.schema,"app_version":config.app_version,"executor_id":config.executor_id}),
+    )
+}
+
+fn verify_identity_document(path: &Path, expected: &serde_json::Value) -> Result<()> {
+    let bytes = crate::safety::read_private(path)
+        .map_err(|_| Error::Home("expected an existing private DBOS identity file"))?;
+    if serde_json::from_slice::<serde_json::Value>(&bytes)
+        .ok()
+        .as_ref()
+        != Some(expected)
+    {
+        return Err(Error::Home(
+            "explicit identity differs from the sealed home; controlled upgrade/rebind required",
+        ));
+    }
+    Ok(())
+}
+
+fn seal_identity(paths: &Paths, config: &RuntimeConfig) -> Result<()> {
+    let path = &paths.dbos_identity;
+    let identity_directory = path
+        .parent()
+        .ok_or(Error::Home("identity file requires a parent directory"))?;
+    let value = identity_document(&paths.home, config)?;
     match OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(&path)
+        .open(path)
     {
         Ok(mut file) => {
             file.write_all(
                 (crate::canonical::to_string(&value).expect("identity is JSON") + "\n").as_bytes(),
             )?;
             file.sync_all()?;
-            File::open(&identity_directory)?.sync_all()?;
+            File::open(identity_directory)?.sync_all()?;
         }
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            let mut file = OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
-                .open(path)?;
-            let meta = file.metadata()?;
-            if !meta.is_file()
-                || meta.nlink() != 1
-                || meta.mode() & 0o077 != 0
-                || meta.uid() != unsafe { libc::geteuid() }
-            {
-                return Err(Error::Home(
-                    "identity is not one private owned regular file",
-                ));
-            }
-            let mut bytes = String::new();
-            file.read_to_string(&mut bytes)?;
-            if serde_json::from_str::<serde_json::Value>(&bytes)
-                .ok()
-                .as_ref()
-                != Some(&value)
-            {
-                return Err(Error::Home(
-                    "explicit identity differs from the sealed home; controlled upgrade/rebind required",
-                ));
-            }
+            verify_identity_document(path, &value)?;
         }
         Err(error) => return Err(error.into()),
     }
@@ -331,25 +327,13 @@ impl Runtime {
         Ok(())
     }
     async fn verify_queues(&self, client: &Client) -> Result<()> {
-        let work = QueueOptions {
-            concurrency: Some(self.config.work_concurrency),
-            ..Default::default()
-        };
-        let models = QueueOptions {
-            concurrency: Some(self.config.model_concurrency),
-            partition_concurrency: Some(self.config.server_concurrency),
-            ..Default::default()
-        };
-        for (name, desired) in [
-            (self.config.work_queue(), work),
-            (self.config.model_queue(), models),
-        ] {
+        for (name, desired) in queue_policies(&self.config) {
             let actual = client
                 .register_queue(&name, desired.clone(), QueueConflict::NeverUpdate)
                 .await?;
             if !queue_matches(&actual, &desired) {
                 return Err(Error::Config(
-                    "stored queue policy differs; quiesce/drain and authorize a policy revision before updating",
+                    "stored queue policy differs. Restore the registered limits to resume queued work, or drain and stop Forge before reviewing the change with queue-policy work or queue-policy models.",
                 ));
             }
         }
@@ -381,6 +365,26 @@ impl Runtime {
         }
     }
 }
+fn queue_policies(config: &RuntimeConfig) -> [(String, QueueOptions); 2] {
+    [
+        (
+            config.work_queue(),
+            QueueOptions {
+                concurrency: Some(config.work_concurrency),
+                ..Default::default()
+            },
+        ),
+        (
+            config.model_queue(),
+            QueueOptions {
+                concurrency: Some(config.model_concurrency),
+                partition_concurrency: Some(config.server_concurrency),
+                ..Default::default()
+            },
+        ),
+    ]
+}
+
 fn queue_matches(actual: &Queue, desired: &QueueOptions) -> bool {
     actual.concurrency() == desired.concurrency
         && actual.worker_concurrency() == desired.worker_concurrency

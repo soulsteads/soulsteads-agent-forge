@@ -203,7 +203,7 @@ limits before the Forge home's first startup. Once the home has a workflow
 layout, reviews that would change its queue limits are refused. Reviews can
 still change the two database connection settings. Actors, credentials,
 service bindings, workflow definitions, execution history, and DBOS identity
-stay with their original installation. Forge continues to require its own workflow PostgreSQL
+stay with their original installation. Use [a reviewed native queue update](#review-a-native-queue-capacity-change) for an established home. Forge continues to require its own workflow PostgreSQL
 database.
 
 For SQLite, run the first two commands and repeat the second with the displayed
@@ -244,6 +244,34 @@ settings database. To keep the current saved settings and disconnect an
 unreachable shared database, review and confirm `storage sqlite`. Treat
 Forge home backups as private because they include any saved connection
 profile.
+
+### Review a native queue capacity change
+
+From **Queues** or `soulsteads-forge queues status`, check the existing
+limits and let the home's work finish. Pause incoming work and any schedules
+that could admit more work while you prepare the change. Save the desired
+`dbos.work_concurrency`, `dbos.model_concurrency`, and
+`dbos.server_concurrency` values with `settings set` while Forge is still
+available. Stop Forge once its admitted and native work has settled.
+
+On the Forge host, the home owner can review one existing queue at a time.
+`work` covers worker jobs. `models` reviews the global model and per-server
+limits together.
+
+```sh
+soulsteads-forge queue-policy work
+soulsteads-forge queue-policy work --confirm REVIEW
+```
+
+Use `queue-policy models` when model capacity also changed. Restart once
+the registered queues match the saved capacities. An interrupted command
+can be reviewed again to see which capacity DBOS saved.
+
+Forge continues to refuse startup when the registered queues differ from the
+saved configuration. If review reports unfinished work after the executor
+stops, it shows the registered values. Restore those values in the private
+`config.json`, restart Forge to finish the work, and try the review after
+draining and stopping the executor again.
 
 ## MCP and operating skill
 

@@ -447,7 +447,7 @@ pub enum Skills {
 pub enum Settings {
     /// Effective resolved settings with the source of each value (secrets redacted).
     Show,
-    /// Save a config.json-backed setting (VALUE is JSON, e.g. 3 or '"text"'). Takes effect after a restart.
+    /// Save a config.json setting (VALUE is JSON). Review established queue limits with queue-policy before restarting.
     Set { key: String, value: String },
     /// Remove a saved setting so the default applies again.
     Unset { key: String },

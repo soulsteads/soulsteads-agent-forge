@@ -152,12 +152,20 @@ pub struct HomeLock {
 }
 impl HomeLock {
     pub fn acquire(paths: &crate::settings::Paths) -> io::Result<Self> {
+        Self::open(paths, true)
+    }
+
+    pub(crate) fn acquire_existing(paths: &crate::settings::Paths) -> io::Result<Self> {
+        Self::open(paths, false)
+    }
+
+    fn open(paths: &crate::settings::Paths, create: bool) -> io::Result<Self> {
         directory(&paths.home)?;
         directory(&paths.state)?;
         let file = OpenOptions::new()
             .read(true)
             .write(true)
-            .create(true)
+            .create(create)
             .truncate(false)
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)

@@ -425,26 +425,28 @@ impl Paths {
             .map(|p| format!("home:{}", p.display()))
             .unwrap_or_else(|| format!("abs:{}", self.state.display()))
     }
+    pub(crate) fn verify_existing_layout(&self) -> Result<()> {
+        let recorded = crate::safety::read_private(&self.layout_marker())
+            .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_owned())
+            .map_err(|_| {
+                ConfigError(format!(
+                    "{LAYOUT_MARKER} in the home is not one private regular file"
+                ))
+            })?;
+        let token = self.state_token();
+        if recorded != token {
+            return refuse(format!(
+                "paths.state changed on an existing home (recorded {recorded}, configured {token}): the home's state (admission store, DBOS identity, outputs) lives at the recorded location. Restore the original paths.state/FORGE_STATE_DIR, or move the state directory yourself, stop the service and replace the `{LAYOUT_MARKER}` file in the home with the new location."
+            ));
+        }
+        Ok(())
+    }
     /// Record the state location on first use; refuse a different one afterwards.
     pub fn check_layout(&self) -> Result<()> {
         let marker = self.layout_marker();
         let token = self.state_token();
         match std::fs::symlink_metadata(&marker) {
-            Ok(_) => {
-                let recorded = crate::safety::read_private(&marker)
-                    .map(|b| String::from_utf8_lossy(&b).trim().to_owned())
-                    .map_err(|_| {
-                        ConfigError(format!(
-                            "{LAYOUT_MARKER} in the home is not one private regular file"
-                        ))
-                    })?;
-                if recorded != token {
-                    return refuse(format!(
-                        "paths.state changed on an existing home (recorded {recorded}, configured {token}): the home's state (admission store, DBOS identity, outputs) lives at the recorded location. Restore the original paths.state/FORGE_STATE_DIR, or move the state directory yourself, stop the service and replace the `{LAYOUT_MARKER}` file in the home with the new location."
-                    ));
-                }
-                Ok(())
-            }
+            Ok(_) => self.verify_existing_layout(),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 crate::safety::write_new(&marker, format!("{token}\n").as_bytes()).map_err(
                     |_| ConfigError(format!("cannot record {LAYOUT_MARKER} in the home")),

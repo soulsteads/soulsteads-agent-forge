@@ -65,7 +65,7 @@ impl Core {
             "settings": rows,
             "editable": crate::settings::EDITABLE,
             "storage_configurable": self.permit(actor, "configure", None).is_ok(),
-            "restart_note": "Edits are saved to config.json and take effect when the service is restarted by its operator. A flag or environment value still overrides a saved one.",
+            "restart_note": "Edits are saved to config.json and take effect when the service is restarted by its operator. A flag or environment value still overrides a saved one. For an established home, queue capacity changes also require the offline queue-policy review before restart.",
         }))
     }
 
