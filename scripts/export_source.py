@@ -57,6 +57,12 @@ PLATFORM_MODULES = (
 PLATFORM_COMPONENT = 'vendor/soulsteads-platform/platform_release.py'
 PLATFORM_JSON_PAIRS = 'vendor/soulsteads-platform/platform_json_pairs.py'
 PLATFORM_OWNER_INPUT = 'vendor/soulsteads-platform/owner_input.rs'
+PLATFORM_CHOICE_SOURCES = {
+    'rust-strict-json': ('vendor/soulsteads-platform/strict_json.rs',
+                         'crates/platform-config/src/strict_json.rs'),
+    'rust-local-decision': ('vendor/soulsteads-platform/local_decision.rs',
+                            'crates/platform-local-decision/src/local_decision.rs'),
+}
 PLATFORM_MANIFEST = 'vendor/soulsteads-platform/components.json'
 PLATFORM_PIN = 'vendor/soulsteads-platform.sha256'
 PLATFORM_LICENSE = 'vendor/soulsteads-platform.LICENSE'
@@ -91,6 +97,10 @@ def platform_gitlink(entries, allowed, read_blob=None):
         if PLATFORM_JSON_PAIRS not in entries:
             raise SystemExit('incomplete Platform source selection')
         selected['rust-owner-input'] = (PLATFORM_OWNER_INPUT, 'crates/platform-auth/src/owner_input.rs')
+    if any(path in entries for path, _ in PLATFORM_CHOICE_SOURCES.values()):
+        if PLATFORM_OWNER_INPUT not in entries:
+            raise SystemExit('incomplete Platform source selection')
+        selected.update(PLATFORM_CHOICE_SOURCES)
     component_paths = tuple(path for path, _ in selected.values())
     # Old immutable one-component revisions used the retained vendor legal
     # copies; the reviewed combined revision consolidates them at root.

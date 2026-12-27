@@ -3,6 +3,8 @@ WORKDIR /src
 ENV CARGO_BUILD_JOBS=2
 COPY Cargo.toml Cargo.lock ./
 COPY src/ src/
+COPY vendor/soulsteads-platform/strict_json.rs vendor/soulsteads-platform/strict_json.rs
+COPY vendor/soulsteads-platform/local_decision.rs vendor/soulsteads-platform/local_decision.rs
 COPY vendor/soulsteads-platform/owner_input.rs vendor/soulsteads-platform/owner_input.rs
 COPY assets/ assets/
 COPY skills/ skills/

@@ -179,7 +179,7 @@ class ExportTests(unittest.TestCase):
         self.refused(self.export())
         self.assertFalse((self.base / 'export').exists())
 
-    def platform_fixture(self, include_json_pairs=False, include_owner=False):
+    def platform_fixture(self, include_json_pairs=False, include_owner=False, include_choices=False):
         # A real Gitlink entry points to a synthetic local commit. No provider
         # or network access and no checkout content is admitted to the archive.
         commit = self.git('rev-parse', 'HEAD').decode().strip()
@@ -212,6 +212,14 @@ class ExportTests(unittest.TestCase):
                 'sha256': hashlib.sha256(owner).hexdigest(),
                 'source': 'crates/platform-auth/src/owner_input.rs',
             }
+        if include_choices:
+            for name, (path, source) in export_source.PLATFORM_CHOICE_SOURCES.items():
+                content = f'// {name} fixture'.encode()
+                self.write(path, content)
+                manifest['components'][name] = {
+                    'bytes': len(content), 'file': Path(path).name,
+                    'sha256': hashlib.sha256(content).hexdigest(), 'source': source,
+                }
         self.write(export_source.PLATFORM_MANIFEST, (
             json.dumps(manifest, sort_keys=True, indent=2, ensure_ascii=True) + '\n'
         ).encode('ascii'))
@@ -221,6 +229,8 @@ class ExportTests(unittest.TestCase):
             files += (export_source.PLATFORM_JSON_PAIRS,)
         if include_owner:
             files += (export_source.PLATFORM_OWNER_INPUT,)
+        if include_choices:
+            files += tuple(p for p, _ in export_source.PLATFORM_CHOICE_SOURCES.values())
         self.write(export_source.PLATFORM_PIN, ''.join(
             f"{hashlib.sha256((self.repo / path).read_bytes()).hexdigest()}  {('../' + path) if path in ('LICENSE', 'NOTICE') else path.removeprefix('vendor/')}\n"
             for path in files).encode('ascii'))
@@ -255,6 +265,18 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(tar.extractfile('forge-source/.gitmodules').read(), export_source.PLATFORM_MODULES)
             self.assertEqual(tar.extractfile('forge-source/' + export_source.PLATFORM_COMPONENT).read(),
                              b'public release fixture\n')
+
+    def test_decision_sources_must_be_present_as_an_exact_pair(self):
+        self.platform_fixture(include_json_pairs=True, include_owner=True, include_choices=True)
+        self.assertEqual(self.check_source().returncode, 0)
+        result = self.export()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with tarfile.open(self.base / 'export/forge-source.tar') as tar:
+            for name, (path, _) in export_source.PLATFORM_CHOICE_SOURCES.items():
+                self.assertEqual(tar.extractfile('forge-source/' + path).read(), f'// {name} fixture'.encode())
+        self.git('rm', export_source.PLATFORM_CHOICE_SOURCES['rust-strict-json'][0])
+        self.git('commit', '-qm', 'missing choice dependency')
+        self.refused(self.check_source())
 
     def test_owner_input_is_packaged_and_checked(self):
         self.platform_fixture(include_json_pairs=True, include_owner=True)

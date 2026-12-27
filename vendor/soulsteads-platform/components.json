@@ -12,14 +12,26 @@
       "sha256": "94167973b49de7e6d383ad2b15b32dca9109d2d417ea67bbbec956c2e2a4f0f1",
       "source": "tooling/platform_release.py"
     },
+    "rust-local-decision": {
+      "bytes": 7603,
+      "file": "local_decision.rs",
+      "sha256": "b28a2d8fe3ec1100acd5f133bf610a54d2708b40793ca284a9acce7d13f1ddf8",
+      "source": "crates/platform-local-decision/src/local_decision.rs"
+    },
     "rust-owner-input": {
       "bytes": 2119,
       "file": "owner_input.rs",
       "sha256": "bdf0f531b45c8be84e3689aed779b8bb64dbe33becb4b8b5a7587b1d4bc54fdb",
       "source": "crates/platform-auth/src/owner_input.rs"
+    },
+    "rust-strict-json": {
+      "bytes": 6977,
+      "file": "strict_json.rs",
+      "sha256": "527360dc4f5ec44948994e68b9c6dce62066c716cd9a0c67f186316f0a1acd5a",
+      "source": "crates/platform-config/src/strict_json.rs"
     }
   },
   "repository": "https://github.com/soulsteads/soulsteads-platform",
   "schema_version": 1,
-  "source_commit": "2b582e53dc8972b38faaf2535f2304467922d906"
+  "source_commit": "9b1cd292266ca56c4e20004e479198d3e01951dc"
 }

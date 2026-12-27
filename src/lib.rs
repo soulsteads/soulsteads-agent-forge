@@ -1,8 +1,15 @@
 pub mod client;
 pub mod dbos;
+#[rustfmt::skip]
+#[path = "../vendor/soulsteads-platform/local_decision.rs"]
+mod local_decision;
 pub mod mcp;
 pub mod safety;
 pub mod settings;
+#[rustfmt::skip]
+#[allow(dead_code)] // The shared parser also supports read-only views in other products.
+#[path = "../vendor/soulsteads-platform/strict_json.rs"]
+mod strict_json;
 // Compatibility names for the narrowly imported native DBOS boundary helpers.
 mod essentials {
     pub type PidMarker = crate::safety::HomeLock;

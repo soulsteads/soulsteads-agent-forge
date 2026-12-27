@@ -11,6 +11,8 @@
 !vendor/
 !vendor/soulsteads-platform/
 !vendor/soulsteads-platform/owner_input.rs
+!vendor/soulsteads-platform/strict_json.rs
+!vendor/soulsteads-platform/local_decision.rs
 
 # Keep local credentials and Python artifacts out even under source directories.
 **/.env

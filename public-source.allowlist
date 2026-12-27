@@ -194,6 +194,8 @@ tests/workflow_credentials.rs
 vendor/PLATFORM.md
 vendor/soulsteads-platform.sha256
 vendor/soulsteads-platform/components.json
+vendor/soulsteads-platform/local_decision.rs
 vendor/soulsteads-platform/owner_input.rs
 vendor/soulsteads-platform/platform_json_pairs.py
 vendor/soulsteads-platform/platform_release.py
+vendor/soulsteads-platform/strict_json.rs
