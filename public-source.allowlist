@@ -187,3 +187,9 @@ tests/test_quickstart_db_guard.py
 tests/test_release_assets.py
 tests/test_workflow_examples.py
 tests/workflow_credentials.rs
+vendor/PLATFORM.md
+vendor/soulsteads-platform.LICENSE
+vendor/soulsteads-platform.NOTICE
+vendor/soulsteads-platform.sha256
+vendor/soulsteads-platform/components.json
+vendor/soulsteads-platform/platform_release.py
