@@ -13,6 +13,7 @@ from unittest import mock
 
 
 EXPORTER = Path(__file__).resolve().parents[1] / 'scripts/export_source.py'
+CHECKER = EXPORTER.with_name('check_public_source.py')
 spec = importlib.util.spec_from_file_location('export_source', EXPORTER)
 export_source = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(export_source)
@@ -177,6 +178,96 @@ class ExportTests(unittest.TestCase):
         self.commit()
         self.refused(self.export())
         self.assertFalse((self.base / 'export').exists())
+
+    def platform_fixture(self):
+        # A real Gitlink entry points to a synthetic local commit. No provider
+        # or network access and no checkout content is admitted to the archive.
+        commit = self.git('rev-parse', 'HEAD').decode().strip()
+        self.write('.gitmodules', export_source.PLATFORM_MODULES)
+        self.write(export_source.PLATFORM_COMPONENT, b'public release fixture\n')
+        self.write(export_source.PLATFORM_LICENSE, b'public license fixture\n')
+        self.write(export_source.PLATFORM_NOTICE, b'public notice fixture\n')
+        component = (self.repo / export_source.PLATFORM_COMPONENT).read_bytes()
+        manifest = {'components': {'python-release': {
+            'bytes': len(component), 'file': 'platform_release.py',
+            'sha256': hashlib.sha256(component).hexdigest(),
+            'source': 'tooling/platform_release.py',
+        }}, 'repository': export_source.PLATFORM_URL,
+            'schema_version': 1, 'source_commit': commit}
+        self.write(export_source.PLATFORM_MANIFEST, (
+            json.dumps(manifest, sort_keys=True, indent=2, ensure_ascii=True) + '\n'
+        ).encode('ascii'))
+        files = (export_source.PLATFORM_MANIFEST, export_source.PLATFORM_COMPONENT,
+                 export_source.PLATFORM_LICENSE, export_source.PLATFORM_NOTICE)
+        self.write(export_source.PLATFORM_PIN, ''.join(
+            f"{hashlib.sha256((self.repo / path).read_bytes()).hexdigest()}  {path.removeprefix('vendor/')}\n"
+            for path in files).encode('ascii'))
+        self.policy(['README.md', 'run.sh', '.gitmodules', 'platform', *files, export_source.PLATFORM_PIN],
+                    {'private.txt': 'Private test fixture'})
+        self.git('add', '--all')
+        self.git('update-index', '--add', '--cacheinfo', f'160000,{commit},platform')
+        self.git('commit', '-qm', 'canonical gitlink fixture')
+        return commit
+
+    def check_source(self):
+        return subprocess.run([sys.executable, str(CHECKER), '--scope', 'private'],
+                              cwd=self.repo, env=self.env, capture_output=True, text=True)
+
+    def test_canonical_platform_gitlink_has_separate_metadata_and_flat_source(self):
+        commit = self.platform_fixture()
+        checkout = self.repo / 'platform'
+        checkout.mkdir()
+        (checkout / 'private-canary').write_bytes(b'SUBMODULE_CANARY')
+        self.assertEqual(self.check_source().returncode, 0)
+        result = self.export()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = json.loads((self.base / 'export/manifest.json').read_text())
+        self.assertEqual(manifest['platform_gitlink'], {
+            'path': 'platform', 'url': export_source.PLATFORM_URL, 'commit': commit,
+        })
+        archive = self.base / 'export/forge-source.tar'
+        self.assertNotIn(b'SUBMODULE_CANARY', archive.read_bytes())
+        with tarfile.open(archive) as tar:
+            self.assertEqual(len(manifest['files']), len(tar.getmembers()))
+            self.assertFalse(any(n.startswith('forge-source/platform') for n in tar.getnames()))
+            self.assertEqual(tar.extractfile('forge-source/.gitmodules').read(), export_source.PLATFORM_MODULES)
+            self.assertEqual(tar.extractfile('forge-source/' + export_source.PLATFORM_COMPONENT).read(),
+                             b'public release fixture\n')
+
+    def test_platform_gitlink_refuses_foreign_url_manifest_and_payload(self):
+        self.platform_fixture()
+        admitted = self.git('rev-parse', 'HEAD').decode().strip()
+        for n, (path, updated) in enumerate([
+            ('.gitmodules', export_source.PLATFORM_MODULES.replace(b'github.com', b'example.invalid')),
+            (export_source.PLATFORM_MANIFEST, b'{}\n'),
+            (export_source.PLATFORM_COMPONENT, b'tampered source fixture'),
+            (export_source.PLATFORM_PIN, b'wrong pin'),
+        ]):
+            with self.subTest(path=path):
+                self.git('reset', '--hard', admitted)
+                self.write(path, updated)
+                self.git('add', path)
+                self.git('commit', '-qm', 'refused fixture')
+                self.refused(self.check_source())
+                self.refused(self.export(f'refused-{n}'))
+                self.assertFalse((self.base / f'refused-{n}').exists())
+
+    def test_gitlink_refuses_another_path_and_mismatched_commit(self):
+        original = self.platform_fixture()
+        admitted = self.git('rev-parse', 'HEAD').decode().strip()
+        self.git('update-index', '--add', '--cacheinfo', f'160000,{admitted},platform')
+        self.git('commit', '-qm', 'mismatched commit')
+        self.refused(self.check_source())
+        self.refused(self.export('wrong-commit'))
+        self.assertFalse((self.base / 'wrong-commit').exists())
+        self.git('reset', '--hard', admitted)
+        self.policy([*self.allow[2:], 'unrelated'], {'private.txt': 'Private test fixture'})
+        self.git('add', 'public-source.allowlist')
+        self.git('update-index', '--add', '--cacheinfo', f'160000,{original},unrelated')
+        self.git('commit', '-qm', 'foreign gitlink')
+        self.refused(self.check_source())
+        self.refused(self.export('foreign-link'))
+        self.assertFalse((self.base / 'foreign-link').exists())
 
     def test_existing_destinations_and_symlinks_are_never_clobbered(self):
         (self.base / 'directory').mkdir()

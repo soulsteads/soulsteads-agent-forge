@@ -27,6 +27,9 @@ jobs:
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          submodules: false
       - name: Isolate build and smoke state
         run: |
           {
@@ -48,7 +51,7 @@ jobs:
         env:
           FORGE_SOURCE_SCOPE: public
         run: |
-          (cd vendor && shasum -a 256 -c soulsteads-platform.sha256)
+          bash scripts/verify-platform.sh
           python3 -m unittest discover -s tests -p 'test_*.py' -v
           python3 scripts/check_public_source.py --revision HEAD --scope "$FORGE_SOURCE_SCOPE"
           python3 scripts/check_notices.py --revision HEAD

@@ -8,7 +8,7 @@ import re
 import subprocess
 from urllib.parse import unquote, urlsplit
 
-from export_source import load_exclusions, validate_path
+from export_source import load_exclusions, platform_gitlink, validate_path
 
 
 def prose(text):
@@ -64,7 +64,7 @@ def check_links(root, tracked, public, read_text=None):
     return errors
 
 
-def check_classification(entries, allow, excluded, *, scope):
+def check_classification(entries, allow, excluded, *, scope, read_blob=None):
     public = set(allow)
     private = set(excluded)
     if len(allow) != len(public) or public & private:
@@ -81,8 +81,11 @@ def check_classification(entries, allow, excluded, *, scope):
                          f'missing={sorted(expected - tracked)}; unexpected={sorted(tracked - expected)}')
     for path in private:
         validate_path(path)
+    linked = platform_gitlink(entries, public, read_blob)
     for path in public:
         validate_path(path, public=True)
+        if linked and path == linked['path']:
+            continue
         if entries[path][0] not in ('100644', '100755') or entries[path][1] != 'blob':
             raise SystemExit(f'public path must be a regular tracked blob: {path}')
     return public
@@ -109,7 +112,10 @@ def main():
         raise SystemExit(f'missing source policy files: {sorted(required - entries.keys())}')
     allow = read_text('public-source.allowlist').splitlines()
     excluded = load_exclusions(read_text('public-source.exclusions.json'))
-    public = check_classification(entries, allow, excluded, scope=args.scope)
+    public = check_classification(
+        entries, allow, excluded, scope=args.scope,
+        read_blob=lambda path: subprocess.check_output(['git', 'show', commit + ':' + path]),
+    )
     errors = check_links(Path('.'), entries, public, read_text)
     if errors:
         raise SystemExit('\n'.join(errors))

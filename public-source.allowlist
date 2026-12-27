@@ -3,6 +3,7 @@
 .github/workflows/container.yml
 .github/workflows/release.yml
 .gitignore
+.gitmodules
 AGENTS.md
 CHANGELOG.md
 CONTRIBUTING.md
@@ -56,6 +57,7 @@ examples/rust-pr-review/README.md
 examples/rust-pr-review/import.json
 examples/rust-pr-review/review_packet.py
 install.sh
+platform
 public-source.allowlist
 public-source.exclusions.json
 scripts/build-deb.sh
@@ -97,6 +99,7 @@ scripts/smoke-container.sh
 scripts/smoke-release-postgres.sh
 scripts/smoke_installed.py
 scripts/smoke_quickstart_guard.py
+scripts/verify-platform.sh
 skills/forge-operations/SKILL.md
 src/approvals.rs
 src/backup.rs
