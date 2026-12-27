@@ -65,7 +65,9 @@ jobs:
       - name: Verify pinned Platform submodule and source snapshots
         run: bash scripts/verify-platform.sh
       - name: Test release manifest validation
-        run: python3 -B -m unittest discover -s tests -p 'test_release_assets.py' -v
+        run: |
+          python3 -B platform/tooling/tests/test_platform_release.py
+          python3 -B -m unittest discover -s tests -p 'test_release_assets.py' -v
       - name: Prepare native Linux compiler and PostgreSQL
         if: runner.os == 'Linux'
         run: |

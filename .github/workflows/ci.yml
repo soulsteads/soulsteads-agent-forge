@@ -63,6 +63,7 @@ jobs:
           FORGE_SOURCE_SCOPE: public
         run: |
           bash scripts/verify-platform.sh
+          python3 -B platform/tooling/tests/test_platform_release.py
           python3 -m unittest discover -s tests -p 'test_*.py' -v
           python3 scripts/check_public_source.py --revision HEAD --scope "$FORGE_SOURCE_SCOPE"
           python3 scripts/check_notices.py --revision HEAD
