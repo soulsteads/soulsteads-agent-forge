@@ -46,6 +46,7 @@ docs/plugins.md
 docs/recovery.md
 docs/reference.md
 docs/source-release.md
+docs/sqlite-execution-plan.md
 docs/support.md
 examples/README.md
 examples/release-readiness-report/README.md
