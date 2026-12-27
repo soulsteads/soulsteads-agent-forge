@@ -85,6 +85,19 @@ impl Core {
             self.credential_grant(actor, definition)?;
             return Ok(());
         }
+        if kind == crate::vela_choice::KIND {
+            if self.policy.vela.port().is_none() {
+                return Err(Invalid("local Vela choices are disabled by host policy").into());
+            }
+            crate::vela_choice::validate(
+                definition["input"]
+                    .as_object()
+                    .ok_or(Invalid("Vela input missing"))?,
+                false,
+            )
+            .map_err(|_| Invalid("resolved Vela choice input is invalid"))?;
+            return Ok(());
+        }
         if kind == "harness" {
             if !jsonschema::is_valid(
                 &crate::flow_schema::harness_catalog()["schema"],
@@ -203,6 +216,9 @@ impl Core {
                     .ok_or(Invalid("model unavailable"))?,
             )?,
             "echo" | "fail" | "approval" => Value::Null,
+            crate::vela_choice::KIND => {
+                json!({"port": self.policy.vela.port().ok_or(Invalid("local Vela choices are disabled by host policy"))?})
+            }
             crate::workflow_credentials::KIND => {
                 serde_json::to_value(self.credential_grant(actor, definition)?)?
             }

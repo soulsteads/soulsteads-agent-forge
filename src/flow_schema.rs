@@ -147,6 +147,10 @@ fn validate_definition(definition: &Value, depth: usize, total: &mut usize) -> R
         "harness" => validate_harness(input),
         "echo" | "fail" | "model" => Ok(()),
         "approval" => crate::approvals::validate_input(input),
+        crate::vela_choice::KIND => {
+            ensure!(depth > 0, "Vela choice requires a workflow step");
+            crate::vela_choice::validate(input, true)
+        }
         crate::workflow_credentials::KIND => {
             ensure!(
                 depth == 1,

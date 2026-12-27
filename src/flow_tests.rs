@@ -728,3 +728,109 @@ fn registered_definition_text_is_canonical_and_reregistration_is_idempotent() {
         serde_json::from_str(r#"{"type":"echo","input":{"text":"x","delay":1}}"#).unwrap();
     core.register("operator", "w1", reordered).unwrap();
 }
+
+#[tokio::test]
+async fn vela_choice_requires_host_and_actor_grants_and_replays_one_receipt() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let count = Arc::new(AtomicUsize::new(0));
+    let counter = count.clone();
+    let app = axum::Router::new().route("/api/v1/diagnostics/models/systemone",
+        axum::routing::get(|| async { axum::Json(json!({"deployments":[{"id":"primary","model":"primary","family":"vela2","ready":true,"artifact":"/models/vela-0.3b","question_types":["choice"]}]})) })
+            .post(move || { let counter = counter.clone(); async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+                axum::Json(json!({"model":"primary","answers":{"task":{"type":"choice","choice":"standard","confidence":0.9,"abstain_probability":0.01,"probabilities":{"standard":0.9,"escalated":0.1}}}}))
+            }}));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let (_home, mut core) = fixture();
+    let choice = json!({"type":"vela_choice","input":{"state":"Synthetic routine task","choices":[{"id":"standard","description":"Routine review"},{"id":"escalated","description":"Closer review"}]}});
+    let workflow =
+        json!({"type":"workflow","input":{"steps":[{"id":"choose","action":choice.clone()}]}});
+    assert!(
+        core.register("operator", "choice-denied", workflow.clone())
+            .is_err()
+    );
+    let inner = Arc::get_mut(&mut core).unwrap();
+    inner
+        .policy
+        .actors
+        .get_mut("operator")
+        .unwrap()
+        .types
+        .push("vela_choice".into());
+    assert!(
+        core.register("operator", "choice-disabled", workflow.clone())
+            .is_err()
+    );
+    let inner = Arc::get_mut(&mut core).unwrap();
+    inner.policy.vela.enabled = Some(true);
+    inner.policy.vela.port = Some(port);
+    core.register("operator", "choice-enabled", workflow)
+        .unwrap();
+    let e = admitted(&core, "vela-test", None);
+    let first = core
+        .flow_effect(&e, "root/step:choose", &choice)
+        .await
+        .unwrap();
+    assert_eq!(first["choice"], "standard");
+    assert_eq!(first["abstained"], false);
+    let replay = core
+        .flow_effect(&e, "root/step:choose", &choice)
+        .await
+        .unwrap();
+    assert_eq!(first, replay);
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    core.fence_flow(&e).unwrap();
+    assert!(
+        core.flow_effect(&e, "root/step:later", &choice)
+            .await
+            .is_err()
+    );
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    server.abort();
+}
+
+#[tokio::test]
+async fn cancellation_during_vela_call_never_publishes_or_runs_another_step() {
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let (start_signal, release_signal) = (started.clone(), release.clone());
+    let app = axum::Router::new().route("/api/v1/diagnostics/models/systemone",
+        axum::routing::get(|| async { axum::Json(json!({"deployments":[{"id":"primary","model":"primary","family":"vela2","ready":true,"artifact":"/models/vela-0.3b","question_types":["choice"]}]})) })
+            .post(move || { let started = start_signal.clone(); let release = release_signal.clone(); async move {
+                started.notify_one(); release.notified().await;
+                axum::Json(json!({"model":"primary","answers":{"task":{"type":"choice","choice":"standard","confidence":0.9,"abstain_probability":0.01,"probabilities":{"standard":0.9,"escalated":0.1}}}}))
+            }}));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let (_home, mut core) = fixture();
+    let inner = Arc::get_mut(&mut core).unwrap();
+    inner
+        .policy
+        .actors
+        .get_mut("operator")
+        .unwrap()
+        .types
+        .push("vela_choice".into());
+    inner.policy.vela.enabled = Some(true);
+    inner.policy.vela.port = Some(port);
+    let e = admitted(&core, "vela-cancel", None);
+    let action = json!({"type":"vela_choice","input":{"state":"Synthetic task","choices":[{"id":"standard","description":"Routine"},{"id":"escalated","description":"Review"}]}});
+    let task = {
+        let core = core.clone();
+        let e = e.clone();
+        tokio::spawn(async move { core.flow_effect(&e, "root/step:choice", &action).await })
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    core.fence_flow(&e).unwrap();
+    release.notify_one();
+    assert!(task.await.unwrap().is_err());
+    let evidence = core.flow_effect_observations(&e).unwrap();
+    assert_eq!(evidence[0]["state"], "uncertain");
+    assert!(evidence[0]["output"].is_null());
+    server.abort();
+}

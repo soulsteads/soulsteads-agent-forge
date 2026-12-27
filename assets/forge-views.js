@@ -397,6 +397,7 @@ async function settings() {
   body.replaceChildren(
     h("div", { class: "row-actions" }, h("h2", { text: "Settings" }), refreshButton(() => guarded(diag, reload))),
     h("div", { class: "alert info", id: "st-note", text: v.restart_note }),
+    h("p", { class: "hint", text: "Local Vela choices are off by default. An operator may set vela.enabled to true and vela.port to the trusted loopback service port, then restart. The host must also explicitly grant vela_choice to the intended actor; Vela never approves work or changes its permissions." }),
     h("p", { text: "Effective values come from the startup resolver: a command-line flag overrides an environment variable, which overrides config.json, which overrides the default. Secret values are redacted. Saved shows what config.json currently holds." }),
     U.scrollTable("Effective settings", table(["Setting", "Effective", "Source", "Saved", "Edit"], rows, { id: "st-table" })),
     await serviceCard(diag));

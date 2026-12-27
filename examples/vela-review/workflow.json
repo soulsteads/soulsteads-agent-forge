@@ -1,0 +1,23 @@
+{
+  "type": "workflow",
+  "input": {
+    "params": {"task": "A documentation-only change with no production impact."},
+    "steps": [
+      {"id": "lane", "action": {"type": "vela_choice", "input": {
+        "state": "${/params/task}",
+        "choices": [
+          {"id": "standard", "description": "Routine work that can follow the standard review path."},
+          {"id": "escalated", "description": "Work needing a closer human review before proceeding."}
+        ]
+      }}},
+      {"id": "review", "needs": ["lane"], "action": {"type": "approval", "input": {
+        "title": "Review the suggested lane",
+        "description": "Vela suggested ${/steps/lane/output/choice}. Approve only after your own review."
+      }}},
+      {"id": "report", "needs": ["lane", "review"], "action": {"type": "echo", "input": {
+        "text": "Owner-approved review lane: ${/steps/lane/output/choice}"
+      }}}
+    ],
+    "output": {"summary": {"$ref": "/steps/report/output/text"}}
+  }
+}

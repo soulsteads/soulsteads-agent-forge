@@ -444,6 +444,19 @@ const EXAMPLE = {
   output: { summary: { $ref: "/steps/publish/output/text" } },
 };
 
+const VELA_EXAMPLE = {
+  params: { task: "A documentation-only change with no production impact." },
+  steps: [
+    { id: "lane", action: "vela_choice", input: { state: "${/params/task}", choices: [
+      { id: "standard", description: "Routine work that can follow the standard review path." },
+      { id: "escalated", description: "Work needing a closer human review before proceeding." },
+    ] } },
+    { id: "review", needs: ["lane"], action: "approval", input: { title: "Review the suggested lane", description: "Vela suggested ${/steps/lane/output/choice}. Approve only after your own review." } },
+    { id: "report", needs: ["lane", "review"], action: "echo", input: { text: "Owner-approved review lane: ${/steps/lane/output/choice}" } },
+  ],
+  output: { summary: { $ref: "/steps/report/output/text" } },
+};
+
 function builder() {
   const stepTypes = Object.keys(snapshot.types);
   const works = snapshot.work.map((w) => w.id);
@@ -689,7 +702,9 @@ function builder() {
     h("div", { class: "row-actions" },
       h("button", { type: "button", id: "wf-add-step", text: "+ Add step", onclick: () => { const step = addStep(); edit(); step.id.focus(); } }),
       h("button", { type: "button", text: "Load example", onclick: () => resetExample(EXAMPLE, "Replace the current workflow draft with the example?") }),
+      h("button", { type: "button", text: "Load Vela review example", onclick: () => resetExample(VELA_EXAMPLE, "Replace the current workflow draft with the Vela review example?") }),
       advanced),
+    h("p", { class: "hint", text: "Vela choices are optional, require host and actor authorization, and send only the authored task and choices to the configured local service. Abstention stops the workflow; a human still decides the approval step. Do not include secrets." }),
     rawPanel,
     h("label", { class: "wide" }, "Output mapping JSON (optional)", output),
     h("details", {}, h("summary", { text: "Definition preview" }), preview),

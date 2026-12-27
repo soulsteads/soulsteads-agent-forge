@@ -219,16 +219,28 @@ async fn leaf(
                     .await
                     .map_err(|error| {
                         let reason = if action["type"] == crate::workflow_credentials::KIND {
-                            error.downcast_ref::<Invalid>().map(|v| v.0)
+                            error.downcast_ref::<Invalid>().map(|v| v.0.to_owned())
+                        } else if action["type"] == crate::vela_choice::KIND {
+                            error
+                                .downcast_ref::<crate::local_decision::Error>()
+                                .map(ToString::to_string)
                         } else {
                             None
                         }
-                        .unwrap_or(
-                            "external call failed or is unresolved; inspect exact effect receipt",
-                        );
+                        .unwrap_or_else(|| {
+                            "external call failed or is unresolved; inspect exact effect receipt"
+                                .to_owned()
+                        });
                         reject(&core, &e, &format!("{slot}: {reason}"))
                     })?,
             };
+            if action["type"] == crate::vela_choice::KIND && result["abstained"] == true {
+                return Err(reject(
+                    &core,
+                    &e,
+                    &format!("{slot}: local Vela abstained; no later step ran"),
+                ));
+            }
             if let Some(expect) = action["input"]["expect"].as_str()
                 && !result["text"].as_str().unwrap_or("").contains(expect)
             {

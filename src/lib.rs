@@ -10,6 +10,7 @@ pub mod settings;
 #[allow(dead_code)] // The shared parser also supports read-only views in other products.
 #[path = "../vendor/soulsteads-platform/strict_json.rs"]
 mod strict_json;
+mod vela_choice;
 // Compatibility names for the narrowly imported native DBOS boundary helpers.
 mod essentials {
     pub type PidMarker = crate::safety::HomeLock;

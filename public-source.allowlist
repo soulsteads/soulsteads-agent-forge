@@ -57,6 +57,7 @@ examples/release-readiness/import.json
 examples/rust-pr-review/README.md
 examples/rust-pr-review/import.json
 examples/rust-pr-review/review_packet.py
+examples/vela-review/workflow.json
 install.sh
 platform
 public-source.allowlist
@@ -157,6 +158,7 @@ src/skills.rs
 src/subagents.rs
 src/tls.rs
 src/transfer.rs
+src/vela_choice.rs
 src/work_input.rs
 src/workflow_credentials.rs
 src/workflows.rs
@@ -190,6 +192,8 @@ tests/test_publication_checks.py
 tests/test_quickstart_db_guard.py
 tests/test_release_assets.py
 tests/test_workflow_examples.py
+tests/vela-live-browser.cjs
+tests/vela-live.py
 tests/workflow_credentials.rs
 vendor/PLATFORM.md
 vendor/soulsteads-platform.sha256

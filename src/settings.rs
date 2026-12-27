@@ -531,6 +531,8 @@ pub const EDITABLE: &[&str] = &[
     "dbos.server_concurrency",
     "harness.default_path",
     "containment.cgroup_root",
+    "vela.enabled",
+    "vela.port",
     "paths.state",
     "paths.outputs",
     "paths.effect_locks",
@@ -708,6 +710,9 @@ impl Settings {
         if !cgroup_root.is_absolute() {
             return refuse("containment.cgroup_root must be an absolute path");
         }
+        if policy.vela.port == Some(0) {
+            return refuse("vela.port must be between 1 and 65535");
+        }
         let source = |flag: bool, var: Option<&str>, configured: bool| -> &'static str {
             if flag {
                 "flag"
@@ -722,6 +727,11 @@ impl Settings {
         let (p, s, d) = (&policy.paths, &policy.server, &policy.dbos);
         let path_source = |var: &str, set: bool| source(false, Some(var), set);
         let sources = vec![
+            (
+                "vela.enabled",
+                source(false, None, policy.vela.enabled.is_some()),
+            ),
+            ("vela.port", source(false, None, policy.vela.port.is_some())),
             (
                 "database.url",
                 if o.database_url.is_some() {
@@ -877,6 +887,13 @@ impl Settings {
                 "dbos.server_concurrency" => json!(self.dbos.server_concurrency),
                 "harness.default_path" => json!(self.harness_default_path),
                 "containment.cgroup_root" => path(&self.cgroup_root),
+                "vela.enabled" => json!(policy.vela.enabled.unwrap_or(false)),
+                "vela.port" => json!(
+                    policy
+                        .vela
+                        .port
+                        .unwrap_or(crate::local_decision::DEFAULT_PORT)
+                ),
                 "paths.state" => path(&self.paths.state),
                 "paths.outputs" => path(&self.paths.outputs),
                 "paths.effect_locks" => path(&self.paths.effect_locks),

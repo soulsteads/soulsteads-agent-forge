@@ -24,3 +24,5 @@ The `report` output is `Observed: example checklist ready`. Reuse the same key a
 ## Release-readiness report collector
 
 See [the pinned release-readiness collector example](release-readiness-report/README.md) for a configured plugin workflow that collects evidence for one pinned repository revision and release tag.
+
+- [Vela review workflow](vela-review/workflow.json) suggests a review lane locally, then waits for an authorized human approval before its final step. See [local Vela choice setup](../docs/flows.md#optional-local-vela-choice).

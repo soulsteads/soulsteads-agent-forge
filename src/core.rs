@@ -80,6 +80,9 @@ pub struct Policy {
     pub harness: settings::HarnessConfig,
     #[serde(default, skip_serializing_if = "is_default")]
     pub containment: settings::ContainmentConfig,
+    /// Optional local Vela decision service. Disabled unless explicitly enabled.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub vela: crate::vela_choice::Config,
 }
 fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
@@ -475,6 +478,7 @@ impl Core {
             }
         }
         v["harness"] = crate::flow_schema::harness_catalog();
+        v[crate::vela_choice::KIND] = crate::vela_choice::catalog();
         v[crate::workflow_credentials::KIND] = crate::workflow_credentials::catalog();
         for (name, p) in &self.plugins {
             v[name] = json!({"description":p.description,"schema":p.schema});
@@ -520,6 +524,9 @@ impl Core {
         self.permit(actor, "register", Some(kind))?;
         if kind == "approval" {
             return Err(Invalid("approval is a workflow step, not standalone work").into());
+        }
+        if kind == crate::vela_choice::KIND {
+            return Err(Invalid("Vela choices require a workflow step").into());
         }
         if kind == crate::workflow_credentials::KIND {
             return Err(Invalid("credential checks require a direct workflow step").into());

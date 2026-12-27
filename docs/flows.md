@@ -205,3 +205,29 @@ soulsteads-forge runs reconcile RUN_ID --effect-id EFFECT_ID --decision complete
 Use `not-applied` only with explicit provider evidence that no operation occurred. An omitted selector is allowed only when exactly one unresolved flow effect exists. Reconciliation records the exact effect decision and permanently fences the parent; it does not resume a cached native failure or change that terminal execution into success. This MVP refuses linked retries of any flow with external-effect history, including completed and reconciled calls. Native recovery of interrupted pending workflows remains supported. This deliberate limit avoids redoing earlier operations when a later action fails.
 
 Bounds: 32 steps per workflow, nested depth 4 beyond the root, and a total budget of 64 authored nodes plus model turns and tool calls. Strings are at most 64 KiB; runtime context is at most 1 MiB. These are safety limits, not performance claims. The pinned DBOS Rust SDK remains pre-production; qualification applies to the tested paths, configured model and fixtures.
+
+## Optional local Vela choice
+
+A `vela_choice` workflow step asks a trusted local Vela service to choose among 2–12 **literal, author-defined** IDs. It returns only the allowed ID and a confidence value. It is data for later, already-authorized workflow steps; it cannot approve an approval gate, grant permissions, select a plugin or executable, or change the workflow. Forge stops the workflow before later steps if Vela abstains. Unavailable, incompatible, malformed or timed-out responses fail the step; Forge never automatically repeats an unresolved call. Cancellation fences result publication and later steps. Inspect the exact effect receipt before deciding how to reconcile an uncertain call.
+
+This feature is off by default. A host operator must explicitly grant `vela_choice` in the intended actor's `types` in the private `config.json`, without changing that actor's other grants. The operator must also enable the local service and choose its port. In **Settings**, set `vela.enabled` to `true` and, if needed, `vela.port` to the trusted local port (default `8080`), then have the operator restart Forge. An actor with `configure` permission can use the same API through the CLI:
+
+```sh
+soulsteads-forge settings set vela.port 8080
+soulsteads-forge settings set vela.enabled true
+```
+
+The service is always contacted at `127.0.0.1` on the host-granted port; a workflow author cannot supply a URL or port. Only the explicit `state` and choice descriptions are sent to the local Vela service. The resolved input and result are also retained in the actor-scoped run evidence. Do not include secrets or sensitive content you would not want in that service or run history.
+
+In the workflow builder choose **Load Vela review example**, or use [the JSON example](../examples/vela-review/workflow.json):
+
+```sh
+soulsteads-forge workflows validate --file examples/vela-review/workflow.json
+soulsteads-forge workflows create vela-review --file examples/vela-review/workflow.json
+soulsteads-forge workflows run vela-review --key example-review
+soulsteads-forge approvals list --state pending
+```
+
+The example suggests a review lane, then waits at an ordinary human approval gate. Only an authorized owner can approve or reject that gate. Its final, pre-authorized echo step uses the selected lane after approval. A rejected or timed-out gate fails the run. Review the authored task and choices before registration; the model's suggestion is not evidence that a change is safe.
+
+`state` is nonempty text of at most 8192 UTF-8 bytes and may refer to workflow parameters or earlier permitted outputs. Each choice has a unique ID of 1–48 ASCII letters, digits or underscores and a literal, nonempty description of at most 512 bytes. `timeout_ms` is optional (100–12000; default 8000). The configured Vela service and its primary model must already be ready. Forge does not start or modify that service.

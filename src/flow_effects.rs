@@ -352,10 +352,16 @@ impl Core {
         } else {
             (self.flow_outbound(e, action, &effect_key).await?, None)
         };
+        if action["type"] == crate::vela_choice::KIND {
+            self.flow_current(e)?;
+        }
         let (receipt, created) = self.write_flow_receipt(e, slot, &digest, output.clone())?;
-        if let Err(error) =
+        let completion = if action["type"] == crate::vela_choice::KIND {
+            self.complete_choice_effect(e, slot, &digest, &receipt)
+        } else {
             self.complete_flow_effect(e, slot, &digest, &receipt, deadline, Instant::now)
-        {
+        };
+        if let Err(error) = completion {
             if let Some(denial) = HarnessDenial::from_ledger(&error) {
                 // A policy rejection rolled back before COMMIT. No row points to
                 // the fresh candidate; keep captured attempt evidence for reconciliation.
@@ -400,6 +406,22 @@ impl Core {
             Ok(())
         })
     }
+    /// Publish a Vela result only if cancellation has not fenced the run.
+    fn complete_choice_effect(
+        &self,
+        e: &Envelope,
+        slot: &str,
+        digest: &str,
+        receipt: &Value,
+    ) -> admission::Result<()> {
+        self.store.write(|c| {
+            if run_fenced(c, e)? { return Err(admission::Error::Invalid("run cancelled before choice publication")); }
+            let changed = c.execute("UPDATE forge_flow_effects SET state='completed',receipt=?3 WHERE run_id=?1 AND slot=?2 AND invocation_digest=?4 AND action_digest=?5 AND state='uncertain'", params![e.dbos_id, slot, receipt.to_string(), e.invocation_sha256, digest])?;
+            if changed != 1 { return Err(admission::Error::Invalid("flow effect lost exact intent")); }
+            Ok(())
+        })
+    }
+
     pub(crate) fn flow_verify_result(
         &self,
         e: &Envelope,
@@ -430,7 +452,14 @@ impl Core {
     async fn flow_outbound(&self, e: &Envelope, action: &Value, key: &str) -> Result<Value> {
         let kind = action["type"].as_str().context("action type missing")?;
         let input = &action["input"];
-        if kind == "model" || kind == "agent_turn" {
+        if kind == crate::vela_choice::KIND {
+            let port = self
+                .policy
+                .vela
+                .port()
+                .ok_or(Invalid("local Vela choices are disabled by host policy"))?;
+            crate::vela_choice::choose(port, input).await
+        } else if kind == "model" || kind == "agent_turn" {
             let model = self
                 .policy
                 .models
