@@ -1,5 +1,11 @@
 {
   "components": {
+    "python-json-pairs": {
+      "bytes": 1152,
+      "file": "platform_json_pairs.py",
+      "sha256": "9cadd308ef8495b11461e7dffcff07e9fbeeb88dbacdd0fa3b4f0fceac36a9c3",
+      "source": "tooling/platform_json_pairs.py"
+    },
     "python-release": {
       "bytes": 9941,
       "file": "platform_release.py",

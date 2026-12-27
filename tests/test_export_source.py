@@ -179,14 +179,16 @@ class ExportTests(unittest.TestCase):
         self.refused(self.export())
         self.assertFalse((self.base / 'export').exists())
 
-    def platform_fixture(self):
+    def platform_fixture(self, include_json_pairs=False):
         # A real Gitlink entry points to a synthetic local commit. No provider
         # or network access and no checkout content is admitted to the archive.
         commit = self.git('rev-parse', 'HEAD').decode().strip()
         self.write('.gitmodules', export_source.PLATFORM_MODULES)
         self.write(export_source.PLATFORM_COMPONENT, b'public release fixture\n')
-        self.write(export_source.PLATFORM_LICENSE, b'public license fixture\n')
-        self.write(export_source.PLATFORM_NOTICE, b'public notice fixture\n')
+        legal_paths = ('LICENSE', 'NOTICE') if include_json_pairs else (
+            export_source.PLATFORM_LICENSE, export_source.PLATFORM_NOTICE)
+        self.write(legal_paths[0], b'public license fixture\n')
+        self.write(legal_paths[1], b'public notice fixture\n')
         component = (self.repo / export_source.PLATFORM_COMPONENT).read_bytes()
         manifest = {'components': {'python-release': {
             'bytes': len(component), 'file': 'platform_release.py',
@@ -194,13 +196,23 @@ class ExportTests(unittest.TestCase):
             'source': 'tooling/platform_release.py',
         }}, 'repository': export_source.PLATFORM_URL,
             'schema_version': 1, 'source_commit': commit}
+        if include_json_pairs:
+            fixture = b'public JSON-pair helper fixture\n'
+            self.write(export_source.PLATFORM_JSON_PAIRS, fixture)
+            manifest['components']['python-json-pairs'] = {
+                'bytes': len(fixture), 'file': 'platform_json_pairs.py',
+                'sha256': hashlib.sha256(fixture).hexdigest(),
+                'source': 'tooling/platform_json_pairs.py',
+            }
         self.write(export_source.PLATFORM_MANIFEST, (
             json.dumps(manifest, sort_keys=True, indent=2, ensure_ascii=True) + '\n'
         ).encode('ascii'))
         files = (export_source.PLATFORM_MANIFEST, export_source.PLATFORM_COMPONENT,
-                 export_source.PLATFORM_LICENSE, export_source.PLATFORM_NOTICE)
+                 *legal_paths)
+        if include_json_pairs:
+            files += (export_source.PLATFORM_JSON_PAIRS,)
         self.write(export_source.PLATFORM_PIN, ''.join(
-            f"{hashlib.sha256((self.repo / path).read_bytes()).hexdigest()}  {path.removeprefix('vendor/')}\n"
+            f"{hashlib.sha256((self.repo / path).read_bytes()).hexdigest()}  {('../' + path) if path in ('LICENSE', 'NOTICE') else path.removeprefix('vendor/')}\n"
             for path in files).encode('ascii'))
         self.policy(['README.md', 'run.sh', '.gitmodules', 'platform', *files, export_source.PLATFORM_PIN],
                     {'private.txt': 'Private test fixture'})
@@ -233,6 +245,43 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(tar.extractfile('forge-source/.gitmodules').read(), export_source.PLATFORM_MODULES)
             self.assertEqual(tar.extractfile('forge-source/' + export_source.PLATFORM_COMPONENT).read(),
                              b'public release fixture\n')
+
+    def test_two_exact_selected_components_and_duplicate_diagnostics(self):
+        with self.assertRaisesRegex(SystemExit, '^duplicate exclusion paths$'):
+            export_source.load_exclusions('{"path": "first", "path": "second"}')
+        commit = self.platform_fixture(include_json_pairs=True)
+        admitted = self.git('rev-parse', 'HEAD').decode().strip()
+        self.assertEqual(self.check_source().returncode, 0)
+        result = self.export('two-components')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = self.base / 'two-components'
+        metadata = json.loads((out / 'manifest.json').read_text())
+        self.assertEqual(metadata['platform_gitlink']['commit'], commit)
+        with tarfile.open(out / 'forge-source.tar') as tar:
+            self.assertFalse(any(n.startswith('forge-source/platform') for n in tar.getnames()))
+            self.assertEqual(tar.extractfile('forge-source/' + export_source.PLATFORM_JSON_PAIRS).read(),
+                             b'public JSON-pair helper fixture\n')
+        manifest_path = self.repo / export_source.PLATFORM_MANIFEST
+        original = manifest_path.read_bytes()
+        # Duplicate field refusal must keep the prior error, not silently
+        # choose the last occurrence or accept a noncanonical snapshot.
+        duplicate = original.replace(b'{\n', b'{\n  "schema_version": 1,\n', 1)
+        for n, (path, raw, message) in enumerate([
+            (export_source.PLATFORM_MANIFEST, duplicate, 'duplicate manifest field'),
+            (export_source.PLATFORM_JSON_PAIRS, b'changed fixture helper', 'Platform snapshot does not match'),
+        ]):
+            with self.subTest(path=path):
+                self.git('reset', '--hard', admitted)
+                self.write(path, raw)
+                self.git('add', path)
+                self.git('commit', '-qm', 'refused combined fixture')
+                check = self.check_source()
+                self.refused(check)
+                self.assertIn(message, check.stderr)
+                result = self.export(f'combined-refused-{n}')
+                self.refused(result)
+                self.assertIn(message, result.stderr)
+                self.assertFalse((self.base / f'combined-refused-{n}').exists())
 
     def test_platform_gitlink_refuses_foreign_url_manifest_and_payload(self):
         self.platform_fixture()

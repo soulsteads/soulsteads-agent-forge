@@ -4,9 +4,17 @@ import hashlib
 import io
 import json
 from pathlib import Path, PurePosixPath
+import runpy
 import subprocess
 import sys
 import tarfile
+
+
+# Trusted checked-in tooling uses the reviewed, verified source snapshot.
+# Product schema, immutable-tree admission and error disclosure stay local.
+unique_object_pairs = runpy.run_path(str(
+    Path(__file__).resolve().parents[1] / 'vendor/soulsteads-platform/platform_json_pairs.py'
+))['unique_object_pairs']
 
 
 def git(*args):
@@ -29,10 +37,8 @@ def validate_path(path, *, public=False):
 
 def load_exclusions(raw):
     def unique(pairs):
-        result = dict(pairs)
-        if len(result) != len(pairs):
-            raise SystemExit('duplicate exclusion paths')
-        return result
+        return unique_object_pairs(
+            pairs, duplicate_error=lambda _: SystemExit('duplicate exclusion paths'))
 
     excluded = json.loads(raw, object_pairs_hook=unique)
     if not isinstance(excluded, dict) or any(
@@ -49,6 +55,7 @@ PLATFORM_MODULES = (
     '\turl = ' + PLATFORM_URL + '\n'
 ).encode('ascii')
 PLATFORM_COMPONENT = 'vendor/soulsteads-platform/platform_release.py'
+PLATFORM_JSON_PAIRS = 'vendor/soulsteads-platform/platform_json_pairs.py'
 PLATFORM_MANIFEST = 'vendor/soulsteads-platform/components.json'
 PLATFORM_PIN = 'vendor/soulsteads-platform.sha256'
 PLATFORM_LICENSE = 'vendor/soulsteads-platform.LICENSE'
@@ -74,8 +81,25 @@ def platform_gitlink(entries, allowed, read_blob=None):
     commit = entry[2]
     if len(commit) != 40 or any(c not in '0123456789abcdef' for c in commit):
         raise SystemExit('invalid Platform commit pin')
-    required = ('.gitmodules', PLATFORM_MANIFEST, PLATFORM_COMPONENT,
-                PLATFORM_PIN, PLATFORM_LICENSE, PLATFORM_NOTICE)
+    # Keep the previously reviewed single-component source revision
+    # exportable. The only additional admitted component is this exact
+    # second regular source path, never an arbitrary manifest selection.
+    selected = {'python-release': (PLATFORM_COMPONENT, 'tooling/platform_release.py')}
+    if PLATFORM_JSON_PAIRS in entries:
+        selected['python-json-pairs'] = (PLATFORM_JSON_PAIRS, 'tooling/platform_json_pairs.py')
+    component_paths = tuple(path for path, _ in selected.values())
+    # Old immutable one-component revisions used the retained vendor legal
+    # copies; the reviewed combined revision consolidates them at root.
+    if PLATFORM_JSON_PAIRS in entries:
+        if PLATFORM_LICENSE in entries or PLATFORM_NOTICE in entries:
+            raise SystemExit('duplicate Platform legal copies')
+        legal_paths = ('LICENSE', 'NOTICE')
+        legal_pins = ('../LICENSE', '../NOTICE')
+    else:
+        legal_paths = (PLATFORM_LICENSE, PLATFORM_NOTICE)
+        legal_pins = tuple(path.removeprefix('vendor/') for path in legal_paths)
+    required = ('.gitmodules', PLATFORM_MANIFEST, *component_paths,
+                PLATFORM_PIN, *legal_paths)
     for path in required:
         if path not in allowed or path not in entries or tuple(entries[path][:2]) != ('100644', 'blob'):
             raise SystemExit(f'Platform metadata must be a classified regular blob: {path}')
@@ -83,35 +107,37 @@ def platform_gitlink(entries, allowed, read_blob=None):
         raise SystemExit('noncanonical Platform submodule declaration')
 
     def pairs(items):
-        result = {}
-        for key, value in items:
-            if key in result:
-                raise ValueError('duplicate manifest field')
-            result[key] = value
-        return result
+        return unique_object_pairs(
+            items, duplicate_error=lambda _: ValueError('duplicate manifest field'))
 
     try:
         raw = read_blob(PLATFORM_MANIFEST)
         manifest = json.loads(raw, object_pairs_hook=pairs)
         canonical = (json.dumps(manifest, sort_keys=True, indent=2, ensure_ascii=True) + '\n').encode('ascii')
-        component = read_blob(PLATFORM_COMPONENT)
-        expected = {
-            'components': {'python-release': {
-                'bytes': len(component), 'file': 'platform_release.py',
+        components = {}
+        for name, (path, source) in selected.items():
+            component = read_blob(path)
+            if not component:
+                raise ValueError('Platform snapshot does not match canonical gitlink manifest')
+            components[name] = {
+                'bytes': len(component), 'file': Path(path).name,
                 'sha256': hashlib.sha256(component).hexdigest(),
-                'source': 'tooling/platform_release.py',
-            }},
+                'source': source,
+            }
+        expected = {
+            'components': components,
             'repository': PLATFORM_URL,
             'schema_version': 1,
             'source_commit': commit,
         }
         if (raw != canonical or manifest != expected
-                or type(manifest['schema_version']) is not int or not component):
+                or type(manifest['schema_version']) is not int):
             raise ValueError('Platform snapshot does not match canonical gitlink manifest')
-        files = (PLATFORM_MANIFEST, PLATFORM_COMPONENT, PLATFORM_LICENSE, PLATFORM_NOTICE)
+        files = (PLATFORM_MANIFEST, *component_paths)
         expected_pins = {
-            f"{hashlib.sha256(read_blob(path)).hexdigest()}  {path.removeprefix('vendor/')}"
-            for path in files
+            f"{hashlib.sha256(read_blob(path)).hexdigest()}  {pin}"
+            for path, pin in (*((path, path.removeprefix('vendor/')) for path in files),
+                              *zip(legal_paths, legal_pins))
         }
         pins = read_blob(PLATFORM_PIN).decode('ascii').splitlines()
         if len(pins) != len(expected_pins) or set(pins) != expected_pins:
