@@ -994,7 +994,28 @@ pub async fn serve_with_browser_owner(
     let resolved = settings.clone();
     settings.install();
     settings.paths.ensure_dirs()?;
-    settings.paths.check_layout()?;
+    // Serialize recording a new workflow layout with an initial portable
+    // queue restore. The startup policy may have been loaded before the edit.
+    {
+        let directory = crate::safety::directory(&home)?;
+        rustix::fs::flock(
+            &directory,
+            rustix::fs::FlockOperation::NonBlockingLockShared,
+        )
+        .map_err(|_| {
+            crate::settings::ConfigError(
+                "Forge settings are being saved. Retry startup after the edit finishes.".into(),
+            )
+        })?;
+        if !settings.paths.layout_marker().exists()
+            && crate::core::load_policy(&home)?.dbos != policy.dbos
+        {
+            return crate::settings::refuse(
+                "Saved queue settings changed during startup. Start Forge again to load them.",
+            );
+        }
+        settings.paths.check_layout()?;
+    }
     let address = SocketAddr::new(host, port);
     let listener = tokio::net::TcpListener::bind(address).await.map_err(|error| {
         let advice = match error.kind() {

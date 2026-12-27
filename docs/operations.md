@@ -198,9 +198,12 @@ capability, or use `soulsteads-forge storage` as the local owner of the Forge ho
 | `dbos.server_concurrency` | 1 |
 
 A pull or merge stages reviewed fields in `config.json`. Restart Forge to
-activate the saved capacity settings. Actors, credentials, service bindings,
-workflow definitions, execution history, and DBOS identity stay with their
-original installation. Forge continues to require its own workflow PostgreSQL
+activate the saved capacity settings. Review or restore different queue
+limits before the Forge home's first startup. Once the home has a workflow
+layout, reviews that would change its queue limits are refused. Reviews can
+still change the two database connection settings. Actors, credentials,
+service bindings, workflow definitions, execution history, and DBOS identity
+stay with their original installation. Forge continues to require its own workflow PostgreSQL
 database.
 
 For SQLite, run the first two commands and repeat the second with the displayed

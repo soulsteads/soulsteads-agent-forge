@@ -59,21 +59,38 @@ fn unauthorized() -> Response {
     )
 }
 
-fn authorize(core: &Core, headers: &HeaderMap) -> Result<(SessionKey, String), Response> {
-    let key = session_key(headers).ok_or_else(unauthorized)?;
-    let actor = core.browser_sessions.actor(key).ok_or_else(unauthorized)?;
-    if core.permit(&actor, "configure", None).is_err() {
-        return Err(problem(
-            StatusCode::FORBIDDEN,
+fn authority_error(status: StatusCode) -> Response {
+    if status == StatusCode::UNAUTHORIZED {
+        unauthorized()
+    } else {
+        problem(
+            status,
             "Settings storage requires the configure capability.",
-        ));
+        )
     }
+}
+
+fn storage_error(error: settings_storage::Error) -> Response {
+    match error {
+        settings_storage::Error::Store(error) => outcome(error),
+        settings_storage::Error::EstablishedQueues => problem(StatusCode::CONFLICT, error),
+    }
+}
+
+fn authorize(core: &Core, headers: &HeaderMap) -> Result<(SessionKey, String), StatusCode> {
+    let key = session_key(headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let actor = core
+        .browser_sessions
+        .actor(key)
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    core.permit(&actor, "configure", None)
+        .map_err(|_| StatusCode::FORBIDDEN)?;
     Ok((key, actor))
 }
 
 pub(crate) async fn status(State(core): State<Arc<Core>>, headers: HeaderMap) -> Response {
-    if let Err(response) = authorize(&core, &headers) {
-        return response;
+    if let Err(status) = authorize(&core, &headers) {
+        return authority_error(status);
     }
     match settings_storage::status(&core.home).await {
         Ok(status) => Json(status).into_response(),
@@ -88,7 +105,7 @@ pub(crate) async fn preview(
 ) -> Response {
     let (session, actor) = match authorize(&core, &headers) {
         Ok(auth) => auth,
-        Err(response) => return response,
+        Err(status) => return authority_error(status),
     };
     let Ok(Json(intent)) = body else {
         return outcome(Error::Invalid);
@@ -98,7 +115,7 @@ pub(crate) async fn preview(
     };
     let mut plan = match settings_storage::preview(&core.home, &intent).await {
         Ok(plan) => plan,
-        Err(error) => return outcome(error),
+        Err(error) => return storage_error(error),
     };
     let pending = Pending {
         confirmation: std::mem::take(&mut plan.confirmation),
@@ -123,7 +140,7 @@ pub(crate) async fn apply(
 ) -> Response {
     let (session, actor) = match authorize(&core, &headers) {
         Ok(auth) => auth,
-        Err(response) => return response,
+        Err(status) => return authority_error(status),
     };
     let Ok(Json(Ticket { ticket })) = body else {
         return outcome(Error::Invalid);
@@ -156,7 +173,7 @@ pub(crate) async fn apply(
             Ok(()) => Json(status).into_response(),
             Err(_) => outcome(Error::Unconfirmed),
         },
-        Err(error) => outcome(error),
+        Err(error) => storage_error(error),
     }
 }
 
@@ -167,7 +184,7 @@ pub(crate) async fn cancel(
 ) -> Response {
     let (session, _) = match authorize(&core, &headers) {
         Ok(auth) => auth,
-        Err(response) => return response,
+        Err(status) => return authority_error(status),
     };
     let Ok(Json(Ticket { ticket })) = body else {
         return outcome(Error::Invalid);

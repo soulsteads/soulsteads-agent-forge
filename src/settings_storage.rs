@@ -1,18 +1,28 @@
 //! Reviewed storage of Forge capacity settings. The workflow database and its
 //! runtime identity are resolved independently by the normal Forge startup.
+pub use crate::config_cli::StorageArgs;
 use crate::{
     config_cli,
     config_file::ConfigFile,
-    config_store::{Intent, Plan, Status, Store},
+    config_store::{Error as StoreError, Intent, Plan, Status, Store},
     core::{self, Policy},
     product_settings::{
         Change, Constraint, Field, FieldValue, Product, Snapshot, validate_changes,
     },
     settings::*,
 };
-pub use crate::{config_cli::StorageArgs, config_store::Error};
 use serde_json::{Map, Value};
 use std::path::Path;
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(
+        "This home already has a DBOS queue policy. Review a copy with matching queue capacity, or restore these settings to a new Forge home before its first startup."
+    )]
+    EstablishedQueues,
+}
 
 const MAX_CONNECTIONS: &str = "database.max_connections";
 const CONNECT_TIMEOUT: &str = "database.connect_timeout_seconds";
@@ -20,7 +30,7 @@ const WORK_CONCURRENCY: &str = "dbos.work_concurrency";
 const MODEL_CONCURRENCY: &str = "dbos.model_concurrency";
 const SERVER_CONCURRENCY: &str = "dbos.server_concurrency";
 
-fn project(policy: &Policy) -> Result<Snapshot, Error> {
+fn project(policy: &Policy) -> Result<Snapshot, StoreError> {
     let db = &policy.database;
     let dbos = &policy.dbos;
     let model = dbos.model_concurrency.unwrap_or(DEFAULT_MODEL_CONCURRENCY);
@@ -28,7 +38,7 @@ fn project(policy: &Policy) -> Result<Snapshot, Error> {
         .server_concurrency
         .unwrap_or(DEFAULT_SERVER_CONCURRENCY);
     if server > model {
-        return Err(Error::Incompatible);
+        return Err(StoreError::Incompatible);
     }
     let snapshot = Snapshot {
         fields: [
@@ -46,7 +56,7 @@ fn project(policy: &Policy) -> Result<Snapshot, Error> {
                     db.connect_timeout_seconds
                         .unwrap_or(DEFAULT_CONNECT_TIMEOUT_SECONDS),
                 )
-                .map_err(|_| Error::Incompatible)?,
+                .map_err(|_| StoreError::Incompatible)?,
                 1,
                 300,
             ),
@@ -82,19 +92,20 @@ fn project(policy: &Policy) -> Result<Snapshot, Error> {
         })
         .collect(),
     };
-    crate::product_settings::validate_snapshot(&snapshot).map_err(|_| Error::Incompatible)?;
+    crate::product_settings::validate_snapshot(&snapshot).map_err(|_| StoreError::Incompatible)?;
     Ok(snapshot)
 }
 
-fn parse(bytes: &[u8]) -> Result<Map<String, Value>, Error> {
+fn parse(bytes: &[u8]) -> Result<Map<String, Value>, StoreError> {
     crate::strict_json::parse_object(bytes)
         .map(|object| object.into_map())
-        .map_err(|_| Error::Incompatible)
+        .map_err(|_| StoreError::Incompatible)
 }
 
-fn validate(home: &Path, doc: Map<String, Value>) -> Result<(Policy, Snapshot), Error> {
-    let policy = serde_json::from_value(Value::Object(doc)).map_err(|_| Error::Incompatible)?;
-    core::validate_policy(home, &policy).map_err(|_| Error::Incompatible)?;
+fn validate(home: &Path, doc: Map<String, Value>) -> Result<(Policy, Snapshot), StoreError> {
+    let policy =
+        serde_json::from_value(Value::Object(doc)).map_err(|_| StoreError::Incompatible)?;
+    core::validate_policy(home, &policy).map_err(|_| StoreError::Incompatible)?;
     let snapshot = project(&policy)?;
     Ok((policy, snapshot))
 }
@@ -104,45 +115,45 @@ fn candidate(
     source: &[u8],
     snapshot: &Snapshot,
     changes: &[Change],
-) -> Result<Option<(String, Snapshot)>, Error> {
+) -> Result<Option<(String, Snapshot)>, StoreError> {
     if changes.is_empty() {
         return Ok(None);
     }
-    validate_changes(snapshot, changes).map_err(|_| Error::Invalid)?;
+    validate_changes(snapshot, changes).map_err(|_| StoreError::Invalid)?;
     let mut expected = parse(source)?;
     let mut edited = std::str::from_utf8(source)
-        .map_err(|_| Error::Incompatible)?
+        .map_err(|_| StoreError::Incompatible)?
         .to_owned();
     for change in changes {
-        let (section, key) = change.field.split_once('.').ok_or(Error::Invalid)?;
+        let (section, key) = change.field.split_once('.').ok_or(StoreError::Invalid)?;
         let FieldValue::Integer(value) = change.value else {
-            return Err(Error::Invalid);
+            return Err(StoreError::Invalid);
         };
         let value = Value::from(value);
         expected
             .entry(section)
             .or_insert_with(|| Value::Object(Map::new()))
             .as_object_mut()
-            .ok_or(Error::Incompatible)?
+            .ok_or(StoreError::Incompatible)?
             .insert(key.to_owned(), value.clone());
         crate::product_json_fields::put_field(&mut edited, &[section, key], &value)
-            .map_err(|_| Error::Incompatible)?;
+            .map_err(|_| StoreError::Incompatible)?;
     }
     if edited.len() as u64 > crate::safety::MAX_PRIVATE_BYTES
         || parse(edited.as_bytes())? != expected
     {
-        return Err(Error::Incompatible);
+        return Err(StoreError::Incompatible);
     }
     let (_, applied) = validate(home, expected)?;
     Ok(Some((edited, applied)))
 }
 
-fn load(home: &Path, edit: bool) -> Result<(ConfigFile<'_>, Store, Snapshot), Error> {
+fn load(home: &Path, edit: bool) -> Result<(ConfigFile<'_>, Store, Snapshot), StoreError> {
     let source = ConfigFile::open(home, edit).map_err(|error| {
         if error.downcast_ref::<rustix::io::Errno>() == Some(&rustix::io::Errno::WOULDBLOCK) {
-            Error::Conflict
+            StoreError::Conflict
         } else {
-            Error::Unsafe
+            StoreError::Unsafe
         }
     })?;
     let (policy, snapshot) = validate(home, parse(&source.bytes)?)?;
@@ -150,16 +161,34 @@ fn load(home: &Path, edit: bool) -> Result<(ConfigFile<'_>, Store, Snapshot), Er
     Ok((source, store, snapshot))
 }
 
-pub(crate) async fn status(home: &Path) -> Result<Status, Error> {
+pub(crate) async fn status(home: &Path) -> Result<Status, StoreError> {
     let (_, store, snapshot) = load(home, false)?;
     store.status(&snapshot).await
+}
+
+fn check_queue_policy(home: &Path, changes: &[Change]) -> Result<(), Error> {
+    if changes
+        .iter()
+        .any(|change| change.field.starts_with("dbos."))
+    {
+        // This marker is written by native startup before it establishes queue policy.
+        // It stays in the home even when the service configures external state paths.
+        let marker = Paths::defaults(home).layout_marker();
+        match std::fs::symlink_metadata(marker) {
+            Ok(_) => return Err(Error::EstablishedQueues),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(StoreError::Unsafe.into()),
+        }
+    }
+    Ok(())
 }
 
 pub(crate) async fn preview(home: &Path, intent: &Intent) -> Result<Plan, Error> {
     let (source, store, snapshot) = load(home, false)?;
     let mut plan = store.preview(&snapshot, intent).await?;
+    check_queue_policy(home, &plan.changes)?;
     candidate(home, &source.bytes, &snapshot, &plan.changes)?;
-    source.verify().map_err(|_| Error::Conflict)?;
+    source.verify().map_err(|_| StoreError::Conflict)?;
     plan.confirmation = source.confirmation(&plan.confirmation);
     Ok(plan)
 }
@@ -173,33 +202,34 @@ pub(crate) async fn apply(
     let (source, store, snapshot) = load(home, true)?;
     let plan = store.preview(&snapshot, intent).await?;
     if review != source.confirmation(&plan.confirmation) {
-        return Err(Error::Conflict);
+        return Err(StoreError::Conflict.into());
     }
+    check_queue_policy(home, &plan.changes)?;
     let candidate = candidate(home, &source.bytes, &snapshot, &plan.changes)?;
     let staged = candidate
         .as_ref()
         .map(|(bytes, _)| source.stage(bytes.as_bytes()))
         .transpose()
-        .map_err(|_| Error::Unavailable)?;
-    source.verify().map_err(|_| Error::Conflict)?;
+        .map_err(|_| StoreError::Unavailable)?;
+    source.verify().map_err(|_| StoreError::Conflict)?;
     if !authorized() {
-        return Err(Error::Unsafe);
+        return Err(StoreError::Unsafe.into());
     }
     store.commit(&snapshot, intent, &plan.confirmation).await?;
     if let Some(staged) = staged {
-        staged.publish().map_err(|_| Error::Unconfirmed)?;
+        staged.publish().map_err(|_| StoreError::Unconfirmed)?;
     } else {
-        source.verify().map_err(|_| Error::Unconfirmed)?;
+        source.verify().map_err(|_| StoreError::Unconfirmed)?;
     }
     let effective = candidate.as_ref().map_or(&snapshot, |(_, applied)| applied);
     store
         .status(effective)
         .await
-        .map_err(|_| Error::Unconfirmed)
+        .map_err(|_| Error::from(StoreError::Unconfirmed))
 }
 
 pub async fn cli(home: &Path, args: StorageArgs) -> anyhow::Result<()> {
-    match (args.request()?, args.confirmation) {
+    match (args.request().map_err(Error::from)?, args.confirmation) {
         (Some(intent), Some(review)) => {
             let result = apply(home, &intent, &review, || true).await?;
             if args.json {
@@ -218,7 +248,7 @@ pub async fn cli(home: &Path, args: StorageArgs) -> anyhow::Result<()> {
             }
         }
         (None, _) => {
-            let result = status(home).await?;
+            let result = status(home).await.map_err(Error::from)?;
             if args.json {
                 println!("{}", serde_json::to_string_pretty(&result)?);
             } else {
@@ -248,13 +278,13 @@ mod tests {
         fs::rename(replacement, &path).unwrap();
         assert_eq!(
             apply(home.path(), &local, &reviewed.confirmation, || true).await,
-            Err(Error::Conflict)
+            Err(StoreError::Conflict.into())
         );
 
         let reviewed = preview(home.path(), &local).await.unwrap();
         assert_eq!(
             apply(home.path(), &local, &reviewed.confirmation, || false).await,
-            Err(Error::Unsafe)
+            Err(StoreError::Unsafe.into())
         );
         assert_eq!(status(home.path()).await.unwrap().revision, 0);
         let saved = apply(home.path(), &local, &reviewed.confirmation, || true)
@@ -276,6 +306,18 @@ mod tests {
             fs::read_to_string(&path).unwrap(),
             changed.replace("\"work_concurrency\": 4", "\"work_concurrency\": 2")
         );
+        fs::write(&path, &changed).unwrap();
+        let pending = preview(home.path(), &pull).await.unwrap();
+        Paths::defaults(home.path()).check_layout().unwrap();
+        assert_eq!(
+            preview(home.path(), &pull).await,
+            Err(Error::EstablishedQueues)
+        );
+        assert_eq!(
+            apply(home.path(), &pull, &pending.confirmation, || true).await,
+            Err(Error::EstablishedQueues)
+        );
+        assert_eq!(fs::read_to_string(path).unwrap(), changed);
     }
 
     #[tokio::test]
@@ -288,7 +330,7 @@ mod tests {
         crate::safety::write_new(&marker, b"restore in progress").unwrap();
         assert_eq!(
             preview(home.path(), &Intent::Local {}).await,
-            Err(Error::Unsafe)
+            Err(StoreError::Unsafe.into())
         );
         fs::remove_file(marker).unwrap();
         for injected in [
@@ -298,7 +340,7 @@ mod tests {
             fs::write(&path, original.replacen('{', &format!("{{{injected}"), 1)).unwrap();
             assert_eq!(
                 preview(home.path(), &Intent::Local {}).await,
-                Err(Error::Incompatible)
+                Err(StoreError::Incompatible.into())
             );
         }
         fs::write(&path, original).unwrap();
