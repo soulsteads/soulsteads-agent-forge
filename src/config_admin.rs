@@ -10,8 +10,6 @@ use crate::core::{Core, Denied, Invalid, Model, Policy};
 use crate::harness::RunnerProfile;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
-use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 
 impl Core {
     fn read_config(&self) -> Result<Value> {
@@ -29,18 +27,17 @@ impl Core {
             return Err(Invalid("restore incomplete; finish recovery first").into());
         }
         let target = self.paths.config_file();
-        let temp = target.with_file_name(format!(".config.json.edit-{}", std::process::id()));
-        let _ = std::fs::remove_file(&temp);
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(&temp)?;
-        file.write_all(serde_json::to_string_pretty(candidate)?.as_bytes())?;
-        file.sync_all()?;
+        // Never remove an existing staging file: it may not belong to this edit.
+        let mut nonce = [0u8; 16];
+        getrandom::getrandom(&mut nonce)
+            .map_err(|_| anyhow::anyhow!("random source unavailable"))?;
+        let temp = target.with_file_name(format!(
+            ".config.json.edit-{:032x}",
+            u128::from_ne_bytes(nonce)
+        ));
+        crate::safety::write_new(&temp, serde_json::to_string_pretty(candidate)?.as_bytes())?;
         std::fs::rename(&temp, &target).context("config replace failed")?;
-        std::fs::File::open(&self.home)?.sync_all()?;
+        std::fs::File::open(target.parent().context("config parent missing")?)?.sync_all()?;
         Ok(())
     }
 
@@ -329,6 +326,27 @@ mod tests {
         .unwrap();
         core.settings.set(settings).unwrap();
         (home, core)
+    }
+
+    #[test]
+    fn config_edit_preserves_existing_unrelated_staging_file() {
+        let (home, core) = core();
+        let occupied = home
+            .path()
+            .join(format!(".config.json.edit-{}", std::process::id()));
+        crate::safety::write_new(&occupied, b"unrelated local fixture").unwrap();
+        let saved = core
+            .settings_set("operator", "dbos.work_concurrency", &json!(3))
+            .unwrap();
+        assert_eq!(saved["restart_required"], true);
+        assert_eq!(
+            std::fs::read(&occupied).unwrap(),
+            b"unrelated local fixture"
+        );
+        let on_disk: Value =
+            serde_json::from_slice(&std::fs::read(home.path().join("config.json")).unwrap())
+                .unwrap();
+        assert_eq!(on_disk["dbos"]["work_concurrency"], 3);
     }
 
     #[test]
