@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.0
+
+Changes since [`v0.4.0`](https://github.com/soulsteads/soulsteads-agent-forge/releases/tag/v0.4.0).
+
+### Highlights
+
+- Add optional first-owner browser enrollment and scoped revocable browser sessions, independent of workflow actor credentials. Improve desktop sign-in, service setup and local application launch.
+- Expand Workflow Library actions and direct-run review, keep run monitoring and workflow requests usable across refresh failures, and improve settings, operations and keyboard navigation.
+- Add reviewed standalone settings storage and configuration editing, preserving unrelated files and established DBOS queue policy. Provide optional local Vela choices and clearer database/startup diagnostics.
+- Use the standard Soulsteads user paths, improve private user-service registration and source/package verification, and make the root installer install the real released CLI while keeping the PostgreSQL demo separate. The root installer now selects the latest stable release by default, supports an exact published version or explicit locked-source build, and refuses to overwrite a differing executable.
+
+### Upgrade notes
+
+- Back up the Forge home and its dedicated PostgreSQL database before replacing an installed executable. Preserve existing service settings and workflow data.
+- SQLite metadata settings do not replace the PostgreSQL requirement of the durable DBOS workflow executor. Test-only team schedule references do not enable production multiuser authority.
+- The released CLI does not provision PostgreSQL or initialize a database automatically. Verify the checksum manifest from the same release and the absolute installed binary's version.
+
 ## 0.4.0
 
 Changes since [`v0.3.0`](https://github.com/soulsteads/soulsteads-agent-forge/releases/tag/v0.3.0).
