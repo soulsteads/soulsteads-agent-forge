@@ -180,6 +180,7 @@ tests/fixtures/effect-plugin.cjs
 tests/fixtures/regenerate_demo_plugin.py
 tests/harness_gate.rs
 tests/plugin_process.rs
+tests/reference/team-schedule-receipt-contract.md
 tests/safety.rs
 tests/test_acp_qualification.py
 tests/test_debian_package.py
@@ -189,6 +190,7 @@ tests/test_network_qualification.py
 tests/test_publication_checks.py
 tests/test_quickstart_db_guard.py
 tests/test_release_assets.py
+tests/test_team_schedule_receipt_contract.py
 tests/test_workflow_examples.py
 tests/workflow_credentials.rs
 vendor/PLATFORM.md
