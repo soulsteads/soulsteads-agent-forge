@@ -771,3 +771,120 @@ async fn dashboard_sessions_keep_actor_scope_revoke_and_exclude_mcp() {
     .await
     .expect("browser stream remained open after logout");
 }
+
+#[tokio::test]
+async fn desktop_browser_session_requires_the_exact_cookie_and_window_binding() {
+    let (_home, core) = core();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let reader = core.policy.actors["stranger"].token.clone();
+    let app = crate::server::router_with_desktop(core, Some(address.port()));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let base = format!("http://{address}");
+    let client = reqwest::Client::new();
+    let desktop = |method, path: &str| {
+        client
+            .request(method, format!("{base}{path}"))
+            .header(
+                "user-agent",
+                "AppleWebKit/605 Safari/605 SoulsteadsDesktop/forge",
+            )
+            .header("x-soulsteads-desktop", "1")
+            .header("origin", &base)
+    };
+    let login = || async {
+        let response = desktop(reqwest::Method::POST, "/api/browser/session")
+            .bearer_auth(&reader)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let cookie = response.headers()["set-cookie"].to_str().unwrap();
+        assert!(cookie.contains("; Path=/api; Max-Age=3600; HttpOnly; SameSite=Strict"));
+        let cookie = cookie.split(';').next().unwrap().to_owned();
+        let body: Value = response.json().await.unwrap();
+        assert!(body.get("session").is_none());
+        (cookie, body["desktop_session"].as_str().unwrap().to_owned())
+    };
+    let (old_cookie, old_binding) = login().await;
+    let (cookie, binding) = login().await;
+    let resume = || desktop(reqwest::Method::GET, "/api/browser/session").header("cookie", &cookie);
+    let response = resume().send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert!(!response.headers().contains_key("set-cookie"));
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({"desktop_session":binding})
+    );
+    let read = || desktop(reqwest::Method::POST, "/api").json(&json!({"method":"skills"}));
+    let raw = cookie.split_once('=').unwrap().1;
+    assert_eq!(
+        read()
+            .header("authorization", format!("ForgeSession {raw}"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        read()
+            .header("authorization", format!("ForgeDesktopCookie {raw}"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        read()
+            .header("authorization", format!("DesktopSession {binding}"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        read()
+            .header("cookie", &old_cookie)
+            .header("authorization", format!("DesktopSession {binding}"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    let authorized = || {
+        read()
+            .header("cookie", &cookie)
+            .header("authorization", format!("DesktopSession {binding}"))
+    };
+    assert_eq!(
+        authorized()
+            .header("x-forwarded-proto", "https")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(authorized().send().await.unwrap().status(), 200);
+    let logout = |binding: &str| {
+        desktop(reqwest::Method::DELETE, "/api/browser/session")
+            .header("cookie", &cookie)
+            .header("authorization", format!("DesktopSession {binding}"))
+    };
+    let stale = logout(&old_binding).send().await.unwrap();
+    assert_eq!(stale.status(), 401);
+    assert!(!stale.headers().contains_key("set-cookie"));
+    let end = logout(&binding).send().await.unwrap();
+    assert_eq!(end.status(), 204);
+    assert!(
+        end.headers()["set-cookie"]
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0")
+    );
+    assert_eq!(resume().send().await.unwrap().status(), 401);
+}

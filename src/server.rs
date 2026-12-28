@@ -495,13 +495,22 @@ impl std::fmt::Display for BrowserSessionEnded {
 }
 impl std::error::Error for BrowserSessionEnded {}
 
-pub(crate) fn session_key(headers: &HeaderMap) -> Option<crate::browser_sessions::SessionKey> {
-    headers
-        .get("authorization")?
-        .to_str()
-        .ok()?
-        .strip_prefix("ForgeSession ")
-        .and_then(crate::browser_sessions::SessionKey::parse)
+fn session_key(headers: &HeaderMap) -> Option<(crate::browser_sessions::SessionKey, bool)> {
+    let authorization = headers.get("authorization")?.to_str().ok()?;
+    let (token, desktop) = match authorization.strip_prefix(crate::desktop_browser::INTERNAL_SCHEME)
+    {
+        Some(token) => (token, true),
+        None => (authorization.strip_prefix("ForgeSession ")?, false),
+    };
+    Some((crate::browser_sessions::SessionKey::parse(token)?, desktop))
+}
+
+pub(crate) fn browser_actor(
+    core: &Core,
+    headers: &HeaderMap,
+) -> Option<(crate::browser_sessions::SessionKey, String)> {
+    let (key, desktop) = session_key(headers)?;
+    Some((key, core.browser_sessions.actor_on(key, desktop)?))
 }
 
 fn dashboard_actor(
@@ -511,19 +520,41 @@ fn dashboard_actor(
     if headers
         .get("authorization")
         .and_then(|h| h.to_str().ok())
-        .is_some_and(|value| value.starts_with("ForgeSession "))
+        .is_some_and(|value| {
+            value.starts_with("ForgeSession ")
+                || value.starts_with(crate::desktop_browser::INTERNAL_SCHEME)
+        })
     {
-        let key = session_key(headers).ok_or(BrowserSessionEnded)?;
-        let actor = core
-            .browser_sessions
-            .actor(key)
-            .ok_or(BrowserSessionEnded)?;
+        let (key, actor) = browser_actor(core, headers).ok_or(BrowserSessionEnded)?;
         return Ok((actor, Some(key)));
     }
     Ok((bearer(core, headers)?, None))
 }
 
-async fn browser_session_start(State(core): State<Arc<Core>>, headers: HeaderMap) -> Response {
+fn browser_session_response(
+    scope: Option<crate::desktop_session::DesktopRequest<'_>>,
+    token: String,
+) -> Response {
+    let expires = crate::browser_sessions::TTL;
+    let Some(scope) = scope else {
+        return Json(json!({"session":token,"expires_in_seconds":expires.as_secs()}))
+            .into_response();
+    };
+    let Some((binding, cookie)) = scope.issue(&token, expires) else {
+        return browser_account_unavailable();
+    };
+    let mut response =
+        Json(json!({"desktop_session":binding,"expires_in_seconds":expires.as_secs()}))
+            .into_response();
+    crate::desktop_browser::cookie(&mut response, cookie);
+    response
+}
+
+async fn browser_session_start(
+    State(core): State<Arc<Core>>,
+    axum::Extension(listener): axum::Extension<crate::desktop_browser::Listener>,
+    headers: HeaderMap,
+) -> Response {
     let Ok(actor) = bearer(&core, &headers) else {
         return (
             StatusCode::UNAUTHORIZED,
@@ -531,10 +562,34 @@ async fn browser_session_start(State(core): State<Arc<Core>>, headers: HeaderMap
         )
             .into_response();
     };
-    match core.browser_sessions.issue(&actor) {
-        Ok(Some(token)) => Json(json!({"session":token,"expires_in_seconds":crate::browser_sessions::TTL.as_secs()})).into_response(),
+    let scope = crate::desktop_browser::scope(listener, "POST", &headers);
+    let session = if scope.is_some() {
+        core.browser_sessions.issue_desktop(&actor)
+    } else {
+        core.browser_sessions.issue(&actor)
+    };
+    match session {
+        Ok(Some(token)) => browser_session_response(scope, token),
         Ok(None) => (StatusCode::TOO_MANY_REQUESTS, Json(json!({"error":"Too many browser sessions; sign out of another tab or wait for expiry"}))).into_response(),
         Err(_) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"error":"Browser sign-in unavailable"}))).into_response(),
+    }
+}
+
+async fn browser_session_resume(
+    State(core): State<Arc<Core>>,
+    axum::Extension(listener): axum::Extension<crate::desktop_browser::Listener>,
+    headers: HeaderMap,
+) -> Response {
+    let resumed = crate::desktop_browser::scope(listener, "GET", &headers)
+        .and_then(|scope| scope.resume())
+        .and_then(|(token, binding)| {
+            let key = crate::browser_sessions::SessionKey::parse(token)?;
+            core.browser_sessions.actor_on(key, true)?;
+            Some(binding)
+        });
+    match resumed {
+        Some(binding) => Json(json!({"desktop_session":binding})).into_response(),
+        None => StatusCode::UNAUTHORIZED.into_response(),
     }
 }
 
@@ -603,8 +658,12 @@ async fn browser_owner_enroll(
 }
 async fn browser_owner_login(
     State(core): State<Arc<Core>>,
+    axum::Extension(listener): axum::Extension<crate::desktop_browser::Listener>,
+    headers: HeaderMap,
     Json(body): Json<OwnerLogin>,
 ) -> Response {
+    let scope = crate::desktop_browser::scope(listener, "POST", &headers);
+    let desktop = scope.is_some();
     let result = tokio::task::spawn_blocking(move || {
         core.browser_owner.attempt(|| {
             let Some(actor) = core.browser_owner.login(
@@ -616,28 +675,43 @@ async fn browser_owner_login(
             else {
                 return Ok(None);
             };
-            core.browser_sessions.issue(&actor)
+            if desktop {
+                core.browser_sessions.issue_desktop(&actor)
+            } else {
+                core.browser_sessions.issue(&actor)
+            }
         })
     })
     .await;
     match result {
-        Ok(Ok(Some(Some(token)))) => Json(
-            json!({"session":token,"expires_in_seconds":crate::browser_sessions::TTL.as_secs()}),
-        )
-        .into_response(),
+        Ok(Ok(Some(Some(token)))) => browser_session_response(scope, token),
         Ok(Ok(Some(None))) => browser_account_refused(),
         Ok(Ok(None)) => browser_account_busy(),
         _ => browser_account_unavailable(),
     }
 }
-async fn browser_session_end(State(core): State<Arc<Core>>, headers: HeaderMap) -> Response {
-    let Some(key) = session_key(&headers) else {
+async fn browser_session_end(
+    State(core): State<Arc<Core>>,
+    axum::Extension(listener): axum::Extension<crate::desktop_browser::Listener>,
+    headers: HeaderMap,
+) -> Response {
+    let Some((key, desktop)) = session_key(&headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
+    if core.browser_sessions.actor(key).is_some()
+        && core.browser_sessions.actor_on(key, desktop).is_none()
+    {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     let session = core.browser_sessions.revoke(key);
     let reviews = core.storage_reviews.revoke(&key);
     if session.is_ok() && reviews.is_ok() {
-        StatusCode::NO_CONTENT.into_response()
+        let mut response = StatusCode::NO_CONTENT.into_response();
+        if desktop && let Some(scope) = crate::desktop_browser::scope(listener, "DELETE", &headers)
+        {
+            crate::desktop_browser::cookie(&mut response, scope.clear());
+        }
+        response
     } else {
         StatusCode::SERVICE_UNAVAILABLE.into_response()
     }
@@ -930,7 +1004,12 @@ async fn security_headers<B>(mut response: axum::http::Response<B>) -> axum::htt
     response
 }
 /// Every HTTP route of the service (also used by tests against a real listener).
+#[cfg(test)]
 pub(crate) fn router(core: Arc<Core>) -> Router {
+    router_with_desktop(core, None)
+}
+
+pub(crate) fn router_with_desktop(core: Arc<Core>, desktop_port: Option<u16>) -> Router {
     let routes = Router::new()
         .route(
             "/",
@@ -953,7 +1032,9 @@ pub(crate) fn router(core: Arc<Core>) -> Router {
         )
         .route(
             "/api/browser/session",
-            post(browser_session_start).delete(browser_session_end),
+            get(browser_session_resume)
+                .post(browser_session_start)
+                .delete(browser_session_end),
         )
         .route(
             "/api/browser/account",
@@ -976,6 +1057,10 @@ pub(crate) fn router(core: Arc<Core>) -> Router {
         routes
     };
     routes
+        .layer(axum::middleware::from_fn_with_state(
+            crate::desktop_browser::Listener(desktop_port),
+            crate::desktop_browser::authenticate,
+        ))
         .layer(DefaultBodyLimit::max(1024 * 1024))
         .layer(axum::middleware::map_response(security_headers))
 }
@@ -1156,7 +1241,10 @@ async fn serve_mode(
         );
         local_setup::open_browser(&launcher);
     }
-    let app = router(core.clone());
+    let desktop_port = (host == std::net::Ipv4Addr::LOCALHOST && tls.is_none())
+        .then(|| listener.local_addr().map(|address| address.port()))
+        .transpose()?;
+    let app = router_with_desktop(core.clone(), desktop_port);
     let shutdown = async {
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
             .expect("signal registration");

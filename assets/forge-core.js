@@ -1,9 +1,26 @@
-let token='',selected=null;const $=id=>document.getElementById(id);function text(tag,value){const el=document.createElement(tag);el.textContent=value;return el}function button(label,fn){const b=text('button',label);b.type='button';b.onclick=()=>act(fn);return b}async function call(method, params = {}, credential = token) {
+let token='',selected=null;const $=id=>document.getElementById(id);function text(tag,value){const el=document.createElement(tag);el.textContent=value;return el}function button(label,fn){const b=text('button',label);b.type='button';b.onclick=()=>act(fn);return b}
+const desktop = location.protocol === 'http:' && location.hostname === '127.0.0.1'
+  && navigator.userAgent.endsWith(' SoulsteadsDesktop/forge');
+const desktopHeaders = desktop ? {'X-Soulsteads-Desktop':'1'} : {};
+const isDesktopSession = credential => desktop && credential.startsWith('desktop.');
+const sessionHeaders = credential => isDesktopSession(credential)
+  ? {...desktopHeaders, Authorization:'DesktopSession ' + credential}
+  : {Authorization:'ForgeSession ' + credential};
+function expectSession(response, credential) {
+  if (response.status === 401 && token && credential === token && isDesktopSession(credential)) {
+    token = '';
+    showSignedOut();
+  }
+  return response;
+}
+async function call(method, params = {}, credential = token) {
   const response = await fetch("/api", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: "ForgeSession " + credential },
+    headers: { "Content-Type": "application/json", ...sessionHeaders(credential) },
     body: JSON.stringify({ method, params }),
   });
+  expectSession(response, credential);
+  if (response.status === 401 && isDesktopSession(credential)) throw Error("Desktop session ended. Sign in again.");
   const body = await response.json();
   if (!response.ok || !body.ok) {
     throw Object.assign(Error(body.error || "Service unavailable"), { status: response.status });
@@ -48,17 +65,32 @@ function showConnectionTime(value) {
   time.setAttribute('title', value);
   $('status').replaceChildren('Current as of ', time);
 }
-async function pluginFetch(id,sub,init={}){if(typeof sub!=='string'||sub.startsWith('/')||sub.split('/').includes('..'))throw Error('Invalid plugin route');const headers=new Headers(init.headers||{});headers.set('Authorization','ForgeSession '+token);return fetch('/api/plugins/'+encodeURIComponent(id)+'/'+sub,{...init,headers,credentials:'omit'})}
-async function streamFetch(runId,signal){return fetch('/api/stream',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'ForgeSession '+token},body:JSON.stringify({run_id:runId}),signal,credentials:'omit'})}
+async function pluginFetch(id, sub, init = {}) {
+  if (typeof sub !== 'string' || sub.startsWith('/') || sub.split('/').includes('..')) throw Error('Invalid plugin route');
+  const credential = token;
+  const headers = new Headers(init.headers);
+  for (const [name, value] of Object.entries(sessionHeaders(credential))) headers.set(name, value);
+  return expectSession(await fetch('/api/plugins/' + encodeURIComponent(id) + '/' + sub,
+    {...init, headers, credentials:isDesktopSession(credential) ? 'same-origin' : 'omit'}), credential);
+}
+async function streamFetch(runId, signal) {
+  const credential = token;
+  return expectSession(await fetch('/api/stream', {
+    method:'POST', headers:{'Content-Type':'application/json', ...sessionHeaders(credential)},
+    body:JSON.stringify({run_id:runId}), signal, credentials:isDesktopSession(credential) ? 'same-origin' : 'omit'
+  }), credential);
+}
 async function storageRequest(action, payload) {
+  const credential = token;
   const isStatus = action === "status";
   const path = "/api/settings/storage" + (isStatus ? "" : "/" + action);
   const response = await fetch(path, {
     method: isStatus ? "GET" : "POST",
-    headers: { "Content-Type": "application/json", Authorization: "ForgeSession " + token },
+    headers: { "Content-Type": "application/json", ...sessionHeaders(credential) },
     body: isStatus ? undefined : JSON.stringify(payload),
-    credentials: "omit",
+    credentials: isDesktopSession(credential) ? "same-origin" : "omit",
   });
+  expectSession(response, credential);
   if (response.status === 204) return;
   const result = await response.json();
   if (!response.ok) {
@@ -85,12 +117,12 @@ $('connect').onsubmit = async (event) => {
   let initial, browserSession;
   try {
     const response = await fetch('/api/browser/session', {
-      method: 'POST', headers: {Authorization: 'Bearer ' + credential},
+      method: 'POST', headers: {...desktopHeaders, Authorization: 'Bearer ' + credential},
       signal: AbortSignal.timeout(10000)
     });
     const body = await response.json();
-    if (!response.ok || !body.session) throw Error(body.error || 'Browser sign-in unavailable');
-    browserSession = body.session;
+    if (!response.ok || !(body.session || desktop && body.desktop_session)) throw Error(body.error || 'Browser sign-in unavailable');
+    browserSession = (desktop && body.desktop_session) || body.session;
     initial = await call('snapshot', {}, browserSession);
   } catch (error) {
     if (browserSession) await endBrowserSession(browserSession).catch(() => {});
@@ -169,7 +201,7 @@ $('owner-connect').onsubmit=async event=>{
   $('owner-submit').disabled=true;$('connect-submit').disabled=true;$('owner-toggle').disabled=true;
   const user=$('owner-username').value.trim(),password=$('owner-password').value;
   const body={username:user,password};
-  const headers={'Content-Type':'application/json'};
+  const headers={'Content-Type':'application/json', ...desktopHeaders};
   if(local)headers['X-Forge-Local-Registration']=registrationGrant;
   if(mode==='enrollment')body.code=$('owner-code').value;
   $('owner-password').value='';$('owner-code').value='';
@@ -187,7 +219,8 @@ $('owner-connect').onsubmit=async event=>{
       $('owner-password').focus();
       return;
     }
-    browserSession=(await response.json()).session;
+    const {session, desktop_session: binding} = await response.json();
+    browserSession = (desktop && binding) || session;
     if(!browserSession)throw Error('Browser session unavailable');
     const initial=await call('snapshot',{},browserSession);
     await connectedBrowser(browserSession,initial);
@@ -198,10 +231,36 @@ $('owner-connect').onsubmit=async event=>{
     ownerBusy=false;$('owner-submit').disabled=false;$('connect-submit').disabled=false;$('owner-toggle').disabled=false;
   }
 };
-void checkOwnerMode();
+const signedOut = desktop && new URL(location.href).searchParams.has('desktop-signed-out');
+if (signedOut) {
+  const url = new URL(location.href);
+  url.searchParams.delete('desktop-signed-out');
+  history.replaceState(null, '', url);
+}
+function showSignedOut() {
+  if (!desktop) { location.reload(); return; }
+  const url = new URL(location.href);
+  // A stale window must not restore a newer account's session on this reload.
+  url.searchParams.set('desktop-signed-out', '1');
+  location.replace(url);
+}
+async function restoreDesktopSession() {
+  if (!desktop || signedOut || registrationGrant) return false;
+  try {
+    const response = await fetch('/api/browser/session', {headers:desktopHeaders, cache:'no-store', signal:AbortSignal.timeout(5000)});
+    if (!response.ok) return false;
+    const {desktop_session: binding} = await response.json();
+    if (!binding || ownerBusy || token || $('connect-submit').disabled) return false;
+    const initial = await call('snapshot', {}, binding);
+    if (ownerBusy || token || $('connect-submit').disabled) return false;
+    await connectedBrowser(binding, initial);
+    return true;
+  } catch (_) { return false; }
+}
+void restoreDesktopSession().then(restored => { if (!restored) void checkOwnerMode(); });
 async function endBrowserSession(credential) {
   const response = await fetch('/api/browser/session', {
-    method: 'DELETE', headers: {Authorization: 'ForgeSession ' + credential},
+    method: 'DELETE', headers: sessionHeaders(credential),
     signal: AbortSignal.timeout(10000)
   });
   if (!response.ok) throw Error('Browser session revocation unavailable');
@@ -217,7 +276,7 @@ $('sign-out').onclick = async () => {
   } catch (_) {
     window.alert('Forge could not confirm server-side sign-out. This tab will lock locally; the browser session also has a fixed expiry.');
   } finally {
-    location.reload();
+    showSignedOut();
   }
 };
 $('refresh').onclick=()=>act(async()=>{});$('register').onsubmit=e=>{e.preventDefault();const f=new FormData(e.target);act(()=>call('register',{work_id:f.get('work_id'),definition:{type:f.get('type'),input:parseAuthoringJson(f.get('input'))}}))};$('schedule').onsubmit=e=>{e.preventDefault();act(()=>{const f=Object.fromEntries(new FormData(e.target));f.params=parseAuthoringJson(f.params);return call('schedule',f)})};$('reconcile').onsubmit=e=>{e.preventDefault();const f=new FormData(e.target);act(()=>call('reconcile',{run_id:f.get('run_id'),decision:f.get('decision'),note:f.get('note'),output:JSON.parse(f.get('output')),settled:f.has('settled'),...(f.get('effect_id')?{effect_id:f.get('effect_id')}:{})}))};

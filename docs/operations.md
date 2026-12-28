@@ -346,7 +346,7 @@ Cancellation is cooperative and cannot undo an external call. A timeout, crash, 
 
 ## Web dashboard
 
-Enter an actor token at the service URL. The published v0.4.0 dashboard keeps the actor token in tab memory, not in storage, cookies or the URL. In current source, the dashboard exchanges the actor token for a short-lived `ForgeSession` credential and keeps only that session in tab memory. See [Install and sign in](install.md) for the version-specific behavior and sign-out limits. Use the view that matches the task:
+Enter an actor token at the service URL. The published v0.4.0 dashboard keeps the actor token in tab memory. In current source, the regular browser dashboard exchanges the actor token for a short-lived `ForgeSession` credential and holds it in that tab. The Linux app can restore its active session on the same direct loopback port. See [Install and sign in](install.md) for the version-specific behavior and sign-out limits. Use the view that matches the task:
 
 | View | What to check or do |
 | --- | --- |

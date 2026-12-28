@@ -32,6 +32,7 @@ impl SessionKey {
 struct Session {
     actor: String,
     expires: Instant,
+    desktop: bool,
 }
 
 #[derive(Default)]
@@ -42,7 +43,15 @@ impl BrowserSessions {
         self.issue_at(actor, Instant::now())
     }
 
+    pub(crate) fn issue_desktop(&self, actor: &str) -> Result<Option<String>> {
+        self.issue_session(actor, Instant::now(), true)
+    }
+
     fn issue_at(&self, actor: &str, now: Instant) -> Result<Option<String>> {
+        self.issue_session(actor, now, false)
+    }
+
+    fn issue_session(&self, actor: &str, now: Instant, desktop: bool) -> Result<Option<String>> {
         let mut sessions = self
             .0
             .lock()
@@ -72,6 +81,7 @@ impl BrowserSessions {
             Session {
                 actor: actor.to_owned(),
                 expires: now + TTL,
+                desktop,
             },
         );
         Ok(Some(token))
@@ -79,6 +89,16 @@ impl BrowserSessions {
 
     pub(crate) fn actor(&self, key: SessionKey) -> Option<String> {
         self.actor_at(key, Instant::now())
+    }
+
+    pub(crate) fn actor_on(&self, key: SessionKey, desktop: bool) -> Option<String> {
+        let mut sessions = self.0.lock().ok()?;
+        let now = Instant::now();
+        sessions.retain(|_, session| session.expires > now);
+        sessions
+            .get(&key)
+            .filter(|session| session.desktop == desktop)
+            .map(|session| session.actor.clone())
     }
 
     fn actor_at(&self, key: SessionKey, now: Instant) -> Option<String> {

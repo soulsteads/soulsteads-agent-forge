@@ -4,7 +4,7 @@ use crate::{
     config_reviews::ReviewError,
     config_store::{Error, Intent},
     core::Core,
-    server::session_key,
+    server::browser_actor,
     settings_storage,
 };
 use axum::{
@@ -78,11 +78,7 @@ fn storage_error(error: settings_storage::Error) -> Response {
 }
 
 fn authorize(core: &Core, headers: &HeaderMap) -> Result<(SessionKey, String), StatusCode> {
-    let key = session_key(headers).ok_or(StatusCode::UNAUTHORIZED)?;
-    let actor = core
-        .browser_sessions
-        .actor(key)
-        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let (key, actor) = browser_actor(core, headers).ok_or(StatusCode::UNAUTHORIZED)?;
     core.permit(&actor, "configure", None)
         .map_err(|_| StatusCode::FORBIDDEN)?;
     Ok((key, actor))

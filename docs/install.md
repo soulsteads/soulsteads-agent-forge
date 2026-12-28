@@ -136,7 +136,12 @@ The published v0.4.0 dashboard keeps the actor token in browser memory and **Sig
 **Current-source browser-session preview (not in the pinned v0.4.0 CLI):** Forge exchanges the actor token for a short-lived, browser-only session. Select
 **Sign out** to request revocation of that browser session and clear the dashboard. The
 session lasts at most one hour and does not survive the Forge service restarting.
-Only a successful sign-out confirms server-side revocation. If the dashboard warns that revocation could not be confirmed, it locks locally and reloads, but the session may remain valid until its fixed expiry. Closing or refreshing the tab clears its local credential without confirming server-side revocation.
+Only a successful sign-out confirms server-side revocation. If the dashboard warns that revocation could not be confirmed, it locks locally and reloads. The session may remain valid until its fixed expiry. Closing or refreshing a regular browser tab clears its local credential.
+
+The Linux Forge app can restore an active session when you reopen the same
+local service port. Its private profile stores the short-lived session in an
+HttpOnly cookie. Reopening the app keeps the original expiry. Signing out
+revokes the session and clears the cookie.
 The original configured actor token remains valid for the CLI, HTTP API and MCP;
 sign-out does not rotate it.
 

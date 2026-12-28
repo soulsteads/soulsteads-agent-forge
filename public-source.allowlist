@@ -123,6 +123,7 @@ src/dbos/effects.rs
 src/dbos/maintenance.rs
 src/dbos/mod.rs
 src/dbos/queue_policy.rs
+src/desktop_browser.rs
 src/definitions_io.rs
 src/doctor.rs
 src/flow_core.rs

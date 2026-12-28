@@ -51,6 +51,10 @@ pub mod approvals;
 pub mod backup;
 mod browser_owner;
 mod browser_sessions;
+mod desktop_browser;
+#[rustfmt::skip]
+#[path = "../vendor/soulsteads-platform/desktop_session.rs"]
+mod desktop_session;
 pub mod canonical;
 
 mod config_admin;
