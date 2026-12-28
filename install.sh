@@ -15,7 +15,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --help|-h)
       [[ $# -eq 1 && -z $version && $source == 0 && $dry_run == 0 ]] || die 'Use --help by itself.'
-      printf 'Usage: install.sh [--version vX.Y.Z | --source] [--dry-run]\nDefault: install the latest stable GitHub release. --source builds official main locally.\nThis adapter accepts numeric vX.Y.Z tags, including explicitly selected published numeric-tag prereleases.\nNo services are started.\n'
+      printf 'Usage: install.sh [--version vX.Y.Z | --source] [--dry-run]\nDefault: install the latest stable GitHub release. --source builds official main locally.\nThis adapter accepts numeric vX.Y.Z tags, including explicitly selected published numeric-tag prereleases.\nAn incomplete prerelease requires jq; only its verified available platform archive can be installed.\nNo services are started.\n'
       exit 0;;
     --version)
       [[ $# -ge 2 && -z $version && $source == 0 ]] || die 'Use one --version vX.Y.Z or --source.'
@@ -128,6 +128,7 @@ trap 'exit 143' TERM
 # host, metadata endpoint, shell interpolation, arbitrary asset, or fallback.
 resolve_tag() {
   local endpoint response effective code
+  explicit_release_tag=${version:-}
   if [[ -n $version ]]; then
     endpoint="$base/releases/tag/$version"
   else
@@ -162,13 +163,40 @@ fetch() {
   [[ $(wc -c < "$output" | tr -d ' ') -le $limit ]] || die 'Release download exceeds the approved size.'
 }
 
+# Only an explicitly selected, officially published prerelease can have an
+# incomplete matrix. The public API is authoritative for channel and the
+# selected asset's uploaded digest; an older stable tag is not a prerelease.
+verify_partial_prerelease() {
+  local metadata="$1.release.json" endpoint response
+  [[ -n ${explicit_release_tag:-} && $explicit_release_tag == "$tag" ]] || die 'SHA256SUMS is missing the required release payloads.'
+  command -v jq >/dev/null || die 'An incomplete prerelease requires jq to verify official GitHub metadata. Install jq or wait for the complete release.'
+  [[ $base =~ ^https://github\.com/soulsteads/[a-z0-9-]+$ ]] || die 'Unexpected official release repository.'
+  endpoint="https://api.github.com/repos/${base#https://github.com/}/releases/tags/$tag"
+  # Do not redirect, authenticate, or parse metadata using text patterns.
+  response=$(curl -q --fail --silent --show-error --proto '=https' \
+    --connect-timeout 15 --max-time 30 --max-filesize 1048576 \
+    --header 'Accept: application/vnd.github+json' --output "$metadata" \
+    --write-out '%{http_code}\t%{url_effective}' "$endpoint") \
+    || die 'Could not verify official prerelease metadata.'
+  [[ $response == 200$'\t'"$endpoint" && $(wc -c < "$metadata" | tr -d ' ') -le 1048576 ]] \
+    || die 'Unexpected official prerelease metadata response.'
+  jq -e -s --arg tag "$tag" --arg asset "$asset" --arg digest "sha256:$digest" '
+    length == 1 and (.[0] |
+      type == "object" and .tag_name == $tag and .draft == false and .prerelease == true
+      and (.assets | type == "array" and
+        ([.[] | select(.name == $asset)] | length == 1 and
+          .[0].state == "uploaded" and .[0].digest == $digest)))
+  ' "$metadata" >/dev/null 2>&1 || die 'Incomplete release is not a verified published prerelease with the selected asset.'
+}
+
 verify_checksum_manifest() {
   local manifest=$1 row name sum count=0 seen=$'\n'
   local pattern='^([a-f0-9]{64})  ([A-Za-z0-9_+.-]+)$'
   digest=
   # Product adapter supplies exact full payload names (never globs or guesses).
-  # Reject malformed lines, duplicates, unknown names, omitted payloads,
-  # incomplete final lines and a missing selected digest.
+  # Reject malformed lines, duplicates, unknown names, incomplete final
+  # lines and a missing selected digest. Only verified explicit prereleases
+  # may omit other payloads.
   while true; do
     row=
     if ! IFS= read -r row; then
@@ -183,7 +211,13 @@ verify_checksum_manifest() {
     count=$((count+1))
     if [[ $name == "$asset" ]]; then digest=$sum; fi
   done < "$manifest"
-  [[ $count == "$expected_count" && -n $digest ]] || die 'SHA256SUMS is missing the required release payloads.'
+  [[ -n $digest && $count -le $expected_count ]] || die 'SHA256SUMS is missing the required release payloads.'
+  if [[ -n ${required_manifest_name:-} ]]; then
+    [[ $seen == *$'\n'"$required_manifest_name"$'\n'* ]] || die 'SHA256SUMS is missing a required product metadata payload.'
+  fi
+  if [[ $count != "$expected_count" ]]; then
+    verify_partial_prerelease "$manifest"
+  fi
 }
 
 # SPDX-License-Identifier: Apache-2.0
