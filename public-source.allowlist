@@ -139,6 +139,7 @@ src/inspection.rs
 src/lib.rs
 src/lost_runs.rs
 src/m4_tests.rs
+src/local_setup.rs
 src/main.rs
 src/mcp.rs
 src/operations.rs
@@ -213,6 +214,7 @@ vendor/soulsteads-platform/config_sqlite.rs
 vendor/soulsteads-platform/config_store.rs
 vendor/soulsteads-platform/database.rs
 vendor/soulsteads-platform/local_decision.rs
+vendor/soulsteads-platform/local_registration.rs
 vendor/soulsteads-platform/owner_input.rs
 vendor/soulsteads-platform/platform_json_pairs.py
 vendor/soulsteads-platform/platform_release.py

@@ -33,6 +33,15 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     Init,
+    /// Start a new local Forge home and register the first browser owner.
+    Setup {
+        /// Local dashboard port.
+        #[arg(long)]
+        port: Option<u16>,
+        /// Enter a one-time code from a private terminal instead of opening the launcher.
+        #[arg(long)]
+        require_setup_code: bool,
+    },
     Skill,
     /// Read-only diagnosis of config, database, runners, plugins, definitions, lost runs and
     /// authority gaps. Uses the running service; with it stopped runs the offline subset.
@@ -391,6 +400,54 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             agent_forge::core::init(&home)?;
             println!("Forge home initialized; keep config.json private");
             Ok(())
+        }
+        Command::Setup {
+            port,
+            require_setup_code,
+        } => {
+            let local_only = ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"]
+                .iter()
+                .all(|key| std::env::var_os(key).is_none());
+            let require_setup_code = require_setup_code || !local_only;
+            if require_setup_code {
+                use std::io::IsTerminal;
+                anyhow::ensure!(
+                    std::io::stdin().is_terminal() && std::io::stdout().is_terminal(),
+                    "Manual owner setup requires a private interactive terminal."
+                );
+            }
+            anyhow::ensure!(
+                port.is_none_or(|port| port == 0 || port >= 1024),
+                "Choose a port of at least 1024."
+            );
+            let config = overrides
+                .database_url
+                .as_deref()
+                .map(str::to_owned)
+                .or_else(|| std::env::var("FORGE_DATABASE_URL").ok())
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "Set FORGE_DATABASE_URL to an empty dedicated local PostgreSQL database."
+                    )
+                })?;
+            agent_forge::server::prepare_fresh_home(&home, &config).await?;
+            let policy = agent_forge::core::load_policy(&home)?;
+            let overrides = Overrides {
+                host: Some(std::net::Ipv4Addr::LOCALHOST.into()),
+                port,
+                ..overrides
+            };
+            let settings = Settings::resolve(home, &policy, &overrides, env)?;
+            if require_setup_code {
+                agent_forge::server::serve_with_browser_owner(
+                    settings,
+                    policy,
+                    Some("operator".into()),
+                )
+                .await
+            } else {
+                agent_forge::server::serve_fresh_local(settings, policy).await
+            }
         }
         Command::Serve {
             host,

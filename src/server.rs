@@ -12,6 +12,10 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{net::SocketAddr, sync::Arc};
+#[path = "local_setup.rs"]
+mod local_setup;
+pub(crate) use local_setup::LocalRegistration;
+pub use local_setup::prepare_fresh_home;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
@@ -956,6 +960,7 @@ pub(crate) fn router(core: Arc<Core>) -> Router {
             get(browser_account_mode).post(browser_owner_enroll),
         )
         .route("/api/browser/account/login", post(browser_owner_login))
+        .merge(local_setup::routes())
         .route("/api/stream", post(stream))
         .route("/api/plugins/{id}/{*rest}", any(plugin_http))
         .route("/plugins/{id}/assets/{*path}", get(plugin_asset))
@@ -984,11 +989,32 @@ pub async fn serve_with_browser_owner(
     policy: crate::core::Policy,
     actor: Option<String>,
 ) -> Result<()> {
+    serve_mode(settings, policy, actor, false).await
+}
+
+pub async fn serve_fresh_local(settings: Settings, policy: crate::core::Policy) -> Result<()> {
+    serve_mode(settings, policy, None, true).await
+}
+
+async fn serve_mode(
+    settings: Settings,
+    policy: crate::core::Policy,
+    actor: Option<String>,
+    fresh_local: bool,
+) -> Result<()> {
     use std::io::IsTerminal;
     if actor.is_some() && (!std::io::stdin().is_terminal() || !std::io::stdout().is_terminal()) {
         anyhow::bail!("Browser owner enrollment requires an interactive foreground terminal");
     }
     let (host, port) = (settings.server.host, settings.server.port);
+    if fresh_local {
+        anyhow::ensure!(
+            host == std::net::Ipv4Addr::LOCALHOST
+                && settings.server.tls.is_none()
+                && !settings.server.mcp_http,
+            "Fresh browser setup requires a direct private Forge loopback listener."
+        );
+    }
     if !host.is_loopback() {
         return crate::settings::refuse(format!(
             "server host {host} is not a loopback address: Forge serves only 127.0.0.0/8 or ::1"
@@ -1117,6 +1143,18 @@ pub async fn serve_with_browser_owner(
         println!(
             "Open the Forge dashboard and create your account. Existing actor credentials are unchanged."
         );
+    }
+    if fresh_local {
+        let (registration, launcher) =
+            LocalRegistration::publish(&core, listener.local_addr()?.port())?;
+        if core.local_registration.set(registration).is_err() {
+            anyhow::bail!("Forge local registration was already initialized.");
+        }
+        eprintln!(
+            "Open the private Forge setup launcher at {}",
+            launcher.display()
+        );
+        local_setup::open_browser(&launcher);
     }
     let app = router(core.clone());
     let shutdown = async {

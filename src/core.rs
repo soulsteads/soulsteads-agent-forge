@@ -260,6 +260,10 @@ pub fn init(home: &Path) -> Result<()> {
         load_policy(home)?;
         return Ok(());
     }
+    init_new(home, None)
+}
+
+pub(crate) fn init_new(home: &Path, connect_timeout_seconds: Option<u64>) -> Result<()> {
     // Only the home and its config are created here. The state directory (and its
     // owner lock) belong to the layout the service resolves from config.json/env at
     // `serve`, so init never leaves a stray state/owner.lock at a location a config
@@ -271,7 +275,10 @@ pub fn init(home: &Path) -> Result<()> {
     let mut key = [0u8; 32];
     getrandom::getrandom(&mut key).map_err(|_| anyhow!("random source unavailable"))?;
     let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
-    let policy = json!({"home_id":hex(&id),"actors":{"operator":{"token":hex(&key),"capabilities":["read","register","execute","schedule","reconcile","plugins","approve","configure","transfer"],"types":["echo","fail","model","agent","workflow","harness","approval"]}},"models":{},"plugins":{},"runners":{}});
+    let mut policy = json!({"home_id":hex(&id),"actors":{"operator":{"token":hex(&key),"capabilities":["read","register","execute","schedule","reconcile","plugins","approve","configure","transfer"],"types":["echo","fail","model","agent","workflow","harness","approval"]}},"models":{},"plugins":{},"runners":{}});
+    if let Some(seconds) = connect_timeout_seconds {
+        policy["database"] = json!({"connect_timeout_seconds": seconds});
+    }
     safety::write_new(
         &settings::config_file(home),
         serde_json::to_string_pretty(&policy)?.as_bytes(),
@@ -293,6 +300,7 @@ pub struct Core {
     pub settings: OnceLock<Settings>,
     /// Serializes read-modify-write edits of `config.json`.
     pub(crate) browser_owner: crate::browser_owner::BrowserOwner,
+    pub(crate) local_registration: OnceLock<crate::server::LocalRegistration>,
     pub(crate) browser_sessions: crate::browser_sessions::BrowserSessions,
     pub(crate) storage_reviews: crate::config_reviews::Reviews<
         crate::browser_sessions::SessionKey,
@@ -328,6 +336,7 @@ impl Core {
             client: OnceLock::new(),
             settings: OnceLock::new(),
             browser_owner: Default::default(),
+            local_registration: OnceLock::new(),
             browser_sessions: Default::default(),
             storage_reviews: Default::default(),
             storage_worker: tokio::sync::Semaphore::new(1),

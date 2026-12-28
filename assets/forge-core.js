@@ -116,24 +116,36 @@ async function connectedBrowser(browserSession,initial) {
   }
 }
 let ownerMode='legacy', ownerBusy=false;
+const registrationMeta = document.querySelector('meta[name="soulsteads-local-registration"]');
+let registrationGrant = registrationMeta?.content || '';
+if (registrationMeta) {
+  registrationMeta.remove();
+  history.replaceState(null, '', '/');
+}
 function applyOwnerMode(mode, useOwner=true) {
   ownerMode=mode;
-  const available=mode==='account'||mode==='enrollment';
+  const local=mode==='local_enrollment';
+  const setup=local||mode==='enrollment';
+  const available=mode==='account'||setup;
   const show=available&&useOwner;
-  $('owner-connect').hidden=!show;
-  $('connect').hidden=show;
-  $('token-help').hidden=show;
-  $('token-details').hidden=show;
+  const awaitingLauncher=local&&!registrationGrant;
+  $('owner-connect').hidden=!show||awaitingLauncher;
+  $('connect').hidden=show||local;
+  $('token-help').hidden=show||local;
+  $('token-details').hidden=show||local;
   $('enrollment-help').hidden=!(show&&mode==='enrollment');
-  $('connection-title').textContent=show&&mode==='enrollment'?'Create the first owner account':'Sign in';
-  $('status').textContent=show?(mode==='enrollment'?'Enter the one-time enrollment code from your Forge terminal.':'Sign in with your username and password.'):'Use an actor token to access this Forge home.';
-  $('owner-toggle').hidden=!available;
+  $('connection-title').textContent=show&&setup?'Create the first owner account':'Sign in';
+  $('status').textContent=local
+    ? (awaitingLauncher?'Open the private Forge setup launcher to create your username and password.':'Choose a username and password for this Forge home.')
+    : show?(mode==='enrollment'?'Enter the one-time enrollment code from your Forge terminal.':'Sign in with your username and password.'):'Use an actor token to access this Forge home.';
+  $('owner-toggle').hidden=!available||local;
   $('owner-toggle').textContent=show?'Use actor token instead':mode==='enrollment'?'Use setup code instead':'Use browser account';
   $('owner-code-label').hidden=mode!=='enrollment';
   $('owner-code').required=mode==='enrollment';
-  $('owner-password').autocomplete=mode==='enrollment'?'new-password':'current-password';
-  $('owner-submit').textContent=mode==='enrollment'?'Create account':'Sign in';
-  $('owner-help').textContent=mode==='enrollment'?'Choose a password with at least 15 characters.':'Use your enrolled browser account.';
+  $('owner-password').autocomplete=setup?'new-password':'current-password';
+  $('owner-submit').textContent=setup?'Create account':'Sign in';
+  $('owner-help').textContent=setup?'Choose a password with at least 15 characters.':'Use your enrolled browser account.';
+  if (local && !awaitingLauncher) $('owner-username').focus();
 }
 async function checkOwnerMode() {
   try {
@@ -153,18 +165,23 @@ $('owner-connect').onsubmit=async event=>{
   if(token||ownerBusy||$('connect-submit').disabled)return;
   ownerBusy=true;
   const mode=ownerMode;
+  const local=mode==='local_enrollment';
   $('owner-submit').disabled=true;$('connect-submit').disabled=true;$('owner-toggle').disabled=true;
   const user=$('owner-username').value.trim(),password=$('owner-password').value;
   const body={username:user,password};
+  const headers={'Content-Type':'application/json'};
+  if(local)headers['X-Forge-Local-Registration']=registrationGrant;
   if(mode==='enrollment')body.code=$('owner-code').value;
   $('owner-password').value='';$('owner-code').value='';
   let browserSession;
   try {
-    const response=await fetch(mode==='enrollment'?'/api/browser/account':'/api/browser/account/login',{
-      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)
+    const endpoint=local?'/api/browser/account/local':mode==='enrollment'?'/api/browser/account':'/api/browser/account/login';
+    const response=await fetch(endpoint,{
+      method:'POST',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(15000)
     });
     if(!response.ok){const data=await response.json();throw Error(data.error||'Browser credentials not accepted');}
-    if(mode==='enrollment'){
+    if(local||mode==='enrollment'){
+      registrationGrant='';
       applyOwnerMode('account');
       $('status').textContent='Account created. Sign in with your new username and password.';
       $('owner-password').focus();

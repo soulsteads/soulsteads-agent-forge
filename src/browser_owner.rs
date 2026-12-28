@@ -64,6 +64,7 @@ struct Pending {
     code_verifier: hmac::Tag,
     expires: Instant,
     attempts_left: u8,
+    local: bool,
 }
 #[derive(Default)]
 pub(crate) struct BrowserOwner {
@@ -87,6 +88,20 @@ impl BrowserOwner {
         policy: &Policy,
         actor: &str,
     ) -> Result<String> {
+        self.issue_for(store, policy, actor, false)
+    }
+
+    pub(crate) fn issue_local(&self, store: &AdmissionStore, policy: &Policy) -> Result<String> {
+        self.issue_for(store, policy, "operator", true)
+    }
+
+    fn issue_for(
+        &self,
+        store: &AdmissionStore,
+        policy: &Policy,
+        actor: &str,
+        local: bool,
+    ) -> Result<String> {
         let actor_binding = binding(policy, actor)
             .ok_or_else(|| anyhow::anyhow!("Explicit configured actor required"))?;
         ensure!(
@@ -98,7 +113,8 @@ impl BrowserOwner {
             .lock()
             .map_err(|_| anyhow::anyhow!("Browser enrollment unavailable"))?;
         ensure!(pending.is_none(), "Browser enrollment already issued");
-        let raw = random::<16>()?;
+        let raw = random::<32>()?;
+        let raw = if local { &raw[..] } else { &raw[..16] };
         let code = raw
             .iter()
             .map(|byte| format!("{byte:02x}"))
@@ -110,6 +126,7 @@ impl BrowserOwner {
             code_verifier,
             expires: Instant::now() + TTL,
             attempts_left: 5,
+            local,
         });
         Ok(code)
     }
@@ -122,13 +139,13 @@ impl BrowserOwner {
             .lock()
             .map_err(|_| anyhow::anyhow!("Browser enrollment unavailable"))?;
         Ok(
-            if pending
+            match pending
                 .as_ref()
-                .is_some_and(|p| p.expires > Instant::now() && p.attempts_left > 0)
+                .filter(|p| p.expires > Instant::now() && p.attempts_left > 0)
             {
-                "enrollment"
-            } else {
-                "legacy"
+                Some(invitation) if invitation.local => "local_enrollment",
+                Some(_) => "enrollment",
+                None => "legacy",
             },
         )
     }
@@ -153,7 +170,33 @@ impl BrowserOwner {
         user: &str,
         password: &str,
     ) -> Result<bool> {
-        if !valid_username(user) || !valid_password(password) || code.len() != 32 {
+        self.enroll_for(store, policy, code, user, password, false)
+    }
+
+    pub(crate) fn enroll_local(
+        &self,
+        store: &AdmissionStore,
+        policy: &Policy,
+        ticket: &str,
+        user: &str,
+        password: &str,
+    ) -> Result<bool> {
+        self.enroll_for(store, policy, ticket, user, password, true)
+    }
+
+    fn enroll_for(
+        &self,
+        store: &AdmissionStore,
+        policy: &Policy,
+        code: &str,
+        user: &str,
+        password: &str,
+        local: bool,
+    ) -> Result<bool> {
+        if !valid_username(user)
+            || !valid_password(password)
+            || code.len() != if local { 64 } else { 32 }
+        {
             return Ok(false);
         }
         let mut pending = self
@@ -163,7 +206,10 @@ impl BrowserOwner {
         let Some(invitation) = pending.as_mut() else {
             return Ok(false);
         };
-        if invitation.expires <= Instant::now() || invitation.attempts_left == 0 {
+        if invitation.local != local
+            || invitation.expires <= Instant::now()
+            || invitation.attempts_left == 0
+        {
             return Ok(false);
         }
         invitation.attempts_left -= 1;

@@ -102,6 +102,23 @@ If the selected loopback address is already in use, choose another
 
 ## 3. Sign in and create your own workflow
 
+### Fresh local browser setup from current source
+
+To initialize a new Forge home and open the first-owner registration in one
+foreground command, set `FORGE_DATABASE_URL` to a dedicated empty PostgreSQL
+database on this computer. Use a literal loopback database address and keep
+the URL in the environment.
+
+```sh
+soulsteads-forge setup
+```
+
+Choose a username and password in the browser, then sign in. If setup cannot
+open a browser, open the printed `open-setup.html` file on the Forge host
+within 15 minutes. Use `setup --require-setup-code` to enter a code from a
+private terminal. To reopen an existing home, use `serve` with its current
+database. Existing shared environments use their established setup path.
+
 Open <http://127.0.0.1:8110/> in a browser on the machine running Forge. Look up
 `actors.operator.token` in the private file `$FORGE_HOME/config.json`, then
 paste that token into the dashboard's **Sign in** form. This is the Forge
