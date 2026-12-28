@@ -26,7 +26,8 @@ import urllib.request
 from pathlib import Path
 
 PLUGIN = r'''#!/usr/bin/env python3
-import json, os, sys, time
+import json, sys, time
+from pathlib import Path
 r = json.load(sys.stdin)
 op = r.get("operation")
 if op == "describe":
@@ -34,7 +35,7 @@ if op == "describe":
         "type": "object", "properties": {"mode": {"type": "string"}, "tag": {"type": "string"}}, "required": ["tag"],
         "additionalProperties": False}}))
 elif op == "execute":
-    with open(os.environ["UPGRADE_RECEIPTS"], "a") as f:
+    with Path(__file__).with_name("receipts.jsonl").open("a") as f:
         f.write(json.dumps({"tag": r["input"]["tag"], "run": r["context"]["run_id"]}) + "\n")
     if r["input"].get("mode") == "hold":
         time.sleep(60)
@@ -63,7 +64,7 @@ class Check:
         self.url = f'http://127.0.0.1:{a.port}'
         self.proc = None
         self.results = []
-        self.env = dict(os.environ, UPGRADE_RECEIPTS=str(self.receipts),
+        self.env = dict(os.environ,
                         FORGE_DATABASE_URL=f'postgresql://forge@127.0.0.1:{a.pg_port}/forge_upgrade')
 
     # -- infrastructure -------------------------------------------------------------
