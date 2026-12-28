@@ -178,16 +178,22 @@ class Ledger:
     def one(self, sql, params=()):
         return self.db.execute(sql, params).fetchone()
 
+    def admin_team(self, authority):
+        if not isinstance(authority, FixtureAuthority):
+            raise Refused("wrong team authority")
+        return authority.team
+
     def admin(self, authority, team):
-        if not isinstance(authority, FixtureAuthority) or authority.team != team:
+        if self.admin_team(authority) != team:
             raise Refused("wrong team authority")
 
     def create_team(self, authority, label):
+        team = self.admin_team(authority)
         with self.tx():
-            self.db.execute("INSERT INTO team VALUES (?,?)", (authority.team, label))
+            self.db.execute("INSERT INTO team VALUES (?,?)", (team, label))
 
     def grant(self, authority, actor, role, label):
-        team = authority.team
+        team = self.admin_team(authority)
         with self.tx():
             old = self.one(
                 """SELECT generation,active FROM grant_epoch WHERE team=? AND actor=? AND role=?
@@ -216,11 +222,12 @@ class Ledger:
 
     def revoke_actor(self, authority, actor):
         """Explicit fixture owner removes all currently live roles atomically."""
+        team = self.admin_team(authority)
         with self.tx():
-            scopes = [Scope(authority.team, actor, role, generation) for role, generation in
+            scopes = [Scope(team, actor, role, generation) for role, generation in
                       self.db.execute(
                           "SELECT role,generation FROM grant_epoch WHERE team=? AND actor=? AND active=1",
-                          (authority.team, actor))]
+                          (team, actor))]
             if not scopes:
                 raise Refused("actor has no live authority")
             for scope in scopes:
@@ -281,7 +288,7 @@ class Ledger:
     def revise(self, authority, schedule, label, work, expected_revision,
                executor, reviewer, recipient, decision):
         """Create or explicitly replace future schedule authority, not a runtime edit."""
-        team = authority.team
+        team = self.admin_team(authority)
         with self.tx():
             if any(p.team != team for p in (executor, reviewer, recipient)):
                 raise Refused("cross-team schedule binding")
@@ -532,6 +539,39 @@ class ScheduleContract(unittest.TestCase):
                     outcome=Outcome.CONFIRMED, receipt="receipt-1"):
         execute, _, _ = scopes or self.a
         return VerifiedObservation(execute.team, occurrence, attempt, outcome, receipt)
+
+    def test_ordinary_scope_cannot_administrate_fixture(self):
+        ordinary = self.a[0]
+        self.prepare()
+        operations = (
+            ("create team", lambda: self.l.create_team(ordinary, "ordinary")),
+            ("grant", lambda: self.l.grant(ordinary, "extra", "receive", "Operator")),
+            ("revise", lambda: self.l.revise(
+                ordinary, "daily", "Same schedule label", "work", 1,
+                *self.a, "ordinary-revision")),
+            ("revoke actor", lambda: self.l.revoke_actor(ordinary, self.a[2].actor)),
+            ("workflow permission", lambda: self.l.workflow_permission(
+                ordinary, "work", self.a[1])),
+            ("revoke", lambda: self.l.revoke(ordinary, self.a[1])),
+        )
+        for name, operation in operations:
+            with self.subTest(operation=name):
+                before = tuple(self.l.db.iterdump())
+                with self.assertRaises(Refused):
+                    operation()
+                self.assertEqual(tuple(self.l.db.iterdump()), before)
+
+    def test_fixture_authority_can_still_administrate(self):
+        separate = FixtureAuthority("gamma")
+        self.l.create_team(separate, "New team")
+        granted = self.l.grant(separate, "extra", "receive", "Operator")
+        self.assertTrue(self.l.live(granted))
+        self.l.revoke_actor(separate, granted.actor)
+        self.assertFalse(self.l.live(granted))
+        self.prepare()
+        self.l.revise(self.alpha, "daily", "Same schedule label", "work", 1,
+                      *self.a, "owner-revision")
+        self.assertEqual(self.l.receipt(self.a[2], "occ-1"), ("denied", None, None))
 
     def test_two_teams_same_labels_and_ids_have_separate_positive_controls(self):
         self.prepare(self.a)
