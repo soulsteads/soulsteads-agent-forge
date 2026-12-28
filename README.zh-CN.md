@@ -64,9 +64,14 @@ Forge 是一个开源、自托管的工作流自动化工具。只需定义一�
 无需克隆或构建 Forge，直接安装已发布的 CLI：
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/scripts/install-release.sh | bash) &&
-export PATH="$HOME/.soulsteads/bin:$PATH" &&
-soulsteads-forge --version
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash
+```
+
+请等安装程序显示 `Installed forge v0.4.0` 后再继续。验证已安装的可执行文件（预期版本为 `0.4.0`），并将其添加到当前终端的 PATH：
+
+```bash
+"$HOME/.soulsteads/bin/soulsteads-forge" --version
+export PATH="$HOME/.soulsteads/bin:$PATH"
 ```
 
 然后[初始化并启动自己的工作区](docs/install.md#2-set-up-your-home-and-start-forge)。

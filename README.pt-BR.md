@@ -64,9 +64,14 @@ e em um banco PostgreSQL dedicado. Seu painel escuta somente em localhost.
 Instale a CLI publicada sem clonar ou compilar Forge:
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/scripts/install-release.sh | bash) &&
-export PATH="$HOME/.soulsteads/bin:$PATH" &&
-soulsteads-forge --version
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash
+```
+
+Continue somente quando o instalador mostrar `Installed forge v0.4.0`. Verifique o executável instalado (versão esperada: `0.4.0`) e adicione-o ao PATH deste terminal:
+
+```bash
+"$HOME/.soulsteads/bin/soulsteads-forge" --version
+export PATH="$HOME/.soulsteads/bin:$PATH"
 ```
 
 Em seguida, [inicialize e inicie seu próprio espaço de trabalho](docs/install.md#2-set-up-your-home-and-start-forge).

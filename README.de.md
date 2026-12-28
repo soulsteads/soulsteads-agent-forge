@@ -64,9 +64,14 @@ und einer dedizierten PostgreSQL-Datenbank. Das Dashboard lauscht ausschließlic
 Installiere die veröffentlichte CLI, ohne Forge zu klonen oder zu kompilieren:
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/scripts/install-release.sh | bash) &&
-export PATH="$HOME/.soulsteads/bin:$PATH" &&
-soulsteads-forge --version
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash
+```
+
+Fahre erst fort, wenn das Installationsskript `Installed forge v0.4.0` meldet. Prüfe die installierte Binärdatei (erwartet: `0.4.0`) und füge sie in diesem Terminal zum PATH hinzu:
+
+```bash
+"$HOME/.soulsteads/bin/soulsteads-forge" --version
+export PATH="$HOME/.soulsteads/bin:$PATH"
 ```
 
 Anschließend [initialisiere und starte deinen eigenen Arbeitsbereich](docs/install.md#2-set-up-your-home-and-start-forge).

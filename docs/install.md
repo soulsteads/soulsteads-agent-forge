@@ -15,9 +15,14 @@ to start the dashboard.
 In Bash, install the published CLI without cloning the repository:
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/scripts/install-release.sh | bash) &&
-export PATH="$HOME/.soulsteads/bin:$PATH" &&
-soulsteads-forge --version
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash
+```
+
+Wait for the installer to report `Installed forge v0.4.0` before continuing. Verify the installed binary (expect `0.4.0`) and add it to this terminal’s PATH:
+
+```bash
+"$HOME/.soulsteads/bin/soulsteads-forge" --version
+export PATH="$HOME/.soulsteads/bin:$PATH"
 ```
 
 The shared installer verifies the downloaded release. It does not start a

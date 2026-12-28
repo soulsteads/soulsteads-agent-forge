@@ -64,9 +64,14 @@ dan basis data PostgreSQL khusus. Dasbornya hanya mendengarkan pada localhost.
 Pasang CLI yang sudah dipublikasikan tanpa mengkloning atau membangun Forge:
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/scripts/install-release.sh | bash) &&
-export PATH="$HOME/.soulsteads/bin:$PATH" &&
-soulsteads-forge --version
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash
+```
+
+Lanjutkan hanya setelah penginstal menampilkan `Installed forge v0.4.0`. Periksa biner yang terpasang (versi yang diharapkan `0.4.0`) dan tambahkan ke PATH terminal ini:
+
+```bash
+"$HOME/.soulsteads/bin/soulsteads-forge" --version
+export PATH="$HOME/.soulsteads/bin:$PATH"
 ```
 
 Kemudian [inisialisasi dan mulai ruang kerja Anda sendiri](docs/install.md#2-set-up-your-home-and-start-forge).

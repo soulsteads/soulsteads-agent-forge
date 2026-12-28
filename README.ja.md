@@ -64,9 +64,14 @@ Forge はオープンソースのセルフホスト型ワークフロー自動�
 Forge をクローンまたはビルドせず、公開済みの CLI をインストールします。
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/scripts/install-release.sh | bash) &&
-export PATH="$HOME/.soulsteads/bin:$PATH" &&
-soulsteads-forge --version
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash
+```
+
+インストーラーに `Installed forge v0.4.0` と表示されてから続行してください。インストールされた実行ファイルのバージョン（`0.4.0`）を確認し、このターミナルの PATH に追加します。
+
+```bash
+"$HOME/.soulsteads/bin/soulsteads-forge" --version
+export PATH="$HOME/.soulsteads/bin:$PATH"
 ```
 
 次に、[自分のワークスペースを初期化して起動](docs/install.md#2-set-up-your-home-and-start-forge)します。
