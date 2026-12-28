@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Fresh trusted checkout only; review the Platform revision and manifest pin together.
 set -euo pipefail
-PLATFORM_COMMIT=b5716aabd2b0a35a3668f3834d434c9fb81a23c8
-PLATFORM_MANIFEST_SHA=ffcda25f034d44b0f6fb48546b9eb86e970cfc6bc06fbec9be3b0f27f078c606
+PLATFORM_COMMIT=89cc9b9b4be956610146c7e3aaebe875b60cc197
+PLATFORM_MANIFEST_SHA=755f813eb6b72fbd86380c1e278c24811308925b4b2943afca55e96a40029fb5
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https
 [[ "$PLATFORM_COMMIT" =~ ^[0-9a-f]{40}$ ]]
@@ -43,6 +43,7 @@ python3 -B platform/tooling/component_bundle.py verify-consumer \
   --component rust-local-registration \
   --component rust-desktop-session \
   --component rust-product-app \
+  --component rust-user-layout \
   --component rust-user-service \
   --component rust-service-control \
   --component rust-systemd-literal \

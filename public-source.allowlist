@@ -171,6 +171,7 @@ src/work_input.rs
 src/workflow_credentials.rs
 src/workflows.rs
 tests/admission_effects.rs
+tests/app_dispatch.rs
 tests/dashboard-onboarding-schedule.test.cjs
 tests/dashboard-overview.test.cjs
 tests/dashboard-plugins.test.cjs
@@ -231,4 +232,5 @@ vendor/soulsteads-platform/service_launchd.rs
 vendor/soulsteads-platform/service_systemd.rs
 vendor/soulsteads-platform/strict_json.rs
 vendor/soulsteads-platform/systemd_literal.rs
+vendor/soulsteads-platform/user_layout.rs
 vendor/soulsteads-platform/user_service.rs

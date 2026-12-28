@@ -313,12 +313,16 @@ class ExportTests(unittest.TestCase):
             for name, (path, _) in sources.items():
                 self.assertEqual(tar.extractfile('forge-source/' + path).read(),
                                  f'// {name} fixture'.encode())
-        launchd = sources['rust-service-launchd'][0]
-        self.write(launchd, b'// modified service fixture')
-        self.git('add', launchd)
-        self.git('commit', '-qm', 'changed reviewed service fixture')
-        self.refused(self.check_source())
-        self.refused(self.export('refused-service-change'))
+        admitted = self.git('rev-parse', 'HEAD').decode().strip()
+        for name in ('rust-service-launchd', 'rust-user-layout'):
+            with self.subTest(component=name):
+                self.git('reset', '--hard', admitted)
+                path = sources[name][0]
+                self.write(path, b'// modified review fixture')
+                self.git('add', path)
+                self.git('commit', '-qm', 'changed reviewed fixture')
+                self.refused(self.check_source())
+                self.refused(self.export(f'refused-{name}-change'))
 
     def test_two_exact_selected_components_and_duplicate_diagnostics(self):
         with self.assertRaisesRegex(SystemExit, '^duplicate exclusion paths$'):

@@ -92,6 +92,8 @@ PLATFORM_SETUP_SOURCES = {
                                 'crates/platform-auth/src/local_registration.rs'),
     'rust-product-app': ('vendor/soulsteads-platform/product_app.rs',
                          'crates/platform-core/src/product_app.rs'),
+    'rust-user-layout': ('vendor/soulsteads-platform/user_layout.rs',
+                         'crates/platform-core/src/user_layout.rs'),
 }
 PLATFORM_SERVICE_SOURCES = {
     name: (f'vendor/soulsteads-platform/{filename}', f'crates/platform-service/src/{filename}')

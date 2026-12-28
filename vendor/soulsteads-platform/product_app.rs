@@ -5,6 +5,10 @@
 
 use std::{io, path::Path};
 
+#[cfg(target_os = "linux")]
+#[path = "user_layout.rs"]
+pub(crate) mod user_layout;
+
 const PRODUCTS: &[&str] = &[
     "messaging",
     "workboard",
@@ -80,25 +84,18 @@ mod linux {
     };
 
     pub(super) fn preference(product: &str) -> io::Result<Option<u16>> {
-        let config = env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .or_else(|| {
-                env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .filter(|path| path.is_absolute())
-                    .map(|home| home.join(".config"))
-            });
-        match config {
-            Some(root) => read_preference(&root, product),
+        let home = env::var_os("HOME").map(PathBuf::from);
+        match home {
+            Some(home) => read_preference(&home, product),
             None => Ok(None),
         }
     }
 
-    fn read_preference(root: &Path, product: &str) -> io::Result<Option<u16>> {
-        let path = root
-            .join("soulsteads/desktop")
-            .join(format!("{product}.port"));
+    fn read_preference(home: &Path, product: &str) -> io::Result<Option<u16>> {
+        let root = super::user_layout::config_root(home).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "Choose an absolute user home.")
+        })?;
+        let path = super::user_layout::product_dir(&root, product).join("desktop.port");
         let invalid = || {
             io::Error::new(
             io::ErrorKind::InvalidData,
@@ -149,7 +146,7 @@ mod linux {
                 io::Error::new(
                     io::ErrorKind::NotFound,
                     format!(
-                        "Install the Soulsteads {product} desktop app. Expected {name} beside the product executable or in ~/.local/bin."
+                        "Install the Soulsteads {product} desktop app. Expected {name} beside the product executable or in ~/.soulsteads/bin."
                     ),
                 )
             })?;
@@ -198,8 +195,8 @@ mod linux {
         uid: u32,
     ) -> Option<PathBuf> {
         let user_bin = home
-            .filter(|home| home.is_absolute())
-            .map(|home| home.join(".local/bin"));
+            .and_then(super::user_layout::config_root)
+            .map(|root| super::user_layout::bin_dir(&root));
         let find = |directory: &Path| trusted_executable(&directory.join(name), name, uid);
         sibling
             .and_then(find)
@@ -262,13 +259,16 @@ mod linux {
                     .unwrap()
                     .as_nanos()
             ));
-            let dir = scratch.join("soulsteads/desktop");
+            let dir = scratch.join(".soulsteads/router");
             fs::DirBuilder::new()
                 .mode(0o700)
                 .recursive(true)
                 .create(&dir)?;
             let result = (|| -> io::Result<()> {
-                let path = dir.join("router.port");
+                let path = dir.join("desktop.port");
+                let legacy = scratch.join(".config/soulsteads/desktop");
+                fs::create_dir_all(&legacy)?;
+                fs::write(legacy.join("router.port"), "4001")?;
                 assert_eq!(read_preference(&scratch, "router")?, None);
                 fs::write(&path, " 4199\n")?;
                 assert_eq!(read_preference(&scratch, "router")?, Some(4199));
@@ -286,8 +286,8 @@ mod linux {
                     assert!(read_preference(&scratch, "router").is_err());
                 }
                 fs::remove_file(&path)?;
-                fs::write(dir.join("workboard.port"), "7878")?;
-                symlink("workboard.port", &path)?;
+                fs::write(dir.join("other.port"), "7878")?;
+                symlink("other.port", &path)?;
                 assert!(read_preference(&scratch, "router").is_err());
                 Ok(())
             })();
@@ -310,10 +310,19 @@ mod linux {
             private.mode(0o700).create(&scratch)?;
             let result = (|| -> io::Result<()> {
                 let sibling = scratch.join("sibling");
-                let user = scratch.join(".local/bin");
+                let user = scratch.join(".soulsteads/bin");
                 private.create(&sibling)?;
                 private.recursive(true).create(&user)?;
                 let uid = effective_uid()?;
+                let legacy = scratch.join(".local/bin");
+                private.create(&legacy)?;
+                let old = legacy.join(name);
+                fs::write(&old, b"legacy placeholder")?;
+                fs::set_permissions(&old, fs::Permissions::from_mode(0o755))?;
+                assert_eq!(
+                    find_executable(Some(&sibling), Some(&scratch), name, uid),
+                    None
+                );
                 let local = user.join(name);
                 fs::write(&local, b"local placeholder")?;
                 fs::set_permissions(&local, fs::Permissions::from_mode(0o755))?;
