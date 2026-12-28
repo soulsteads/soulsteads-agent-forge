@@ -897,8 +897,19 @@ async fn static_asset(Path(name): Path<String>) -> Response {
 /// carries its own policy (plugin assets) keeps it.
 pub(crate) const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 async fn security_headers<B>(mut response: axum::http::Response<B>) -> axum::http::Response<B> {
-    use axum::http::header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, X_CONTENT_TYPE_OPTIONS};
+    use axum::http::header::{
+        CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS,
+    };
     let headers = response.headers_mut();
+    if headers
+        .get(CONTENT_TYPE)
+        .is_some_and(|value| value.as_bytes().starts_with(b"text/html"))
+    {
+        headers.insert(
+            "x-soulsteads-product",
+            axum::http::HeaderValue::from_static("forge"),
+        );
+    }
     headers
         .entry(CONTENT_SECURITY_POLICY)
         .or_insert(axum::http::HeaderValue::from_static(CSP));
