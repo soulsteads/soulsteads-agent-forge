@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[rustfmt::skip]
 #[path = "../vendor/soulsteads-platform/user_service.rs"]
 #[allow(dead_code)]
 mod user_service;

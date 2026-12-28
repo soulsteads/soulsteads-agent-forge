@@ -85,6 +85,22 @@ PLATFORM_STORAGE_SOURCES = {
 }
 PLATFORM_DATABASE = ('vendor/soulsteads-platform/database.rs',
                      'crates/platform-config-store/src/database.rs')
+PLATFORM_SETUP_SOURCES = {
+    'rust-local-registration': ('vendor/soulsteads-platform/local_registration.rs',
+                                'crates/platform-auth/src/local_registration.rs'),
+    'rust-product-app': ('vendor/soulsteads-platform/product_app.rs',
+                         'crates/platform-core/src/product_app.rs'),
+}
+PLATFORM_SERVICE_SOURCES = {
+    name: (f'vendor/soulsteads-platform/{filename}', f'crates/platform-service/src/{filename}')
+    for name, filename in (
+        ('rust-user-service', 'user_service.rs'),
+        ('rust-service-control', 'control.rs'),
+        ('rust-service-launchd', 'service_launchd.rs'),
+        ('rust-service-systemd', 'service_systemd.rs'),
+        ('rust-systemd-literal', 'systemd_literal.rs'),
+    )
+}
 PLATFORM_MANIFEST = 'vendor/soulsteads-platform/components.json'
 PLATFORM_PIN = 'vendor/soulsteads-platform.sha256'
 PLATFORM_LICENSE = 'vendor/soulsteads-platform.LICENSE'
@@ -131,6 +147,11 @@ def platform_gitlink(entries, allowed, read_blob=None):
         if not PLATFORM_STORAGE_SOURCES.keys() <= selected.keys():
             raise SystemExit('incomplete Platform source selection')
         selected['rust-database'] = PLATFORM_DATABASE
+    for name, source in PLATFORM_SETUP_SOURCES.items():
+        if source[0] in entries:
+            selected[name] = source
+    if any(path in entries for path, _ in PLATFORM_SERVICE_SOURCES.values()):
+        selected.update(PLATFORM_SERVICE_SOURCES)
     component_paths = tuple(path for path, _ in selected.values())
     # Old immutable one-component revisions used the retained vendor legal
     # copies; the reviewed combined revision consolidates them at root.

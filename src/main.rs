@@ -773,5 +773,6 @@ mod tests {
         );
     }
 }
+#[rustfmt::skip]
 #[path = "../vendor/soulsteads-platform/product_app.rs"]
 mod product_app;

@@ -17,6 +17,7 @@ use std::{
     sync::Arc,
 };
 
+#[rustfmt::skip]
 #[path = "../vendor/soulsteads-platform/local_registration.rs"]
 mod registration;
 

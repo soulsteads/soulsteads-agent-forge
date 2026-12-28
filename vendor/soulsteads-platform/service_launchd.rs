@@ -219,16 +219,15 @@ impl Job<'_> {
             launch(&["bootstrap", &self.domain, source])?;
         }
         for _ in 0..20 {
-            if let Some(now) = self.loaded()? {
-                if now.state == State::Running
+            if self.loaded()?.is_some_and(|now| {
+                now.state == State::Running
                     && previous.is_none_or(|p| {
                         p.state != State::Running
                             || (p.pid != now.pid
                                 && p.runs.zip(now.runs).is_some_and(|(a, b)| b > a))
                     })
-                {
-                    return Ok(());
-                }
+            }) {
+                return Ok(());
             }
             thread::sleep(Duration::from_millis(100));
         }

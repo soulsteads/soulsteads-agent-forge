@@ -91,9 +91,9 @@
       "source": "crates/platform-service/src/control.rs"
     },
     "rust-service-launchd": {
-      "bytes": 12586,
+      "bytes": 12562,
       "file": "service_launchd.rs",
-      "sha256": "7c6954b5dccacafaec2214e4df49945e0b6f65191f9322a5824c08aa159159e9",
+      "sha256": "d86a6e9e7e9d5d59bc438ed6b00d8b40b371f3901a19fcc0deefba153ddb6ec8",
       "source": "crates/platform-service/src/service_launchd.rs"
     },
     "rust-service-systemd": {
@@ -135,5 +135,5 @@
   },
   "repository": "https://github.com/soulsteads/soulsteads-platform",
   "schema_version": 1,
-  "source_commit": "a2ba9d065a43a89f96a24dd9d442fcad4c8d7a71"
+  "source_commit": "036620e2d5f4a76c0acf0cfe7292d133fb213e23"
 }
