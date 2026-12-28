@@ -143,25 +143,20 @@ fn native_harness_result(layout: &Layout, relative: &Path) -> bool {
 }
 
 #[cfg(test)]
-type TestHook = Box<dyn FnOnce() + Send>;
+type TestHook = Box<dyn FnOnce()>;
 #[cfg(test)]
-static COPY_TREE_AFTER_METADATA_HOOK: std::sync::OnceLock<std::sync::Mutex<Option<TestHook>>> =
-    std::sync::OnceLock::new();
+thread_local! {
+    // Tree copies are synchronous. Parallel tests must not consume each other's hook.
+    static COPY_TREE_AFTER_METADATA_HOOK: std::cell::Cell<Option<TestHook>> =
+        const { std::cell::Cell::new(None) };
+}
 #[cfg(test)]
-fn set_copy_tree_after_metadata_hook(hook: Option<Box<dyn FnOnce() + Send>>) {
-    *COPY_TREE_AFTER_METADATA_HOOK
-        .get_or_init(|| std::sync::Mutex::new(None))
-        .lock()
-        .unwrap() = hook;
+fn set_copy_tree_after_metadata_hook(hook: Option<TestHook>) {
+    COPY_TREE_AFTER_METADATA_HOOK.set(hook);
 }
 #[cfg(test)]
 fn after_copy_tree_metadata() {
-    if let Some(hook) = COPY_TREE_AFTER_METADATA_HOOK
-        .get_or_init(|| std::sync::Mutex::new(None))
-        .lock()
-        .unwrap()
-        .take()
-    {
+    if let Some(hook) = COPY_TREE_AFTER_METADATA_HOOK.take() {
         hook();
     }
 }
@@ -1118,6 +1113,17 @@ mod tests {
         new_dir(&other).unwrap();
         assert!(copy_tree(&root, &other, &root, &test_layout(&root)).is_err());
     }
+    #[test]
+    fn metadata_hook_runs_only_on_the_thread_that_installed_it() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        set_copy_tree_after_metadata_hook(Some(Box::new(move || {
+            sender.send(std::thread::current().id()).unwrap();
+        })));
+        std::thread::spawn(after_copy_tree_metadata).join().unwrap();
+        after_copy_tree_metadata();
+        assert_eq!(receiver.try_recv().unwrap(), std::thread::current().id());
+    }
+
     #[test]
     fn copy_tree_refuses_directory_replaced_with_symlink_after_metadata() {
         let temp = tempfile::tempdir().unwrap();
