@@ -55,9 +55,13 @@ jobs:
         run: |
           qa_home=$(mktemp -d "$RUNNER_TEMP/agent-forge-release-install.XXXXXXXX")
           trap 'rm -rf -- "$qa_home"' EXIT
-          cat install.sh | env -u SOULSTEADS_BIN_DIR HOME="$qa_home" TMPDIR="$qa_home" XDG_CONFIG_HOME="$qa_home/.config" XDG_DATA_HOME="$qa_home/.local/share" bash
+          cat install.sh | env -u SOULSTEADS_BIN_DIR HOME="$qa_home" TMPDIR="$qa_home" XDG_CONFIG_HOME="$qa_home/.config" XDG_DATA_HOME="$qa_home/.local/share" bash -s -- --version v0.4.0
           test -x "$qa_home/.soulsteads/bin/soulsteads-forge"
-          "$qa_home/.soulsteads/bin/soulsteads-forge" --version | grep -F '0.4.0'
+          test "$("$qa_home/.soulsteads/bin/soulsteads-forge" --version)" = "soulsteads-forge 0.4.0"
+          latest_home=$(mktemp -d "$qa_home/latest.XXXXXXXX")
+          cat install.sh | env -u SOULSTEADS_BIN_DIR HOME="$latest_home" TMPDIR="$latest_home" XDG_CONFIG_HOME="$latest_home/.config" XDG_DATA_HOME="$latest_home/.local/share" bash
+          test -x "$latest_home/.soulsteads/bin/soulsteads-forge"
+          "$latest_home/.soulsteads/bin/soulsteads-forge" --version
       - name: Offline publication safety
         env:
           FORGE_SOURCE_SCOPE: public

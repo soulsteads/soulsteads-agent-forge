@@ -67,7 +67,7 @@ Forge 是一个开源、自托管的工作流自动化工具。只需定义一�
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash
 ```
 
-请等安装程序显示 `Installed forge v0.4.0` 后再继续。验证已安装的可执行文件（预期版本为 `0.4.0`），并将其添加到当前终端的 PATH：
+请等安装程序显示 `Installed forge` 和所选稳定发行版标签后再继续。确认已安装的可执行文件报告该版本，并将其添加到当前终端的 PATH：
 
 ```bash
 "$HOME/.soulsteads/bin/soulsteads-forge" --version

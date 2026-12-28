@@ -67,7 +67,7 @@ Pasang CLI yang sudah dipublikasikan tanpa mengkloning atau membangun Forge:
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash
 ```
 
-Lanjutkan hanya setelah penginstal menampilkan `Installed forge v0.4.0`. Periksa biner yang terpasang (versi yang diharapkan `0.4.0`) dan tambahkan ke PATH terminal ini:
+Lanjutkan hanya setelah penginstal menampilkan `Installed forge` dan tag rilis stabil yang dipilih. Pastikan biner yang terpasang melaporkan versi tersebut, lalu tambahkan ke PATH terminal ini:
 
 ```bash
 "$HOME/.soulsteads/bin/soulsteads-forge" --version

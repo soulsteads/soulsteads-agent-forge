@@ -67,7 +67,7 @@ Forge — это система автоматизации рабочих про
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash
 ```
 
-Продолжайте только после сообщения установщика `Installed forge v0.4.0`. Проверьте установленный исполняемый файл (ожидается версия `0.4.0`) и добавьте его в PATH этого терминала:
+Продолжайте только после сообщения установщика `Installed forge` и тега выбранного стабильного релиза. Убедитесь, что установленный исполняемый файл сообщает эту версию, и добавьте его в PATH этого терминала:
 
 ```bash
 "$HOME/.soulsteads/bin/soulsteads-forge" --version

@@ -2,7 +2,7 @@
 
 [Back to the project overview](../README.md)
 
-**Goal:** start a persistent Forge home with one private database and an authenticated dashboard. The published installer pins v0.4.0; current-source features are identified separately below. Choose [Linux user service](#install-a-user-service-on-linux) or [foreground startup](#start-without-systemd) after initializing the home.
+**Goal:** start a persistent Forge home with one private database and an authenticated dashboard. The installer defaults to the latest stable GitHub release; the walkthrough describes v0.4.0. Current-source features are identified separately below. Choose [Linux user service](#install-a-user-service-on-linux) or [foreground startup](#start-without-systemd) after initializing the home.
 
 
 Use this path for your own workflows. Forge needs a dedicated PostgreSQL
@@ -18,15 +18,19 @@ In Bash, install the published CLI without cloning the repository:
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash
 ```
 
-Wait for the installer to report `Installed forge v0.4.0` before continuing. Verify the installed binary (expect `0.4.0`) and add it to this terminal’s PATH:
+Wait for the installer to report `Installed forge` and the selected stable release tag before continuing. Verify the installed binary reports that release’s version, then add it to this terminal’s PATH:
 
 ```bash
 "$HOME/.soulsteads/bin/soulsteads-forge" --version
 export PATH="$HOME/.soulsteads/bin:$PATH"
 ```
 
-The shared installer verifies the downloaded release. It does not start a
-service. If your platform is unsupported, use a [native release package](first-workflow.md#release-packages)
+The installer verifies the downloaded release. It does not start a
+service. To select the release in this guide or build official main locally,
+use the same entry point with `| bash -s -- --version v0.4.0` or
+`| bash -s -- --source` instead of `| bash`. Source builds require Git,
+Python 3 for source verification, the supported Rust toolchain and
+normal native build prerequisites; they do not provision PostgreSQL. If your platform is unsupported, use a [native release package](first-workflow.md#release-packages)
 or the [Homebrew guide](https://github.com/soulsteads/soulsteads/blob/main/docs/HOMEBREW.md).
 
 ## 2. Set up your home and start Forge

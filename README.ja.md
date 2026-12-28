@@ -67,7 +67,7 @@ Forge をクローンまたはビルドせず、公開済みの CLI をインス
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash
 ```
 
-インストーラーに `Installed forge v0.4.0` と表示されてから続行してください。インストールされた実行ファイルのバージョン（`0.4.0`）を確認し、このターミナルの PATH に追加します。
+インストーラーに `Installed forge` と選択された安定版リリースタグが表示されてから続行してください。インストールされた実行ファイルがそのバージョンを報告することを確認し、このターミナルの PATH に追加します。
 
 ```bash
 "$HOME/.soulsteads/bin/soulsteads-forge" --version
