@@ -1034,6 +1034,9 @@ async function runDetail(id) {
   if (!onDetail()) return;
   const read = ++runDetailRead, generation = routeGeneration;
   const isCurrent = () => generation === routeGeneration && read === runDetailRead && onDetail();
+  const poll = (delay) => {
+    pollTimer = setTimeout(() => { if (isCurrent() && F.connected()) runDetail(id); }, delay);
+  };
   const previousHead = $("run-head");
   const samePanel = previousHead?.dataset.runId === id;
   if (!samePanel) {
@@ -1048,7 +1051,12 @@ async function runDetail(id) {
     if (isCurrent()) {
       if (!samePanel) body.replaceChildren();
       const message = samePanel ? "Could not refresh this run. Showing its last observed state." : "Could not open this run.";
-      alertBox($("runs-alert"), message + " " + error.message);
+      const retry = samePanel && ACTIVE.includes(previousHead.dataset.runStatus) &&
+        error.status !== 401 && error.status !== 403;
+      const notice = message + " " + error.message + (retry ? " Forge will retry automatically." : "");
+      const alert = $("runs-alert");
+      if (alert.textContent !== notice) alertBox(alert, notice);
+      if (retry) poll(3000);
     }
     return;
   }
@@ -1087,7 +1095,7 @@ async function runDetail(id) {
   const workflowInputsNotice = !(wf || run.type === "workflow") ? ""
     : run.definition_matches_run !== true ? "Historical authored inputs are unavailable. Forge could not verify the workflow definition used by this run."
     : run.definition?.summary === true ? "The authored inputs exceed this view’s preview limit." : "";
-  const header = h("div", { class: "card run-head", id: "run-head", "data-run-id": id, "data-run-visit": visit },
+  const header = h("div", { class: "card run-head", id: "run-head", "data-run-id": id, "data-run-visit": visit, "data-run-status": run.status },
     h("h2", {}, "Run ", h("code", { text: shortId })),
     h("div", { class: "run-meta" }, chip(run.status), h("a", { href: (run.type === "workflow" ? "#/workflows/" : "#/runs?work=") + encodeURIComponent(run.work_id), text: run.work_id }),
       h("span", { text: `${run.type} · created ${when(run.created)}` })),
@@ -1175,9 +1183,7 @@ async function runDetail(id) {
       window.scrollBy(0, focused.getBoundingClientRect().top - focusedTop);
     }
   }
-  if (ACTIVE.includes(run.status) && isCurrent()) {
-    pollTimer = setTimeout(() => { if (isCurrent()) runDetail(id); }, 1500);
-  }
+  if (ACTIVE.includes(run.status) && isCurrent()) poll(1500);
 }
 // A located failure names its step; an unlocatable one says so and points at
 // the raw native checkpoints and audit instead of guessing a step.

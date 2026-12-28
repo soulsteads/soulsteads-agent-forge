@@ -809,6 +809,20 @@ def main():
                     time.sleep(.25)
                 else:
                     raise AssertionError('approval did not reach the durable list')
+                monitors = []
+                for width in (390, 1280):
+                    monitor = browser.new_page(viewport={'width': width, 'height': 850})
+                    monitors.append(monitor)
+                    monitor.goto(url + '/#/runs/' + gate_run)
+                    connect(monitor)
+                    expect(monitor.locator('#run-head')).to_contain_text('PENDING')
+                    expect(monitor.locator('#run-cancel')).to_be_enabled()
+                    monitor.locator('#run-identity summary').press('Enter')
+                    expect(monitor.locator('#run-identity code')).to_have_text(gate_run)
+                    monitor.context.set_offline(True)
+                    expect(monitor.locator('#runs-alert')).to_contain_text('Forge will retry automatically.')
+                    expect(monitor.locator('#run-head')).to_contain_text('PENDING')
+                    expect(monitor.locator('#run-identity summary')).to_be_focused()
                 page.get_by_role('link', name='Approvals', exact=True).click()
                 approval = page.get_by_role('row').filter(has_text='Review the fixture output')
                 expect(approval).to_contain_text('PENDING')
@@ -822,6 +836,16 @@ def main():
                 decided, = cli('approvals', 'list', '--state', 'approved')['approvals']
                 assert decided['note'] == note and decided['run_id'] == gate_run
                 assert wait(gate_run)['status'] == 'SUCCESS'
+                for monitor in monitors:
+                    expect(monitor.locator('#run-head')).to_contain_text('PENDING')
+                    monitor.context.set_offline(False)
+                    expect(monitor.locator('#run-head')).to_contain_text('SUCCESS', timeout=10000)
+                    expect(monitor.locator('#run-cancel')).to_have_count(0)
+                    expect(monitor.locator('#runs-alert')).to_be_empty()
+                    expect(monitor.get_by_role('region', name='Final output', exact=True)).to_contain_text('Reviewed')
+                    expect(monitor.locator('#run-identity summary')).to_be_focused()
+                    expect(monitor.locator('#run-identity code')).to_be_visible()
+                    monitor.context.close()
 
                 page.get_by_role('link', name='Settings', exact=True).click()
                 setting = page.locator('tr[data-key="dbos.work_concurrency"]')
