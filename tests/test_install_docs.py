@@ -47,19 +47,26 @@ class InstallDocsTests(unittest.TestCase):
             timeout=10,
         )
 
-    def test_bootstrap_checks_version_only_after_success(self):
+    def test_install_is_one_plain_pipeline_and_verification_is_separate(self):
         version_call = self.home / "version-called"
         fixture_command(self.bin / "soulsteads-forge", 'test "$1" = --version || exit 64\n: > "$HOME/version-called"')
-        for doc in ("README.md", "docs/install.md"):
+        for doc in ("README.md", "docs/install.md", *sorted(p.name for p in ROOT.glob("README.*.md"))):
             with self.subTest(doc=doc):
-                (block,) = [b for b in bash_blocks(doc) if "/main/scripts/install-release.sh" in b]
+                blocks = bash_blocks(doc)
+                (install,) = [b for b in blocks if "/main/install.sh" in b]
+                self.assertEqual(install.strip(), "curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash")
+                (verify,) = [b for b in blocks if '"$HOME/.soulsteads/bin/soulsteads-forge" --version' in b]
+                self.assertIn("Installed forge v0.4.0", (ROOT / doc).read_text())
+                # A bare shell pipeline cannot propagate an empty curl failure.
+                # Never chain verification or subsequent setup to that status.
                 fixture_command(self.bin / "curl", "exit 22")
-                result = self.bash(block)
-                self.assertEqual(result.returncode, 22, result.stderr)
+                self.bash(install)
                 self.assertFalse(version_call.exists())
                 fixture_command(self.bin / "curl", "printf '%s\\n' 'exit 0'")
-                result = self.bash(block)
+                result = self.bash(install)
                 self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(version_call.exists())
+                self.assertEqual(self.bash(verify).returncode, 0)
                 self.assertTrue(version_call.exists())
                 version_call.unlink()
 

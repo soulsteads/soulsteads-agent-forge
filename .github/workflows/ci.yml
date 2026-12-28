@@ -55,7 +55,7 @@ jobs:
         run: |
           qa_home=$(mktemp -d "$RUNNER_TEMP/agent-forge-release-install.XXXXXXXX")
           trap 'rm -rf -- "$qa_home"' EXIT
-          cat scripts/install-release.sh | env -u SOULSTEADS_BIN_DIR HOME="$qa_home" TMPDIR="$qa_home" XDG_CONFIG_HOME="$qa_home/.config" XDG_DATA_HOME="$qa_home/.local/share" bash
+          cat install.sh | env -u SOULSTEADS_BIN_DIR HOME="$qa_home" TMPDIR="$qa_home" XDG_CONFIG_HOME="$qa_home/.config" XDG_DATA_HOME="$qa_home/.local/share" bash
           test -x "$qa_home/.soulsteads/bin/soulsteads-forge"
           "$qa_home/.soulsteads/bin/soulsteads-forge" --version | grep -F '0.4.0'
       - name: Offline publication safety

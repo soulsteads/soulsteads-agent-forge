@@ -64,9 +64,14 @@ et une base PostgreSQL dédiée. Son tableau de bord écoute uniquement sur loca
 Installez la CLI publiée sans cloner ni compiler Forge :
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/scripts/install-release.sh | bash) &&
-export PATH="$HOME/.soulsteads/bin:$PATH" &&
-soulsteads-forge --version
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash
+```
+
+Attendez que le programme d’installation affiche `Installed forge v0.4.0` avant de continuer. Vérifiez le binaire installé (version attendue : `0.4.0`) et ajoutez-le au PATH de ce terminal :
+
+```bash
+"$HOME/.soulsteads/bin/soulsteads-forge" --version
+export PATH="$HOME/.soulsteads/bin:$PATH"
 ```
 
 Puis [initialisez et démarrez votre propre espace de travail](docs/install.md#2-set-up-your-home-and-start-forge).

@@ -8,7 +8,7 @@ import unittest
 from urllib.parse import quote
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / "install.sh"
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "run-demo.sh"
 PSQL = """#!/usr/bin/env python3
 import json
 import os

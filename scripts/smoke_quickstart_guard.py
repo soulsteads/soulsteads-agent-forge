@@ -60,7 +60,7 @@ def main():
     client = which("psql")
     assert client is not None, "the installed smoke requires the PostgreSQL client"
     binary = str(Path(os.environ["FORGE_BINARY"]).resolve(strict=True))
-    script = Path(__file__).resolve().parents[1] / "install.sh"
+    script = Path(__file__).resolve().parents[1] / "scripts" / "run-demo.sh"
     owner = {
         key: value for key, value in os.environ.items()
         if not key.startswith(("PG", "FORGE_"))

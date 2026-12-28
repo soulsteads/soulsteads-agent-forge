@@ -64,9 +64,14 @@ Forge — это система автоматизации рабочих про
 Установите опубликованную CLI без клонирования и сборки Forge:
 
 ```bash
-(set -o pipefail; curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/scripts/install-release.sh | bash) &&
-export PATH="$HOME/.soulsteads/bin:$PATH" &&
-soulsteads-forge --version
+curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash
+```
+
+Продолжайте только после сообщения установщика `Installed forge v0.4.0`. Проверьте установленный исполняемый файл (ожидается версия `0.4.0`) и добавьте его в PATH этого терминала:
+
+```bash
+"$HOME/.soulsteads/bin/soulsteads-forge" --version
+export PATH="$HOME/.soulsteads/bin:$PATH"
 ```
 
 Затем [инициализируйте и запустите собственную рабочую область](docs/install.md#2-set-up-your-home-and-start-forge).
