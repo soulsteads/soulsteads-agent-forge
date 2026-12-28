@@ -48,6 +48,12 @@
       "sha256": "d56bee0dcdafda7488ba37aa8b12ce47ea02ed6f7fb48053da261fcde896f492",
       "source": "crates/platform-config-store/src/database.rs"
     },
+    "rust-desktop-session": {
+      "bytes": 10555,
+      "file": "desktop_session.rs",
+      "sha256": "5abd9a3283af29f7153d3df74e44942eeea263c5956eec730d3f97102b9afc72",
+      "source": "crates/platform-web-security/src/desktop_session.rs"
+    },
     "rust-local-decision": {
       "bytes": 7603,
       "file": "local_decision.rs",
@@ -135,5 +141,5 @@
   },
   "repository": "https://github.com/soulsteads/soulsteads-platform",
   "schema_version": 1,
-  "source_commit": "036620e2d5f4a76c0acf0cfe7292d133fb213e23"
+  "source_commit": "b5716aabd2b0a35a3668f3834d434c9fb81a23c8"
 }

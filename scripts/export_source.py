@@ -86,6 +86,8 @@ PLATFORM_STORAGE_SOURCES = {
 PLATFORM_DATABASE = ('vendor/soulsteads-platform/database.rs',
                      'crates/platform-config-store/src/database.rs')
 PLATFORM_SETUP_SOURCES = {
+    'rust-desktop-session': ('vendor/soulsteads-platform/desktop_session.rs',
+                             'crates/platform-web-security/src/desktop_session.rs'),
     'rust-local-registration': ('vendor/soulsteads-platform/local_registration.rs',
                                 'crates/platform-auth/src/local_registration.rs'),
     'rust-product-app': ('vendor/soulsteads-platform/product_app.rs',

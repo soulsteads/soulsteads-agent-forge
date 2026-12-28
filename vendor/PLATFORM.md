@@ -6,6 +6,7 @@ independent Git revision, component list, and manifest SHA-256. Forge keeps
 the selected generated files in this directory for reproducible builds and
 standalone source archives.
 
+- `rust-desktop-session` pairs a revocable UI session cookie with the current native window. The product controls sign-in, expiry, and permissions.
 - `rust-owner-input` supplies the username and password rules for local browser accounts. Enrollment, storage, and sign-in stay in this product.
 - `python-release` supplies the release build helper; its source bytes are unchanged.
 - `python-json-pairs` supplies duplicate JSON field rejection only. Forge retains its exact public-source classification, manifest and pin validation, and exception types/messages.
