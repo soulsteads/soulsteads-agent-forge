@@ -587,11 +587,26 @@ def main():
                 page.locator('#wf-search').clear()
                 page.locator('#wf-state').select_option('')
                 page.screenshot(path=str(state / 'workflow-library.png'), full_page=True)
-                page.get_by_role('link', name=work_id, exact=True).click()
+                expect(page.get_by_role('columnheader', name='Created (local time)', exact=True)).to_be_visible()
+                expect(page.get_by_role('columnheader', name='Actions', exact=True)).to_be_visible()
+                runs_before_review = {run['run_id'] for run in cli('runs', 'search', '--work', work_id, '--json')['runs']}
+                page.get_by_role('link', name=f'Run {work_id}', exact=True).click()
+                expect(page.locator('#wf-run-title')).to_be_focused()
+                expect(page.locator('#wf-run')).to_be_enabled()
+                expect(page.locator('#wf-recent')).not_to_contain_text('Loading recent runs')
+                assert {run['run_id'] for run in cli('runs', 'search', '--work', work_id, '--json')['runs']} == runs_before_review
+                page.get_by_role('link', name='← Workflow library', exact=True).click()
+                page.get_by_role('link', name=f'Open {work_id}', exact=True).click()
                 expect(page.locator('#wf-schedules')).to_contain_text('operator.studio-annual')
                 page.locator('#wf-toggle').click()
                 expect(page.locator('#wf-run')).to_be_disabled()
                 assert cli('workflows', 'show', work_id, '--json')['enabled'] is False
+                page.get_by_role('link', name='← Workflow library', exact=True).click()
+                workflow_row = page.locator(f'tr[data-workflow="{work_id}"]')
+                expect(workflow_row.get_by_text('Run (disabled)', exact=True)).to_be_visible()
+                expect(workflow_row.get_by_role('link', name=f'Run {work_id}', exact=True)).to_have_count(0)
+                workflow_row.get_by_role('link', name=f'Open {work_id}', exact=True).click()
+                expect(page.locator('#wf-run')).to_be_disabled()
                 page.locator('#wf-toggle').click()
                 expect(page.locator('#wf-run')).to_be_enabled()
                 assert cli('workflows', 'show', work_id, '--json')['enabled'] is True

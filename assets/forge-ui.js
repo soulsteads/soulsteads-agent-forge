@@ -401,7 +401,7 @@ async function workflowList() {
   const count = h("p", { class: "hint wf-count", role: "status" });
   const empty = h("p", { id: "wf-empty", class: "empty" });
   const table = scrollTable("Workflow library", h("table", { id: "wf-table" }, h("thead", {},
-    h("tr", {}, ["Workflow", "State", "Schedules", "Created", "Activity"].map((label) => h("th", { scope: "col", text: label })))), rows));
+    h("tr", {}, ["Workflow", "State", "Schedules", "Created (local time)", "Actions"].map((label) => h("th", { scope: "col", text: label })))), rows));
   const search = h("input", { id: "wf-search", type: "search", placeholder: "Search by workflow ID…", oninput: render });
   const state = h("select", { id: "wf-state", onchange: render },
     h("option", { value: "", text: "All states" }), h("option", { value: "enabled", text: "Enabled" }), h("option", { value: "disabled", text: "Disabled" }));
@@ -417,7 +417,11 @@ async function workflowList() {
       h("td", {}, chip(w.enabled ? "Enabled" : "Disabled")),
       h("td", { text: String(scheduleCounts.get(w.id) || 0) }),
       h("td", { text: when(w.created) }),
-      h("td", {}, h("a", { href: "#/runs?work=" + encodeURIComponent(w.id), "aria-label": "View runs for " + w.id, text: "View runs →" })))));
+      h("td", {},
+        h("a", { href: "#/workflows/" + encodeURIComponent(w.id), "aria-label": "Open " + w.id, text: "Open" }), " · ",
+        w.enabled ? h("a", { href: "#/workflows/" + encodeURIComponent(w.id) + "?mode=run", "aria-label": "Run " + w.id, text: "Run…" })
+          : h("span", { class: "hint", text: "Run (disabled)" }), " · ",
+        h("a", { href: "#/runs?work=" + encodeURIComponent(w.id), "aria-label": "View runs for " + w.id, text: "View runs →" })))));
   }
   const metric = (label, value) => h("div", { class: "wf-metric" }, h("dt", { text: label }), h("dd", { text: String(value) }));
   render();
@@ -797,6 +801,7 @@ async function workflowDetail(id, afterToggle = false) {
     } });
   if (pendingToggle) pendingToggle.button = toggle;
   const workflow = d.type === "workflow";
+  const runTitle = h("h3", { id: "wf-run-title", tabindex: "-1", text: "Run on demand" });
   const runHistory = "#/runs?work=" + encodeURIComponent(id);
   body.replaceChildren(
     workflowHeading(workflow ? "Automations / Workflow" : "Automations / Saved work", w.id,
@@ -813,7 +818,7 @@ async function workflowDetail(id, afterToggle = false) {
       h("p", {}, "Output: ", h("code", { text: Object.hasOwn(d.input, "output") ? JSON.stringify(d.input.output) : "last step's output" })),
       h("details", {}, h("summary", { text: "Complete definition JSON" }), pre(d))) : null,
     h("section", { class: "card wf-run-card", "aria-labelledby": "wf-run-title" },
-      h("h3", { id: "wf-run-title", text: "Run on demand" }),
+      runTitle,
       h("label", { class: "wide" }, "Parameters JSON (overrides defaults shallowly)", paramsInput),
       h("details", {}, h("summary", { text: "Request identity" }),
         h("label", {}, "Request key (reuse after a lost response; a new key is a new run)", keyInput),
@@ -830,6 +835,9 @@ async function workflowDetail(id, afterToggle = false) {
     h("section", { class: "card", "aria-labelledby": "wf-recent-title" },
       h("div", { class: "wf-section-head" }, h("h3", { id: "wf-recent-title", text: "Recent runs" }),
         h("a", { href: runHistory, text: "View run history →" })), runsBox));
+  // A library Run link opens review, not execution. Focus the heading rather
+  // than an input so opening it on a phone does not summon the keyboard.
+  if (workflow && w.enabled && isCurrent() && parseHash().query?.get("mode") === "run") runTitle.focus();
   async function hydrate(box, label, load) {
     try { box.replaceChildren(await load()); }
     catch (e) { alertBox(box, `${label} unavailable: ${e.message || e}`); }
