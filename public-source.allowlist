@@ -204,6 +204,7 @@ tests/test_publication_checks.py
 tests/test_quickstart_db_guard.py
 tests/test_release_assets.py
 tests/test_team_schedule_receipt_contract.py
+tests/test_upgrade_qualification.py
 tests/test_workflow_examples.py
 tests/vela-live-browser.cjs
 tests/vela-live.py

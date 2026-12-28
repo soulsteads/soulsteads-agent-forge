@@ -15,7 +15,7 @@ SPEC.loader.exec_module(MODULE)
 
 class UpgradeFixtureTests(unittest.TestCase):
     def test_plugin_records_receipt_without_inheriting_service_environment(self):
-        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as directory:
+        with tempfile.TemporaryDirectory() as directory:
             state = Path(directory).resolve()
             plugin = state / 'plugin.py'
             plugin.write_text(MODULE.PLUGIN)
