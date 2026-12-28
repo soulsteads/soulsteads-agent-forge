@@ -242,6 +242,8 @@ def main():
                 page.wait_for_function(
                     "() => document.querySelector('#status').textContent.startsWith('Current as of')"
                 )
+                page.get_by_role("link", name="Operations", exact=True).click()
+                page.locator("#register").wait_for(state="visible")
                 page.locator("#register [name=work_id]").fill("browser")
                 page.locator("#register textarea").fill('{"text":"BROWSER_OK"}')
                 page.get_by_role("button", name="Register work", exact=True).click()
