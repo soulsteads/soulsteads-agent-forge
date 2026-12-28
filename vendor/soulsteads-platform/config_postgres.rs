@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use crate::{
-    config_store::{valid_scope, Error, Record, MAX_DOCUMENT},
+    database::{Database, Driver, Error, Operation, Record, MAX_DOCUMENT},
     product_settings::Product,
 };
 use rustls::{pki_types::ServerName, ClientConfig, RootCertStore};
@@ -32,13 +32,15 @@ pub struct PostgresProfile {
 }
 
 pub(crate) fn valid_destination(host: &str, port: u16, database: &str) -> bool {
+    valid_host(host) && port != 0 && identifier(database)
+}
+
+pub(crate) fn valid_host(host: &str) -> bool {
     (1..=253).contains(&host.len())
         && host
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b".:-".contains(&b))
         && ServerName::try_from(host).is_ok()
-        && port != 0
-        && identifier(database)
 }
 
 impl PostgresProfile {
@@ -79,7 +81,7 @@ impl PostgresProfile {
     }
 }
 
-fn identifier(value: &str) -> bool {
+pub(crate) fn identifier(value: &str) -> bool {
     let mut bytes = value.bytes();
     value.len() <= 63
         && bytes.next().is_some_and(|b| b.is_ascii_lowercase())
@@ -127,6 +129,11 @@ impl Namespace {
         };
         (half(0), half(4))
     }
+}
+
+/// Exact role used by the client. Surfaces must show this role at enrollment.
+pub fn role(product: Product) -> String {
+    Namespace::new(product).role
 }
 
 struct Connection {
@@ -379,10 +386,6 @@ async fn initialize(tx: &Transaction<'_>, ns: &Namespace) -> Result<(), Error> {
     Ok(())
 }
 
-fn valid_document(document: &str) -> bool {
-    document.len() <= MAX_DOCUMENT && crate::strict_json::parse_object(document.as_bytes()).is_ok()
-}
-
 async fn record(
     tx: &Transaction<'_>,
     ns: &Namespace,
@@ -395,7 +398,7 @@ async fn record(
     row.map(|row| {
         let revision: i64 = field(&row, 0)?;
         let document = field::<Option<String>>(&row, 1)?.ok_or(Error::Incompatible)?;
-        if revision <= 0 || !valid_document(&document) {
+        if revision <= 0 || crate::strict_json::parse_object(document.as_bytes()).is_err() {
             return Err(Error::Incompatible);
         }
         Ok(Record { revision, document })
@@ -403,14 +406,52 @@ async fn record(
     .transpose()
 }
 
+/// Bind one verified connection profile and product to the common API.
+/// Each operation verifies the server and namespace before accessing data.
+pub fn database(profile: &PostgresProfile, product: Product) -> Database<'_> {
+    Database::new(Postgres { profile, product })
+}
+
+struct Postgres<'a> {
+    profile: &'a PostgresProfile,
+    product: Product,
+}
+
+impl Driver for Postgres<'_> {
+    fn read<'a>(&'a self, scope: &'a str) -> Operation<'a, Option<Record>> {
+        Box::pin(read_record(self.profile, self.product, scope))
+    }
+    fn compare_and_set<'a>(
+        &'a self,
+        scope: &'a str,
+        expected: Option<i64>,
+        document: &'a str,
+    ) -> Operation<'a, Record> {
+        Box::pin(write_record(
+            self.profile,
+            self.product,
+            scope,
+            expected,
+            document,
+        ))
+    }
+}
+
+// Compatibility for existing Platform users. New call sites select a
+// database once and use its backend-independent methods.
 pub async fn read(
     profile: &PostgresProfile,
     product: Product,
     scope: &str,
 ) -> Result<Option<Record>, Error> {
-    if !valid_scope(scope) {
-        return Err(Error::Invalid);
-    }
+    database(profile, product).read(scope).await
+}
+
+async fn read_record(
+    profile: &PostgresProfile,
+    product: Product,
+    scope: &str,
+) -> Result<Option<Record>, Error> {
     let ns = Namespace::new(product);
     let mut connection = connect(profile, &ns).await?;
     timeout(OPERATION_TIMEOUT, async {
@@ -441,12 +482,18 @@ pub async fn write(
     expected: Option<i64>,
     document: &str,
 ) -> Result<Record, Error> {
-    if !valid_scope(scope)
-        || !valid_document(document)
-        || expected.is_some_and(|n| n <= 0 || n == i64::MAX)
-    {
-        return Err(Error::Invalid);
-    }
+    database(profile, product)
+        .compare_and_set(scope, expected, document)
+        .await
+}
+
+async fn write_record(
+    profile: &PostgresProfile,
+    product: Product,
+    scope: &str,
+    expected: Option<i64>,
+    document: &str,
+) -> Result<Record, Error> {
     let ns = Namespace::new(product);
     let mut connection = connect(profile, &ns).await?;
     let revision = expected.map_or(1, |revision| revision + 1);

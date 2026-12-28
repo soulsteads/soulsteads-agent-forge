@@ -1,7 +1,7 @@
 # Pinned Soulsteads Platform source
 
 The fixed `platform/` Git submodule is the reviewed source of truth:
-[Soulsteads Platform at eed91af](https://github.com/soulsteads/soulsteads-platform/tree/eed91af28859ef4f4873ebd7f1f0cb5dc594682b).
+[Soulsteads Platform at 46b6f52](https://github.com/soulsteads/soulsteads-platform/tree/46b6f52cf56e80fc1bd312604eeb3c8795de116d).
 Only the selected generated source snapshots are retained for reproducible
 builds and standalone source archives.
 
@@ -9,13 +9,13 @@ builds and standalone source archives.
 - `python-release` supplies the release build helper; its source bytes are unchanged.
 - `python-json-pairs` supplies duplicate JSON field rejection only. Forge retains its exact public-source classification, manifest and pin validation, and exception types/messages.
 
-The config store, SQLite and PostgreSQL drivers, CLI, and settings storage web
+The common database API, SQLite and PostgreSQL drivers, CLI, and settings web
 component implement reviewed copies of Forge's portable capacity fields.
 The shared review container holds short-lived browser intents. Forge supplies
 session authorization, the field allowlist, and native config validation and
 publication. The JSON field helper preserves the rest of the operator's file.
 
-The bundle manifest SHA-256 is `a7ff128ee0f63156b28a702d96612af53979c01f31cc36e3106b0bf92479a45b`.
+The bundle manifest SHA-256 is `c645c619f70f1f48f3a8a53eec9ba2a8c23b514d4c017d301e0b614d29fc5894`.
 The root LICENSE covers the same Apache-2.0 terms and the root NOTICE
 retains the exact Platform attribution. Each is distributed once.
 The selected Platform sources are compiled or served locally.
@@ -32,7 +32,7 @@ bash scripts/verify-platform.sh
 ```
 
 For an already initialized clean checkout, or when refreshing the reviewed
-pin, follow the [canonical component distribution guide](https://github.com/soulsteads/soulsteads-platform/blob/eed91af28859ef4f4873ebd7f1f0cb5dc594682b/docs/component-distribution.md).
+pin, follow the [canonical component distribution guide](https://github.com/soulsteads/soulsteads-platform/blob/46b6f52cf56e80fc1bd312604eeb3c8795de116d/docs/component-distribution.md).
 Update the exact Gitlink, selected bundle, independent manifest pin, and
 companion checksums together. Keep product-specific native packaging,
 provenance, digest and publication gates in place.

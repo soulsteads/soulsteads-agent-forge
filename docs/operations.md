@@ -203,15 +203,19 @@ limits before the Forge home's first startup. Once the home has a workflow
 layout, reviews that would change its queue limits are refused. Reviews can
 still change the two database connection settings. Actors, credentials,
 service bindings, workflow definitions, execution history, and DBOS identity
-stay with their original installation. Use [a reviewed native queue update](#review-a-native-queue-capacity-change) for an established home. Forge continues to require its own workflow PostgreSQL
-database.
+stay with their original installation. Use [a reviewed native queue
+update](#review-a-native-queue-capacity-change) for an established home. Forge
+continues to require its own workflow PostgreSQL database.
 
-For SQLite, run the first two commands and repeat the second with the displayed
-review value. Use `--home PATH` to select a different initialized home.
+In a terminal, review and confirm the SQLite copy interactively. Use
+`--home PATH` to select a different initialized home. For scripts, use
+`--preview` or `--json` to get a receipt and repeat the command with
+`--confirm REVIEW` to apply it.
 
 ```sh
 soulsteads-forge storage status
 soulsteads-forge storage sqlite
+soulsteads-forge storage sqlite --preview
 soulsteads-forge storage sqlite --confirm REVIEW
 ```
 
@@ -223,11 +227,15 @@ Revoke public database privileges and public access to the default public
 schema, and give this role no role memberships, database creation privileges,
 or access to other schemas. Use the hostname or IP covered by the certificate.
 The dashboard accepts the connection details and an optional private CA PEM.
-The CLI can read a mode-0600 JSON file containing `host`, `port`, `database`,
+Run `soulsteads-forge storage postgres` in a terminal for guided entry and
+review. The review shows the verified host, database, role, and proposed changes.
+Type `yes` to confirm or press Enter to cancel. The CLI can also read a mode-0600 JSON file
+containing `host`, `port`, `database`,
 `password`, and optional `ca_pem` (PEM text).
 
 ```sh
-soulsteads-forge storage postgres --profile /private/settings.json --scope team
+soulsteads-forge storage postgres
+soulsteads-forge storage postgres --profile /private/settings.json --scope team --preview
 soulsteads-forge storage postgres --profile /private/settings.json --scope team --confirm REVIEW
 ```
 

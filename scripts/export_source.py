@@ -83,6 +83,8 @@ PLATFORM_STORAGE_SOURCES = {
     'ui-config-storage-css': ('vendor/soulsteads-platform/config-storage.css',
                               'ui/config-storage.css'),
 }
+PLATFORM_DATABASE = ('vendor/soulsteads-platform/database.rs',
+                     'crates/platform-config-store/src/database.rs')
 PLATFORM_MANIFEST = 'vendor/soulsteads-platform/components.json'
 PLATFORM_PIN = 'vendor/soulsteads-platform.sha256'
 PLATFORM_LICENSE = 'vendor/soulsteads-platform.LICENSE'
@@ -125,6 +127,10 @@ def platform_gitlink(entries, allowed, read_blob=None):
         if not PLATFORM_CHOICE_SOURCES.keys() <= selected.keys():
             raise SystemExit('incomplete Platform source selection')
         selected.update(PLATFORM_STORAGE_SOURCES)
+    if PLATFORM_DATABASE[0] in entries:
+        if not PLATFORM_STORAGE_SOURCES.keys() <= selected.keys():
+            raise SystemExit('incomplete Platform source selection')
+        selected['rust-database'] = PLATFORM_DATABASE
     component_paths = tuple(path for path, _ in selected.values())
     # Old immutable one-component revisions used the retained vendor legal
     # copies; the reviewed combined revision consolidates them at root.

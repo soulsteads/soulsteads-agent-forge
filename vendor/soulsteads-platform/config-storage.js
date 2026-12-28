@@ -24,6 +24,8 @@
   };
   const note = text => element('p', {className:'ss-st-note'}, text);
   const text = (tag, value) => element(tag, {}, String(value));
+  const address = ({host,port,database}) =>
+    (host.includes(':') ? '[' + host + ']' : host) + ':' + port + ' · ' + database;
   function button(label, click, primary = false) {
     const btn = element('button', {type:'button',className:primary ? 'ss-st-primary' : ''}, label);
     btn.addEventListener('click', click);
@@ -79,7 +81,7 @@
       } catch (err) {
         if (!current()) return;
         body.inert = false;
-        if (applying) {
+        if (applying || err?.reloadStorage) {
           clearSecrets();
           body.replaceChildren(button('Reload settings',refresh));
         } else if (!status) {
@@ -115,7 +117,7 @@
       const saved = next.revision > 0;
       badge.textContent = shared ? 'Shared PostgreSQL' : saved ? 'Local SQLite' : 'Local settings';
       const details = shared
-        ? `${next.host}:${next.port} · ${next.database} · ${next.scope}`
+        ? `${address(next)} · ${next.scope}`
         : saved ? 'SQLite on this installation' : 'Keep your settings here or share them across machines.';
       const meta = element('div',{className:'ss-st-summary'},text('strong',details),
         note(`${next.fields} portable ${next.fields === 1 ? 'setting' : 'settings'}` + (shared ? ` · Last synced version ${next.shared_revision}` : '')));
@@ -129,8 +131,8 @@
       }
       if (next.local_changed) meta.append(text('strong','Local changes are ready to review.'));
       const controls = element('div',{className:'ss-st-actions'});
-      if (saved) controls.append(button('Review sync',() => preview({action:'sync'}),true));
-      if (!shared) controls.append(button('Connect PostgreSQL',() => connection(),!saved));
+      if (saved) controls.append(button('Review sync',() => preview({action:'sync'}),shared || next.local_changed));
+      if (!shared) controls.append(button('Connect PostgreSQL',() => connection(),!next.local_changed));
       if (!saved) controls.append(button('Save in SQLite',() => preview({action:'local'})));
       if (shared) controls.append(button('Switch to SQLite',() => preview({action:'local'})));
       body.replaceChildren(meta,controls);
@@ -167,7 +169,7 @@
       const fields = element('div',{className:'ss-st-fields'});
       const field = (label, input, wide = false) => element('label',{className:wide ? 'ss-st-wide' : ''},text('span',label),input);
       host.value = status.host ?? '';
-      database.value = status.database ?? '';
+      database.value = status.database ?? 'soulsteads';
       scope.value = status.scope ?? 'default';
       fields.append(field('Database host',host),field('Port',port),field('Database name',database),field('Shared scope',scope),
         field('Database password',password,true));
@@ -196,7 +198,7 @@
         }
       });
       body.replaceChildren(text('h4','Connect to PostgreSQL'),
-        note('The connection is verified over TLS. Existing scopes are reviewed before you join.'),
+        note('Use the same database and scope on each machine. We check TLS and show what will change before you confirm.'),
         element('div',{className:'ss-st-role'},text('span','Database role'),text('code',role)),
         fields,more,help,element('div',{className:'ss-st-actions'},
           button('Review connection',submit,true),button('Cancel',cancelReview)));
@@ -217,17 +219,38 @@
           if (result?.ticket && hooks.cancel) await hooks.cancel(result.ticket);
           return;
         }
-        return () => review(result,{host,port,database});
+        const plan = result?.plan;
+        const destination = plan?.destination;
+        // The binding may have changed in another tab. Never describe the
+        // pending operation using a server, scope or revision from that tab.
+        const shared = plan?.backend === 'postgresql';
+        const local = intent.action === 'local';
+        const matching = plan && Number.isSafeInteger(plan.revision)
+          && plan.revision === status.revision
+          && plan.backend === (local ? 'sqlite' : intent.profile ? 'postgresql' : status.backend)
+          && plan.scope === (local ? 'default' : intent.scope ?? status.scope)
+          && (!shared || (destination?.host === host && destination.port === port
+            && destination.database === database && destination.role === role));
+        if (!matching) {
+          if (result?.ticket && hooks.cancel) {
+            try { await hooks.cancel(result.ticket); } catch {}
+          }
+          throw Object.assign(new Error('Stale storage review'), {
+            reloadStorage:true,
+            publicMessage:'Settings storage changed. Reload settings and check the destination before continuing.',
+          });
+        }
+        return () => review(result);
       });
     }
-    function review({plan,ticket:handle},destination) {
+    function review({plan,ticket:handle}) {
       if (!handle || !Object.hasOwn(actions, plan?.action) || !Array.isArray(plan.changes)
           || !Array.isArray(plan.stored_changes)) throw new Error('Invalid review.');
       clearSecrets();
       ticket = handle;
       const heading = text('h4', actions[plan.action]);
       const summary = plan.backend === 'postgresql'
-        ? `PostgreSQL · ${destination.host}:${destination.port} · ${destination.database} · ${plan.scope} · ${plan.shared_revision ? 'Version ' + plan.shared_revision : 'New scope'}`
+        ? `PostgreSQL · ${address(plan.destination)} · ${plan.scope} · ${plan.shared_revision ? 'Version ' + plan.shared_revision : 'New scope'}`
         : 'SQLite · This installation only';
       body.replaceChildren(heading,note(summary));
       if (plan.action === 'reset') {
@@ -238,7 +261,8 @@
       }
       const list = (name, changes) => {
         if (!changes.length) return;
-        const rows = element('dl',{className:'ss-st-changes'});
+        const count = changes.length + (changes.length === 1 ? ' setting' : ' settings');
+        const rows = element('dl',{className:'ss-st-changes', 'aria-label':name + ', ' + count});
         const labels = hooks.labels ?? {};
         for (const item of changes) {
           const label = Object.hasOwn(labels,item.field) ? labels[item.field] : item.field;
@@ -246,7 +270,15 @@
           rows.append(text('dt',label), text('dd',typeof value === 'boolean' ? value ? 'On' : 'Off'
             : Array.isArray(value) ? value.join(', ') || 'Empty' : String(value)));
         }
-        body.append(text('strong',name),rows);
+        const header = element('div',{className:'ss-st-count'},text('strong',name),text('span',count));
+        body.append(header, rows);
+        if (rows.scrollHeight > rows.clientHeight) {
+          rows.tabIndex = 0;
+          const hint = note('Scroll to review all changes.');
+          hint.id = key + '-scroll-' + body.childElementCount;
+          rows.setAttribute('aria-describedby',hint.id);
+          body.append(hint);
+        }
       };
       list('Changes on this installation',plan.changes);
       list('Changes to the stored copy',plan.stored_changes);

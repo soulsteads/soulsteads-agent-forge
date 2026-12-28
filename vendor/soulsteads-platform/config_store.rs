@@ -1,63 +1,9 @@
 //! Bounded, versioned product settings. Never serialize deployment grants,
 //! executable paths, credentials or infrastructure from a product document.
 #![forbid(unsafe_code)]
-use std::fmt;
-
-pub const MAX_DOCUMENT: usize = 256 * 1024;
-
-#[derive(Clone, PartialEq, Eq)]
-pub struct Record {
-    pub revision: i64,
-    pub document: String,
-}
-
-impl fmt::Debug for Record {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Record")
-            .field("revision", &self.revision)
-            .finish_non_exhaustive()
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Error {
-    Invalid,
-    Unsafe,
-    Incompatible,
-    Unavailable,
-    Conflict,
-    Unconfirmed,
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Invalid => "Check the settings and connection details.",
-            Self::Unsafe => "Check storage ownership, access grants and server identity.",
-            Self::Incompatible => {
-                "This store or its saved settings are incompatible with this installation."
-            }
-            Self::Unavailable => {
-                "Settings storage is unavailable. Check the connection and try again."
-            }
-            Self::Conflict => "Settings changed since the review. Refresh and review them again.",
-            Self::Unconfirmed => {
-                "The save could not be confirmed. Reload both copies before retrying."
-            }
-        })
-    }
-}
-
-impl std::error::Error for Error {}
-
-/// The same scope may be used by multiple machines in one deployment.
-pub fn valid_scope(scope: &str) -> bool {
-    (1..=64).contains(&scope.len())
-        && scope.as_bytes()[0].is_ascii_alphanumeric()
-        && scope
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-}
+pub use crate::database::{valid_scope, Error, MAX_DOCUMENT};
+// Existing source consumers can keep importing config_store::Record.
+pub type Record = crate::database::Record;
 
 #[cfg(unix)]
 pub use settings::*;
@@ -122,12 +68,25 @@ mod settings {
         pub fields: usize,
     }
 
+    /// A non-secret destination from the actual admitted driver profile.
+    /// Never use cached view state to describe a different connection.
+    #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+    #[serde(deny_unknown_fields)]
+    pub struct Destination {
+        pub host: String,
+        pub port: u16,
+        pub database: String,
+        pub role: String,
+    }
+
     /// 'changes' must go through the product's existing preview, admission
     /// and persistence boundary. 'stored_changes' only describes a DB write.
     #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
     #[serde(deny_unknown_fields)]
     pub struct Plan {
         pub backend: Backend,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub destination: Option<Destination>,
         pub scope: String,
         pub action: String,
         pub revision: i64,
@@ -135,6 +94,24 @@ mod settings {
         pub changes: Vec<Change>,
         pub stored_changes: Vec<Change>,
         pub confirmation: String,
+    }
+
+    impl Plan {
+        /// Only expose the reviewed destination and the public field list.
+        /// The server keeps the confirmation and private connection details.
+        /// Add the session-bound, one-use ticket separately.
+        pub fn browser_review(&self) -> serde_json::Value {
+            serde_json::json!({
+                "backend": self.backend,
+                "destination": self.destination,
+                "scope": self.scope,
+                "action": self.action,
+                "revision": self.revision,
+                "shared_revision": self.shared_revision,
+                "changes": self.changes,
+                "stored_changes": self.stored_changes,
+            })
+        }
     }
 
     #[derive(Clone)]
@@ -284,8 +261,8 @@ mod settings {
             })
         }
 
-        fn binding(&self) -> Result<(i64, Option<Binding>), Error> {
-            let Some(record) = self.local.read(&self.instance)? else {
+        async fn binding(&self) -> Result<(i64, Option<Binding>), Error> {
+            let Some(record) = self.local.database().read(&self.instance).await? else {
                 return Ok((0, None));
             };
             let binding: Binding = decode(record.document.as_bytes())?;
@@ -309,7 +286,7 @@ mod settings {
         /// Does not contact PostgreSQL, even while offline.
         pub async fn status(&self, snapshot: &Snapshot) -> Result<Status, Error> {
             let current = values(snapshot)?;
-            let (revision, binding) = self.binding()?;
+            let (revision, binding) = self.binding().await?;
             let shared = binding.as_ref().and_then(|b| b.shared.as_ref());
             Ok(Status {
                 product: self.product,
@@ -354,7 +331,7 @@ mod settings {
 
         async fn prepare(&self, snapshot: &Snapshot, intent: &Intent) -> Result<Prepared, Error> {
             let current = values(snapshot)?;
-            let (revision, previous) = self.binding()?;
+            let (revision, previous) = self.binding().await?;
             let reset = reset_required(snapshot, previous.as_ref())?;
             if reset && !matches!(intent, Intent::Local {}) {
                 return Err(Error::Incompatible);
@@ -377,7 +354,10 @@ mod settings {
             };
             let mut shared_revision = None;
             let stored = if let Some(profile) = &profile {
-                match postgres::read(profile, self.product, &scope).await? {
+                match postgres::database(profile, self.product)
+                    .read(&scope)
+                    .await?
+                {
                     Some(record) => {
                         let doc: Document = decode(record.document.as_bytes())?;
                         if doc.product != self.product
@@ -433,6 +413,12 @@ mod settings {
             }
             let stored_changes = diff(stored.as_ref(), &target);
             let mut plan = Plan {
+                destination: profile.as_ref().map(|connection| Destination {
+                    host: connection.host.clone(),
+                    port: connection.port,
+                    database: connection.database.clone(),
+                    role: postgres::role(self.product),
+                }),
                 backend: if profile.is_some() {
                     Backend::Postgresql
                 } else {
@@ -481,7 +467,7 @@ mod settings {
             intent: &Intent,
             confirmation: &str,
         ) -> Result<Plan, Error> {
-            let _guard = self.local.lock()?;
+            let local = self.local.locked_database()?;
             let Prepared {
                 plan,
                 target,
@@ -545,15 +531,10 @@ mod settings {
                         .save_profile(new_id.ok_or(Error::Invalid)?, encode(profile)?.as_bytes())?;
                 }
                 let result = if write_remote {
-                    postgres::write(
-                        profile,
-                        self.product,
-                        &plan.scope,
-                        plan.shared_revision,
-                        &document,
-                    )
-                    .await
-                    .map(|_| ())
+                    postgres::database(profile, self.product)
+                        .compare_and_set(&plan.scope, plan.shared_revision, &document)
+                        .await
+                        .map(|_| ())
                 } else {
                     Ok(())
                 };
@@ -565,7 +546,10 @@ mod settings {
                 }
             }
             let expected = (plan.revision > 0).then_some(plan.revision);
-            if let Err(error) = self.local.write(&self.instance, expected, &local_text) {
+            if let Err(error) = local
+                .compare_and_set(&self.instance, expected, &local_text)
+                .await
+            {
                 if enrolling && error != Error::Unconfirmed {
                     let _ = self.local.forget_profile(new_id.ok_or(Error::Invalid)?);
                 }

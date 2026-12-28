@@ -57,14 +57,17 @@
 .ss-storage button:hover { background: var(--st-inset); border-color: var(--st-accent); }
 .ss-storage button.ss-st-primary { color: var(--ss-on-primary,#fff); background: var(--st-accent); border-color: transparent; }
 .ss-storage button.ss-st-primary:hover { background: var(--ss-primary-hover,#0d5146); }
-.ss-storage :is(button,input,summary,h4,p):focus-visible { outline: 3px solid var(--ss-focus,#1261c1); outline-offset: 2px; }
+.ss-storage :is(button,input,summary,h4,p,dl):focus-visible { outline: 3px solid var(--ss-focus,#1261c1); outline-offset: 2px; }
 .ss-storage summary { display: list-item; padding-block: .25rem; cursor: pointer; color: var(--st-accent); font-weight: 630; }
 .ss-storage details > :not(summary) { margin-block-start: .65rem; }
 .ss-storage .ss-st-message { margin-block-start: .9rem; padding: .75rem .85rem; background: var(--st-selected); color: var(--st-accent); border-radius: .6rem; }
 .ss-storage .ss-st-error { color: var(--ss-danger,#a52639); background: var(--ss-danger-bg,#fbeef0); }
+.ss-storage .ss-st-count { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .15rem .6rem; }
+.ss-storage .ss-st-count span { font-size: .82rem; color: var(--st-muted); font-weight: 550; }
 .ss-storage .ss-st-changes {
   display: grid; grid-template-columns: minmax(0,3fr) minmax(0,2fr);
-  max-height: 16rem; overflow: auto; border: 1px solid var(--st-line);
+  max-height: clamp(9rem, 36dvh, 21rem); overflow: auto; border: 1px solid var(--st-line);
+  scrollbar-gutter: stable; scrollbar-color: var(--st-muted) var(--st-inset);
   background: var(--st-inset); border-radius: .55rem; font-size: .87rem;
 }
 .ss-storage .ss-st-changes > * { padding: .55rem .72rem; }

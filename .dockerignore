@@ -10,9 +10,9 @@
 !skills/**
 !vendor/
 !vendor/soulsteads-platform/
-!vendor/soulsteads-platform/owner_input.rs
-!vendor/soulsteads-platform/strict_json.rs
-!vendor/soulsteads-platform/local_decision.rs
+!vendor/soulsteads-platform/*.rs
+!vendor/soulsteads-platform/config-storage.js
+!vendor/soulsteads-platform/config-storage.css
 
 # Keep local credentials and Python artifacts out even under source directories.
 **/.env

@@ -211,6 +211,7 @@ vendor/soulsteads-platform/config_postgres.rs
 vendor/soulsteads-platform/config_reviews.rs
 vendor/soulsteads-platform/config_sqlite.rs
 vendor/soulsteads-platform/config_store.rs
+vendor/soulsteads-platform/database.rs
 vendor/soulsteads-platform/local_decision.rs
 vendor/soulsteads-platform/owner_input.rs
 vendor/soulsteads-platform/platform_json_pairs.py

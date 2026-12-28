@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use crate::{
-    config_store::{valid_scope, Error, Record, MAX_DOCUMENT},
+    database::{Database, Driver, Error, Operation, Record, MAX_DOCUMENT},
     product_settings::Product,
 };
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
@@ -112,7 +112,53 @@ pub(crate) struct Local {
     product: Product,
 }
 
+/// Open one product's private settings database. No file is created until
+/// the first successful write. The driver acquires its own writer lock.
+pub fn database(directory: &Path, product: Product) -> Result<Database<'static>, Error> {
+    Ok(Local::new(directory, product)?.database())
+}
+
+struct Sqlite {
+    local: Local,
+    // Store::commit holds this across revision checks and shared writes.
+    guard: Option<File>,
+}
+
+impl Driver for Sqlite {
+    fn read<'a>(&'a self, scope: &'a str) -> Operation<'a, Option<Record>> {
+        Box::pin(async move { self.local.read(scope) })
+    }
+
+    fn compare_and_set<'a>(
+        &'a self,
+        scope: &'a str,
+        expected: Option<i64>,
+        document: &'a str,
+    ) -> Operation<'a, Record> {
+        Box::pin(async move {
+            let _guard = self
+                .guard
+                .is_none()
+                .then(|| self.local.lock())
+                .transpose()?;
+            self.local.write(scope, expected, document)
+        })
+    }
+}
+
 impl Local {
+    pub(crate) fn database(&self) -> Database<'static> {
+        Database::new(Sqlite {
+            local: self.clone(),
+            guard: None,
+        })
+    }
+    pub(crate) fn locked_database(&self) -> Result<Database<'static>, Error> {
+        Ok(Database::new(Sqlite {
+            local: self.clone(),
+            guard: Some(self.lock()?),
+        }))
+    }
     pub(crate) fn new(directory: &Path, product: Product) -> Result<Self, Error> {
         Ok(Self {
             directory: directory.to_owned(),
@@ -136,7 +182,7 @@ impl Local {
 
     /// Serialize cooperative settings commits only. Preview and status remain
     /// side-effect free, including on a fresh installation.
-    pub(crate) fn lock(&self) -> Result<File, Error> {
+    fn lock(&self) -> Result<File, Error> {
         self.verify_root()?;
         let path = self.path(".lock");
         file_id(&path)?;
@@ -267,10 +313,7 @@ impl Local {
         Ok(())
     }
 
-    pub(crate) fn read(&self, instance: &str) -> Result<Option<Record>, Error> {
-        if !valid_scope(instance) {
-            return Err(Error::Invalid);
-        }
+    fn read(&self, instance: &str) -> Result<Option<Record>, Error> {
         let Some(id) = self.database_id()? else {
             return Ok(None);
         };
@@ -285,19 +328,12 @@ impl Local {
     }
 
     /// Caller holds the settings lock for the entire confirmed operation.
-    pub(crate) fn write(
+    fn write(
         &self,
         instance: &str,
         expected: Option<i64>,
         document: &str,
     ) -> Result<Record, Error> {
-        if !valid_scope(instance)
-            || document.is_empty()
-            || document.len() > MAX_DOCUMENT
-            || expected.is_some_and(|v| v <= 0)
-        {
-            return Err(Error::Invalid);
-        }
         let id = self.database_id()?;
         let stage = if id.is_none() {
             if expected.is_some() {

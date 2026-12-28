@@ -1,16 +1,23 @@
 #[rustfmt::skip]
+#[path = "../vendor/soulsteads-platform/database.rs"]
+mod database;
+#[rustfmt::skip]
 #[path = "../vendor/soulsteads-platform/config_reviews.rs"]
 mod config_reviews;
 #[rustfmt::skip]
+#[allow(dead_code)] // The standalone component also exposes APIs outside this embedding.
 #[path = "../vendor/soulsteads-platform/config_cli.rs"]
 mod config_cli;
 #[rustfmt::skip]
+#[allow(dead_code)] // The standalone component also exposes APIs outside this embedding.
 #[path = "../vendor/soulsteads-platform/config_postgres.rs"]
 mod config_postgres;
 #[rustfmt::skip]
+#[allow(dead_code)] // The standalone component also exposes APIs outside this embedding.
 #[path = "../vendor/soulsteads-platform/config_sqlite.rs"]
 mod config_sqlite;
 #[rustfmt::skip]
+#[allow(dead_code)] // The standalone component also exposes APIs outside this embedding.
 #[path = "../vendor/soulsteads-platform/config_store.rs"]
 mod config_store;
 #[rustfmt::skip]

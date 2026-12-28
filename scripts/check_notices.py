@@ -18,7 +18,7 @@ TABLE_ROW = re.compile(r'^\| ([A-Za-z0-9_-]+) \| ([0-9][^|\s]*) \| ([^|\n]+) \|$
 COMPILED_PLATFORM_FILES = {
     f'vendor/soulsteads-platform/{name}' for name in (
         'config_cli.rs', 'config_postgres.rs', 'config_reviews.rs',
-        'config_sqlite.rs', 'config_store.rs', 'config-storage.js',
+        'config_sqlite.rs', 'config_store.rs', 'database.rs', 'config-storage.js',
         'config-storage.css', 'local_decision.rs', 'owner_input.rs',
         'product_json_fields.rs', 'product_settings.rs', 'strict_json.rs',
     )

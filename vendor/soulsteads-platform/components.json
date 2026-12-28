@@ -13,34 +13,40 @@
       "source": "tooling/platform_release.py"
     },
     "rust-config-cli": {
-      "bytes": 9572,
+      "bytes": 16377,
       "file": "config_cli.rs",
-      "sha256": "a1a1ce5d79bc389bc82531cf131d7ed8f19de6695b661b756a9d2fde92629f02",
+      "sha256": "159406ecaf5aff6f2d01b70e24bdf871ace9e42b2dcefb6ec8d2284103599a05",
       "source": "crates/platform-config-store/src/config_cli.rs"
     },
     "rust-config-postgres": {
-      "bytes": 20290,
+      "bytes": 21615,
       "file": "config_postgres.rs",
-      "sha256": "ee9d58b47e72090f95f852142549bf6912832147a5eed09c6cf02f0a5808b7e9",
+      "sha256": "8808dc376a65f37736f1a84f3df84e633f3f14dfa5ec2538f797c6215574182c",
       "source": "crates/platform-config-store/src/config_postgres.rs"
     },
     "rust-config-reviews": {
-      "bytes": 5670,
+      "bytes": 7178,
       "file": "config_reviews.rs",
-      "sha256": "91fad44ddcc68079b186bb4d8130768bc3de59692632a7e7b3d38d489a525eae",
+      "sha256": "02c332525608a0c1fda3119a7ee7c8d7a13114e6232882e5b0a25be8b6f3af28",
       "source": "crates/platform-config-store/src/config_reviews.rs"
     },
     "rust-config-sqlite": {
-      "bytes": 14276,
+      "bytes": 15328,
       "file": "config_sqlite.rs",
-      "sha256": "b6c4f41ac80cdd13808d2f66bb4e78094611e483c1045922898f141eb9917f22",
+      "sha256": "a8036b6806ecca6c3a2fb3a1875dac5351a60d4ffdc8d8535ddab8fad68aa911",
       "source": "crates/platform-config-store/src/config_sqlite.rs"
     },
     "rust-config-store": {
-      "bytes": 21628,
+      "bytes": 21690,
       "file": "config_store.rs",
-      "sha256": "c655b49056199b3bd372d1fbbd2d9ed0b077fbd3abbe839a0fbdc7a0ccf0f8d9",
+      "sha256": "31a1960a0a50d378c05d577ab462056663d03a23e15240c825039b123a946c72",
       "source": "crates/platform-config-store/src/config_store.rs"
+    },
+    "rust-database": {
+      "bytes": 4553,
+      "file": "database.rs",
+      "sha256": "d56bee0dcdafda7488ba37aa8b12ce47ea02ed6f7fb48053da261fcde896f492",
+      "source": "crates/platform-config-store/src/database.rs"
     },
     "rust-local-decision": {
       "bytes": 7603,
@@ -73,19 +79,19 @@
       "source": "crates/platform-config/src/strict_json.rs"
     },
     "ui-config-storage": {
-      "bytes": 14207,
+      "bytes": 16032,
       "file": "config-storage.js",
-      "sha256": "8147a0b891b4a364bd2f1385cc315df80cb9695dd99229336294c84e3e703b58",
+      "sha256": "bd3f6e105701c7eac556d0c04b5ac16dfd675450e2b47117810ac921fc1b8fcf",
       "source": "ui/config-storage.js"
     },
     "ui-config-storage-css": {
-      "bytes": 4800,
+      "bytes": 5131,
       "file": "config-storage.css",
-      "sha256": "50251c28dafbdbb750df19efb322d539713c1c8d0cb61654cab1b8e22dacfa06",
+      "sha256": "4c999112b0d6c384df1d633283243b1a686556908a7be79a741dfa9b5bf1ee10",
       "source": "ui/config-storage.css"
     }
   },
   "repository": "https://github.com/soulsteads/soulsteads-platform",
   "schema_version": 1,
-  "source_commit": "eed91af28859ef4f4873ebd7f1f0cb5dc594682b"
+  "source_commit": "46b6f52cf56e80fc1bd312604eeb3c8795de116d"
 }

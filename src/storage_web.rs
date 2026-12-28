@@ -113,12 +113,13 @@ pub(crate) async fn preview(
     let Ok(_worker) = core.storage_worker.try_acquire() else {
         return outcome(Error::Conflict);
     };
-    let mut plan = match settings_storage::preview(&core.home, &intent).await {
+    let plan = match settings_storage::preview(&core.home, &intent).await {
         Ok(plan) => plan,
         Err(error) => return storage_error(error),
     };
+    let public_review = plan.browser_review();
     let pending = Pending {
-        confirmation: std::mem::take(&mut plan.confirmation),
+        confirmation: plan.confirmation,
         intent,
     };
     let ticket = match core.storage_reviews.issue(session, pending) {
@@ -130,7 +131,7 @@ pub(crate) async fn preview(
         let _ = core.storage_reviews.revoke(&session);
         return unauthorized();
     }
-    Json(json!({"ticket": ticket, "plan": plan})).into_response()
+    Json(json!({"ticket": ticket, "plan": public_review})).into_response()
 }
 
 pub(crate) async fn apply(

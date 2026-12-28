@@ -2,7 +2,7 @@
 //! runtime identity are resolved independently by the normal Forge startup.
 pub use crate::config_cli::StorageArgs;
 use crate::{
-    config_cli,
+    config_cli::{self, Decision},
     config_file::ConfigFile,
     config_store::{Error as StoreError, Intent, Plan, Status, Store},
     core::{self, Policy},
@@ -229,30 +229,34 @@ pub(crate) async fn apply(
 }
 
 pub async fn cli(home: &Path, args: StorageArgs) -> anyhow::Result<()> {
-    match (args.request().map_err(Error::from)?, args.confirmation) {
-        (Some(intent), Some(review)) => {
-            let result = apply(home, &intent, &review, || true).await?;
+    let Some(intent) = args.request_for(Product::Forge).map_err(Error::from)? else {
+        let result = status(home).await.map_err(Error::from)?;
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&result)?);
+        } else {
+            println!("{}", config_cli::status_text(&result));
+        }
+        return Ok(());
+    };
+
+    let plan = preview(home, &intent).await?;
+    match args
+        .decision(
+            &plan,
+            "Forge activates saved settings after an operator restart.",
+        )
+        .map_err(Error::from)?
+    {
+        Decision::Report(report) => println!("{report}"),
+        Decision::Apply => {
+            let result = apply(home, &intent, &plan.confirmation, || true).await?;
             if args.json {
                 println!("{}", serde_json::to_string_pretty(&result)?);
             } else {
                 println!("{}", config_cli::status_text(&result));
-                println!("Restart Forge to activate any values staged in config.json.");
-            }
-        }
-        (Some(intent), None) => {
-            let plan = preview(home, &intent).await?;
-            if args.json {
-                println!("{}", serde_json::to_string_pretty(&plan)?);
-            } else {
-                println!("{}", config_cli::review_text(&plan));
-            }
-        }
-        (None, _) => {
-            let result = status(home).await.map_err(Error::from)?;
-            if args.json {
-                println!("{}", serde_json::to_string_pretty(&result)?);
-            } else {
-                println!("{}", config_cli::status_text(&result));
+                if !plan.changes.is_empty() {
+                    println!("Restart Forge to activate the values staged in config.json.");
+                }
             }
         }
     }

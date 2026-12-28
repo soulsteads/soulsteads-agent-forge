@@ -12,7 +12,7 @@ use tokio::{runtime::Handle, sync::oneshot, time::Instant};
 use uuid::Uuid;
 
 const CAPACITY: usize = 16;
-const LIFETIME: Duration = Duration::from_secs(120);
+pub const LIFETIME: Duration = Duration::from_secs(120);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReviewError {
@@ -97,18 +97,31 @@ impl<K: Eq + Send + 'static, V: Send + 'static> Reviews<K, V> {
     /// Consume before any write. The same operation can discard a cancelled
     /// review. A mismatched session cannot see or invalidate another review.
     pub fn take(&self, owner: &K, ticket: Uuid) -> Result<V, ReviewError> {
+        self.take_if(owner, ticket, |_| true)
+    }
+
+    /// A console can serve several machines, products or vaults in one
+    /// session. A request for the wrong target must not consume a ticket.
+    /// Only compare the retained binding here. The check runs under a lock.
+    pub fn take_if(
+        &self,
+        owner: &K,
+        ticket: Uuid,
+        matches_target: impl FnOnce(&V) -> bool,
+    ) -> Result<V, ReviewError> {
         let mut table = self.table.lock().map_err(|_| ReviewError::Unavailable)?;
-        if !table
-            .get(&ticket)
-            .is_some_and(|entry| &entry.owner == owner)
-        {
+        let entry = table.get(&ticket).ok_or(ReviewError::Expired)?;
+        if &entry.owner != owner {
             return Err(ReviewError::Expired);
         }
-        let entry = table.remove(&ticket).ok_or(ReviewError::Expired)?;
         if entry.until <= Instant::now() {
+            table.remove(&ticket);
             return Err(ReviewError::Expired);
         }
-        Ok(entry.value)
+        if !matches_target(&entry.value) {
+            return Err(ReviewError::Expired);
+        }
+        Ok(table.remove(&ticket).ok_or(ReviewError::Expired)?.value)
     }
 
     pub fn revoke(&self, owner: &K) -> Result<(), ReviewError> {
@@ -136,6 +149,30 @@ mod tests {
         queue.revoke(&"a").unwrap();
         assert_eq!(queue.take(&"b", second), Ok(43));
         assert!(queue.table.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn wrong_target_preserves_the_ticket_and_logout_revokes_all_targets() {
+        let queue = Reviews::default();
+        let ticket = queue.issue("session", ("north", "messaging")).unwrap();
+        let other = queue.issue("session", ("south", "manager")).unwrap();
+        assert_eq!(
+            queue.take_if(&"stranger", ticket, |_| panic!("foreign review")),
+            Err(ReviewError::Expired)
+        );
+        assert_eq!(
+            queue.take_if(&"session", ticket, |p| p.0 == "south"),
+            Err(ReviewError::Expired)
+        );
+        assert_eq!(
+            queue.take_if(&"session", ticket, |p| p.0 == "north"),
+            Ok(("north", "messaging"))
+        );
+        let last = queue.issue("session", ("west", "router")).unwrap();
+        queue.revoke(&"session").unwrap();
+        for id in [ticket, other, last] {
+            assert_eq!(queue.take(&"session", id), Err(ReviewError::Expired));
+        }
     }
 
     #[tokio::test]
