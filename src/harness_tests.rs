@@ -1423,6 +1423,8 @@ for line in sys.stdin:
         send({'jsonrpc':'2.0','id':rid,'result':{'protocolVersion':1,'agentInfo':{'name':'acp-fixture','version':'0'},'agentCapabilities':{'loadSession':False}}})
     elif method == 'session/new':
         note('new', m['params'])
+        if case == 'stalled_session':
+            continue
         send({'jsonrpc':'2.0','id':rid,'result':{'sessionId':'fx-session'}})
     elif method == 'session/cancel':
         note('cancel', m['params']); sys.exit(0)
@@ -1432,7 +1434,8 @@ for line in sys.stdin:
         if case == 'slow':
             chunk(sid, 'working...')
             for l in sys.stdin:
-                if json.loads(l).get('method') == 'session/cancel': note('cancel', {})
+                message = json.loads(l)
+                if message.get('method') == 'session/cancel': note('cancel', message['params'])
             sys.exit(0)
         if case == 'crash':
             chunk(sid, 'partial'); os._exit(7)
@@ -1625,7 +1628,9 @@ async fn acp_unknown_client_requests_are_refused_not_left_hanging() {
 
 #[tokio::test]
 async fn acp_timeout_cancels_the_turn_kills_the_agent_and_stays_uncertain() {
-    let Some((home, core)) = acp_fixture("slow", "read-only", 1) else {
+    // The timeout also covers launch and the ACP handshake. Leave enough time
+    // for a loaded runner to reach the turn before testing its cancellation.
+    let Some((home, core)) = acp_fixture("slow", "read-only", 4) else {
         return;
     };
     let e = admitted(&core, "acp-slow");
@@ -1636,17 +1641,21 @@ async fn acp_timeout_cancels_the_turn_kills_the_agent_and_stays_uncertain() {
             .is_err()
     );
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    let log = attempt_dir(&core, &e, "root/step:h").join("updates.jsonl");
+    assert!(
+        std::fs::read_to_string(log).unwrap().contains("working..."),
+        "the agent must acknowledge an active prompt before timing out"
+    );
     let pid: i32 = std::fs::read_to_string(home.path().join("pid"))
         .unwrap()
         .trim()
         .parse()
         .unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(300));
     assert!(!alive(pid), "agent process must be terminated");
     assert_eq!(
-        notes(home.path(), "cancel").len(),
-        1,
-        "session/cancel was sent before the kill"
+        notes(home.path(), "cancel"),
+        [json!({"sessionId":"fx-session"})],
+        "the agent must receive one cancellation for the active session before termination"
     );
     let effects = core.flow_effect_observations(&e).unwrap();
     assert_eq!(effects[0]["state"], "uncertain");
@@ -1656,6 +1665,27 @@ async fn acp_timeout_cancels_the_turn_kills_the_agent_and_stays_uncertain() {
             .await
             .is_err()
     );
+    assert_eq!(launches(home.path()), "1", "no replacement launch");
+}
+
+#[tokio::test]
+async fn acp_timeout_during_handshake_kills_the_agent_without_a_turn_to_cancel() {
+    let Some((home, core)) = acp_fixture("stalled_session", "read-only", 4) else {
+        return;
+    };
+    let e = admitted(&core, "acp-stalled-session");
+    let action = acp_action("read-only");
+    assert!(core.flow_effect(&e, "root/step:h", &action).await.is_err());
+    assert_eq!(notes(home.path(), "new").len(), 1);
+    assert!(notes(home.path(), "cancel").is_empty());
+    let effects = core.flow_effect_observations(&e).unwrap();
+    assert_eq!(effects[0]["state"], "uncertain");
+    let attempt = &effects[0]["harness_attempt"];
+    assert_eq!(attempt["state"], "timed_out");
+    assert!(attempt["session_id"].is_null());
+    let pid = attempt["pid"].as_u64().unwrap();
+    assert!(!alive(pid), "agent process must be terminated");
+    assert!(core.flow_effect(&e, "root/step:h", &action).await.is_err());
     assert_eq!(launches(home.path()), "1", "no replacement launch");
 }
 
