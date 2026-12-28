@@ -179,7 +179,8 @@ class ExportTests(unittest.TestCase):
         self.refused(self.export())
         self.assertFalse((self.base / 'export').exists())
 
-    def platform_fixture(self, include_json_pairs=False, include_owner=False, include_choices=False):
+    def platform_fixture(self, include_json_pairs=False, include_owner=False,
+                         include_choices=False, include_setup=False):
         # A real Gitlink entry points to a synthetic local commit. No provider
         # or network access and no checkout content is admitted to the archive.
         commit = self.git('rev-parse', 'HEAD').decode().strip()
@@ -220,6 +221,16 @@ class ExportTests(unittest.TestCase):
                     'bytes': len(content), 'file': Path(path).name,
                     'sha256': hashlib.sha256(content).hexdigest(), 'source': source,
                 }
+        setup = (export_source.PLATFORM_SETUP_SOURCES | export_source.PLATFORM_SERVICE_SOURCES
+                 if include_setup else {})
+        for name, (path, source) in setup.items():
+            content = f'// {name} fixture'.encode()
+            self.write(path, content)
+            manifest['components'][name] = {
+                'bytes': len(content), 'file': Path(path).name,
+                'sha256': hashlib.sha256(content).hexdigest(),
+                'source': source,
+            }
         self.write(export_source.PLATFORM_MANIFEST, (
             json.dumps(manifest, sort_keys=True, indent=2, ensure_ascii=True) + '\n'
         ).encode('ascii'))
@@ -231,6 +242,7 @@ class ExportTests(unittest.TestCase):
             files += (export_source.PLATFORM_OWNER_INPUT,)
         if include_choices:
             files += tuple(p for p, _ in export_source.PLATFORM_CHOICE_SOURCES.values())
+        files += tuple(path for path, _ in setup.values())
         self.write(export_source.PLATFORM_PIN, ''.join(
             f"{hashlib.sha256((self.repo / path).read_bytes()).hexdigest()}  {('../' + path) if path in ('LICENSE', 'NOTICE') else path.removeprefix('vendor/')}\n"
             for path in files).encode('ascii'))
@@ -290,6 +302,23 @@ class ExportTests(unittest.TestCase):
         self.git('add', export_source.PLATFORM_OWNER_INPUT)
         self.git('commit', '-qm', 'changed owner input fixture')
         self.refused(self.check_source())
+
+    def test_setup_and_service_sources_are_checked_and_exported(self):
+        self.platform_fixture(include_json_pairs=True, include_setup=True)
+        self.assertEqual(self.check_source().returncode, 0)
+        result = self.export()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        sources = export_source.PLATFORM_SETUP_SOURCES | export_source.PLATFORM_SERVICE_SOURCES
+        with tarfile.open(self.base / 'export/forge-source.tar') as tar:
+            for name, (path, _) in sources.items():
+                self.assertEqual(tar.extractfile('forge-source/' + path).read(),
+                                 f'// {name} fixture'.encode())
+        launchd = sources['rust-service-launchd'][0]
+        self.write(launchd, b'// modified service fixture')
+        self.git('add', launchd)
+        self.git('commit', '-qm', 'changed reviewed service fixture')
+        self.refused(self.check_source())
+        self.refused(self.export('refused-service-change'))
 
     def test_two_exact_selected_components_and_duplicate_diagnostics(self):
         with self.assertRaisesRegex(SystemExit, '^duplicate exclusion paths$'):
