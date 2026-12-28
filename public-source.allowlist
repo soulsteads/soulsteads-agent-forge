@@ -32,6 +32,7 @@ assets/forge-ui.css
 assets/forge-ui.js
 assets/forge-views.js
 assets/masthead.svg
+build.sh
 docs/ARCHITECTURE.md
 docs/containers.md
 docs/first-workflow.md
@@ -194,6 +195,10 @@ tests/test_team_schedule_receipt_contract.py
 tests/test_workflow_examples.py
 tests/workflow_credentials.rs
 vendor/PLATFORM.md
+vendor/soulsteads-build.sha256
+vendor/soulsteads-build/build-common.sh
+vendor/soulsteads-build/build-helper.py
+vendor/soulsteads-build/components.json
 vendor/soulsteads-platform.sha256
 vendor/soulsteads-platform/components.json
 vendor/soulsteads-platform/platform_json_pairs.py
