@@ -459,6 +459,71 @@ test("current workflow list renders and retains its snapshot", async () => {
   assert.equal(f.byId("wf-table").tag, "table");
 });
 
+test("library shows explicit open, review-run and history actions with local-time label", async () => {
+  const f = page(), pending = f.load();
+  f.calls[0].resolve({ types: {}, work: [
+    { id: "daily-report", enabled: true, definition: { type: "workflow" } },
+    { id: "weekly-report", enabled: false, definition: { type: "workflow" } },
+  ] });
+  await pending;
+  const table = f.byId("wf-table");
+  assert.ok(walk(table).some((el) => el.tag === "th" && el.textContent === "Created (local time)"));
+  assert.ok(walk(table).some((el) => el.tag === "th" && el.textContent === "Actions"));
+  const row = (id) => walk(table).find((el) => el.attrs["data-workflow"] === id);
+  const href = (r, label) => walk(r).find((el) => el.tag === "a" && el.attrs["aria-label"] === label)?.attrs.href;
+  const active = row("daily-report"), disabled = row("weekly-report");
+  assert.equal(href(active, "Open daily-report"), "#/workflows/daily-report");
+  assert.equal(href(active, "Run daily-report"), "#/workflows/daily-report?mode=run");
+  assert.equal(href(active, "View runs for daily-report"), "#/runs?work=daily-report");
+  assert.equal(href(disabled, "Run weekly-report"), undefined);
+  assert.ok(walk(disabled).some((el) => el.textContent === "Run (disabled)" && el.tag !== "a"));
+  assert.equal(href(disabled, "Open weekly-report"), "#/workflows/weekly-report");
+  assert.equal(f.calls.length, 1, "listing must only read snapshot");
+});
+
+test("run review opens the existing form and does not dispatch until explicitly submitted", async () => {
+  const calls = [];
+  const f = page("mode=run", async (method, params) => {
+    calls.push([method, params]);
+    if (method === "work") return { id: "daily-report", enabled: true, definition: { type: "workflow", input: { steps: [], params: { topic: "fixture" } } } };
+    if (method === "runs") return { runs: [] };
+    if (method === "schedules") return [];
+    if (method === "run") return { run_id: "synthetic-run" };
+    assert.fail(`unexpected request ${method}`);
+  });
+  await f.detail("daily-report");
+  assert.equal(f.activeElement(), f.byId("wf-run-title"));
+  assert.equal(f.byId("wf-run-title").attrs.tabindex, "-1");
+  const params = f.byId("run-params-json");
+  assert.deepEqual(JSON.parse(params.textContent), { topic: "fixture" });
+  assert.deepEqual(calls.map(([method]) => method), ["work", "runs", "schedules"]);
+  params.value = '{"topic":"reviewed"}';
+  await f.byId("wf-run").listeners.click();
+  assert.equal(calls.filter(([method]) => method === "run").length, 1);
+  assert.equal(JSON.stringify(calls.at(-1)[1]), JSON.stringify({ work_id: "daily-report", key: "test-key", params: { topic: "reviewed" } }));
+});
+
+test("a disabled or departed run review never moves focus to an actionable form", async () => {
+  for (const departed of [false, true]) {
+    let resolveWork;
+    const calls = [];
+    const f = page("mode=run", async (method) => {
+      calls.push(method);
+      if (method === "work") return new Promise((resolve) => { resolveWork = resolve; });
+      if (method === "runs") return { runs: [] };
+      if (method === "schedules") return [];
+      assert.fail(`unexpected request ${method}`);
+    });
+    const pending = f.detail("daily-report");
+    if (departed) f.route.view = "runs";
+    resolveWork({ id: "daily-report", enabled: departed, definition: { type: "workflow", input: { steps: [] } } });
+    await pending;
+    assert.equal(f.activeElement(), null);
+    assert.equal(calls.includes("run"), false);
+    if (!departed) assert.equal(f.byId("wf-run").disabled, true);
+  }
+});
+
 test("late older workflow list cannot replace the new draft or snapshot", async () => {
   const f = page("mode=new"), older = f.load(), newer = f.load();
   reply(f.calls[1], "newer"); await newer;
