@@ -33,6 +33,8 @@ Python 3 for source verification, the supported Rust toolchain and
 normal native build prerequisites; they do not provision PostgreSQL. If your platform is unsupported, use a [native release package](first-workflow.md#release-packages)
 or the [Homebrew guide](https://github.com/soulsteads/soulsteads/blob/main/docs/HOMEBREW.md).
 
+To try a published prerelease, use its exact tag with `--version`. If builds for other platforms are still pending, the installer needs `jq` to verify GitHub release metadata and install only the available, verified archive for your host. The default remains the latest stable release.
+
 ## 2. Set up your home and start Forge
 
 Provision a new PostgreSQL database and login for Forge, or ask your
