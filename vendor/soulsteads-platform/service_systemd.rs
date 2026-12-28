@@ -65,31 +65,21 @@ fn router_preflight(executable: &Path, check: &str, start: &str) -> bool {
     if start != format!("{quoted} {config}") {
         return false;
     }
-    let Some(path) = config.strip_prefix('"').and_then(|p| p.strip_suffix('"')) else {
+    let Ok(arguments) = literal_arguments(start, executable) else {
         return false;
     };
-    let mut plain = String::new();
-    let mut input = path.chars();
-    while let Some(ch) = input.next() {
-        match ch {
-            '\\' => match input.next() {
-                Some(next @ ('\\' | '"')) => plain.push(next),
-                _ => return false,
-            },
-            '$' | '%' if input.next() != Some(ch) => return false,
-            '"' => return false,
-            _ => plain.push(ch),
-        }
-    }
-    systemd_literal::absolute_posix_path(&plain)
-        && plain.len() > 1
-        && !plain.ends_with('/')
-        && systemd_literal::systemd_argument(&plain).is_ok_and(|word| word == config)
+    matches!(arguments.as_slice(), [path] if systemd_literal::absolute_posix_path(path)
+        && path.len() > 1 && !path.ends_with('/'))
 }
 
 // Accept the product renderers' literal user definitions. Avoid aliases,
 // additional units, command hooks, continuations and alternate executables.
-fn validate(content: &str, executable: &Path, home: &Path, unit: &str) -> io::Result<()> {
+fn validate<'a>(
+    content: &'a str,
+    executable: &Path,
+    home: &Path,
+    unit: &str,
+) -> io::Result<&'a str> {
     let mut section = "";
     let mut start = None;
     let mut preflight = None;
@@ -133,7 +123,62 @@ fn validate(content: &str, executable: &Path, home: &Path, unit: &str) -> io::Re
     if !wanted || preflight.is_some_and(|check| !router_preflight(executable, check, start)) {
         return Err(error(CONFLICT));
     }
-    Ok(())
+    Ok(start)
+}
+
+// Decode exactly the format emitted by systemd_exec_start. This is deliberately
+// narrower than systemd syntax and accepts no variable or specifier expansion.
+fn literal_arguments(command: &str, executable: &Path) -> io::Result<Vec<String>> {
+    let prefix = executable
+        .to_str()
+        .and_then(|path| systemd_literal::systemd_argument(path).ok())
+        .ok_or_else(|| error(CONFLICT))?;
+    let mut rest = command
+        .strip_prefix(&prefix)
+        .ok_or_else(|| error(CONFLICT))?;
+    let mut arguments = Vec::new();
+    while !rest.is_empty() {
+        let word = rest.strip_prefix(" \"").ok_or_else(|| error(CONFLICT))?;
+        let mut chars = word.chars();
+        let mut value = String::new();
+        loop {
+            match chars.next().ok_or_else(|| error(CONFLICT))? {
+                '"' => break,
+                '\\' => match chars.next() {
+                    Some(ch @ ('\\' | '"')) => value.push(ch),
+                    _ => return Err(error(CONFLICT)),
+                },
+                ch @ ('$' | '%') if chars.next() != Some(ch) => return Err(error(CONFLICT)),
+                ch => value.push(ch),
+            }
+        }
+        let literal = systemd_literal::systemd_argument(&value).map_err(|_| error(CONFLICT))?;
+        rest = rest[1..]
+            .strip_prefix(&literal)
+            .ok_or_else(|| error(CONFLICT))?;
+        arguments.push(value);
+    }
+    Ok(arguments)
+}
+
+fn user_path(target: &ServiceTarget, home: &Path) -> PathBuf {
+    let config = env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".config"));
+    config.join("systemd/user").join(target.name())
+}
+
+pub(super) fn installed_arguments(
+    target: &ServiceTarget,
+    executable: &Path,
+) -> io::Result<Option<Vec<String>>> {
+    let home = home()?;
+    let path = user_path(target, &home);
+    let Some(file) = Definition::open(&path, &path, executable, Action::Status)? else {
+        return Ok(None);
+    };
+    let command = validate(&file.content, executable, &home, target.name())?;
+    literal_arguments(command, executable).map(Some)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -311,10 +356,7 @@ pub(super) fn control(
     json: bool,
 ) -> io::Result<String> {
     let home = home()?;
-    let config = env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config"));
-    let expected = config.join("systemd/user").join(target.name());
+    let expected = user_path(&target, &home);
     let Some(file) = Definition::open(path, &expected, executable, action)? else {
         return Ok(if !json && action == Action::Status {
             MISSING.to_owned()
@@ -376,12 +418,38 @@ mod tests {
     const CONFIG: &str = "/home/me/config $a 50%.yaml";
 
     #[test]
+    fn discovery_reads_only_literal_arguments_from_the_selected_product() {
+        let args = [
+            "web",
+            "--web-settings",
+            CONFIG,
+            "quotes \"and\" a \\ slash",
+            "",
+        ];
+        let command = systemd_literal::systemd_exec_start(EXEC, &args).unwrap();
+        assert_eq!(literal_arguments(&command, Path::new(EXEC)).unwrap(), args);
+        assert!(literal_arguments(&command, Path::new("/home/me/other")).is_err());
+        for bad in [
+            command.replace("%%", "%h"),
+            command.replace("$$", "$"),
+            command.replace("\"web\"", "web"),
+            format!("{command} \";\""),
+            format!("{command} \"unterminated"),
+            format!("{command} \"invalid\\n\""),
+            format!("{command} ; /bin/other"),
+        ] {
+            assert!(literal_arguments(&bad, Path::new(EXEC)).is_err());
+        }
+    }
+
+    #[test]
     fn router_pre_start_must_check_the_same_literal_path_once() {
         let exe = systemd_literal::systemd_argument(EXEC).unwrap();
         let config = systemd_literal::systemd_argument(CONFIG).unwrap();
         let contents=format!("[Unit]\nDescription=Router\n[Service]\nExecStartPre={exe} --check-config {config}\nExecStart={exe} {config}\n[Install]\nWantedBy=default.target\n");
-        let check =
-            |text: &str, name: &str| validate(text, Path::new(EXEC), Path::new("/home/me"), name);
+        let check = |text: &str, name: &str| {
+            validate(text, Path::new(EXEC), Path::new("/home/me"), name).map(|_| ())
+        };
         check(&contents, UNIT).unwrap();
         assert!(check(&contents, "soulsteads-workboard.service").is_err());
         for bad in [
@@ -407,8 +475,9 @@ mod tests {
         let home = Path::new("/home/me");
         let exec = home.join(".soulsteads/bin/soulsteads-agent-gateway");
         let body="[Unit]\nAfter=network.target\n[Service]\nExecStart=\"%h/.soulsteads/bin/soulsteads-agent-gateway\" \"%d/gateway.json\"\n[Install]\nWantedBy=default.target\n";
-        let check =
-            |text: &str, exe: &Path| validate(text, exe, home, "soulsteads-agent-gateway.service");
+        let check = |text: &str, exe: &Path| {
+            validate(text, exe, home, "soulsteads-agent-gateway.service").map(|_| ())
+        };
         check(body, &exec).unwrap();
         assert!(check(body, Path::new("/other/bin/soulsteads-agent-gateway")).is_err());
         for bad in [

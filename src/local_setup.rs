@@ -96,19 +96,10 @@ pub async fn prepare_fresh_home(
     crate::core::init_new(home, Some(30), setup_port)
 }
 
-/// Find the port from a private launch file, then verify the entire document and expiry.
+/// Find the port of a verified, unexpired private launcher.
 pub fn pending_setup_app(home: &Path) -> Option<(u16, PathBuf)> {
-    let path = home.join(registration::FILE);
-    let content = crate::safety::read_private(&path).ok()?;
-    if content.len() > 4096 {
-        return None;
-    }
-    let content = std::str::from_utf8(&content).ok()?;
-    let (_, target) = content.split_once(r#"<form method="post" action="http://127.0.0.1:"#)?;
-    let (port, _) = target.split_once(registration::PATH)?;
-    let port = port.parse().ok()?;
-    let registration = registration::Registration::load(home, port, "forge").ok()??;
-    registration.pending().then_some((port, path))
+    let port = registration::Registration::pending_port(home, "forge").ok()??;
+    Some((port, home.join(registration::FILE)))
 }
 
 #[cfg(test)]

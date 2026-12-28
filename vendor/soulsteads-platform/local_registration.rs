@@ -231,9 +231,21 @@ pub struct Registration {
 }
 
 impl Registration {
+    /// Discover only the loopback port of a private, unexpired launcher for
+    /// this product. The desktop must validate the exact document again when
+    /// opening it. This read never exchanges a ticket or extends its lifetime.
+    #[allow(dead_code)] // Services with a known port only need load().
+    pub fn pending_port(dir: &Path, product: &str) -> io::Result<Option<u16>> {
+        Ok(Self::read_bound(dir, None, product)?.map(|registration| registration.port))
+    }
+
     /// A missing or expired launcher cannot authorize a new registration.
     /// Reading it again on restart does not extend its original deadline.
     pub fn load(dir: &Path, port: u16, product: &str) -> io::Result<Option<Self>> {
+        Self::read_bound(dir, Some(port), product)
+    }
+
+    fn read_bound(dir: &Path, expected: Option<u16>, product: &str) -> io::Result<Option<Self>> {
         let root = private_dir(dir)?;
         let content = match read(&root) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -248,6 +260,14 @@ impl Registration {
         };
         let ticket = field("name=\"ticket\" value=\"")?;
         let until: u64 = field("data-until=\"")?.parse().map_err(|_| invalid())?;
+        let port = field("<form method=\"post\" action=\"http://127.0.0.1:")?
+            .strip_suffix(PATH)
+            .ok_or_else(invalid)?
+            .parse::<u16>()
+            .map_err(|_| invalid())?;
+        if expected.is_some_and(|value| value != port) {
+            return Err(invalid());
+        }
         if document(port, ticket, until, product)? != content {
             return Err(invalid());
         }

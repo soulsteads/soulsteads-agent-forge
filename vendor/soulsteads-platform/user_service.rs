@@ -103,6 +103,16 @@ impl Action {
     }
 }
 
+/// Read the arguments after the executable in a literal user unit produced by
+/// this product. This does not query or start systemd and is only a hint for
+/// local desktop discovery. Validate the exact product argument schema before
+/// using a port. Never run these arguments or use them as authorization.
+#[cfg(target_os = "linux")]
+pub fn installed_arguments(unit: &str, executable: &Path) -> io::Result<Option<Vec<String>>> {
+    let target = ServiceTarget::systemd(ServiceScope::User, unit).map_err(|_| error(CONFLICT))?;
+    linux::installed_arguments(&target, executable)
+}
+
 /// Manage exactly the calling user's definition. No elevation, package or
 /// product data deletion. Require explicit user approval before uninstall.
 /// A successful action reports process state, not application readiness.
