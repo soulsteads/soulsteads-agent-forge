@@ -18,9 +18,59 @@ const MISSING: &str = "No user service is installed. Run 'service install' first
 const CONFLICT: &str = "This service does not match the installed user definition. Check its owner, executable, path and any overrides.";
 const UNKNOWN: &str =
     "The service change could not be confirmed. Check 'service status' before trying again.";
+const DIRECTORY: &str = "Use a user service directory owned by your account without symbolic links or group or other write access. Check the permissions on systemd/user or Library/LaunchAgents before retrying.";
 
 fn error(message: &'static str) -> io::Error {
     io::Error::other(message)
+}
+
+/// Prepare the parent of the product's fixed user definition. Newly created
+/// directories are private even when the user's umask allows group writes.
+/// Never change the mode of a pre-existing directory or follow a symlink.
+#[cfg(unix)]
+pub fn prepare_directory(path: &Path) -> io::Result<()> {
+    use rustix::{
+        fs::{mkdirat, open, openat, Mode, OFlags},
+        io::Errno,
+        process::geteuid,
+    };
+    use std::{fs::File, os::unix::fs::MetadataExt, path::Component};
+    if path.parent().is_none()
+        || !path
+            .to_str()
+            .is_some_and(systemd_literal::absolute_posix_path)
+    {
+        return Err(error(DIRECTORY));
+    }
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut parent = File::from(open("/", flags, Mode::empty())?);
+    for component in path.components().skip(1) {
+        let Component::Normal(part) = component else {
+            return Err(error(DIRECTORY));
+        };
+        let fd = match openat(&parent, part, flags, Mode::empty()) {
+            Ok(fd) => fd,
+            Err(Errno::NOENT) => {
+                match mkdirat(&parent, part, Mode::RWXU) {
+                    Ok(()) | Err(Errno::EXIST) => {}
+                    Err(e) => return Err(e.into()),
+                }
+                openat(&parent, part, flags, Mode::empty()).map_err(|_| error(DIRECTORY))?
+            }
+            Err(_) => return Err(error(DIRECTORY)),
+        };
+        parent = File::from(fd);
+    }
+    let held = parent.metadata()?;
+    let current = std::fs::symlink_metadata(path)?;
+    if held.uid() != geteuid().as_raw()
+        || held.mode() & 0o022 != 0
+        || held.dev() != current.dev()
+        || held.ino() != current.ino()
+    {
+        return Err(error(DIRECTORY));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -201,7 +251,7 @@ mod native {
             )?);
             let dir_meta = directory.metadata()?;
             if dir_meta.uid() != uid || dir_meta.mode() & 0o022 != 0 {
-                return Err(error(CONFLICT));
+                return Err(error(DIRECTORY));
             }
             let file = File::from(unix::openat(
                 &directory,

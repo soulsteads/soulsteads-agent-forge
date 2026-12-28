@@ -182,7 +182,7 @@ impl Job<'_> {
         let linked = self.registered()?;
         if enabled && !linked {
             let dir = self.login_path.parent().ok_or_else(|| error(CONFLICT))?;
-            fs::create_dir_all(dir)?;
+            prepare_directory(dir)?;
             let meta = fs::symlink_metadata(dir)?;
             if !meta.is_dir()
                 || fs::canonicalize(dir)? != dir

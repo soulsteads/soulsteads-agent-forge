@@ -94,7 +94,6 @@ pub fn install_launch_agent(
     env_file: Option<&Path>,
     start: bool,
 ) -> Result<Value> {
-    use std::io::Write;
     if env_file.is_some() || !required_variables(settings, policy).is_empty() {
         return settings::refuse(
             "A Forge LaunchAgent reads its database URL from the private Forge config.json. Keep the URL there before installing.",
@@ -148,20 +147,7 @@ pub fn install_launch_agent(
     if action != "install" {
         return settings::refuse("Choose service preview or service install.");
     }
-    let directory = path.parent().ok_or_else(|| {
-        settings::ConfigError("Could not locate the LaunchAgent directory.".into())
-    })?;
-    std::fs::create_dir_all(directory)?;
-    if path.exists() {
-        if !std::fs::symlink_metadata(&path)?.is_file() || std::fs::read_to_string(&path)? != text {
-            return settings::refuse("The LaunchAgent already exists with another definition.");
-        }
-    } else {
-        let mut stage = tempfile::NamedTempFile::new_in(directory)?;
-        stage.write_all(text.as_bytes())?;
-        stage.as_file().sync_all()?;
-        stage.persist_noclobber(&path)?;
-    }
+    publish_user_definition(&path, &text)?;
     if start {
         user_service::control(&unit, Some(&label), &path, &executable, "enable", false)
             .map_err(|error| settings::ConfigError(error.to_string()))?;
@@ -169,6 +155,58 @@ pub fn install_launch_agent(
             .map_err(|error| settings::ConfigError(error.to_string()))?;
     }
     Ok(json!({"unit":label,"path":path,"installed":true,"started":start}))
+}
+
+fn publish_user_definition(path: &Path, text: &str) -> Result<()> {
+    use rustix::{
+        fs::{Mode, OFlags, open},
+        process::geteuid,
+    };
+    use std::{
+        fs::File,
+        io::{ErrorKind, Read, Write},
+        os::unix::fs::MetadataExt,
+    };
+
+    let parent = path.parent().ok_or_else(|| {
+        settings::ConfigError("Could not locate the user service directory.".into())
+    })?;
+    user_service::prepare_directory(parent)
+        .map_err(|error| settings::ConfigError(error.to_string()))?;
+    let mut stage = tempfile::NamedTempFile::new_in(parent)?;
+    stage.write_all(text.as_bytes())?;
+    stage.as_file().sync_all()?;
+    match stage.persist_noclobber(path) {
+        Ok(_) => File::open(parent)?.sync_all()?,
+        Err(error) if error.error.kind() == ErrorKind::AlreadyExists => {
+            let existing = (|| -> std::io::Result<bool> {
+                let file = File::from(open(
+                    path,
+                    OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+                    Mode::empty(),
+                )?);
+                let metadata = file.metadata()?;
+                if !metadata.is_file()
+                    || metadata.uid() != geteuid().as_raw()
+                    || metadata.nlink() != 1
+                    || metadata.mode() & 0o022 != 0
+                    || metadata.len() != text.len() as u64
+                {
+                    return Ok(false);
+                }
+                let mut bytes = Vec::new();
+                file.take(text.len() as u64 + 1).read_to_end(&mut bytes)?;
+                Ok(bytes == text.as_bytes())
+            })();
+            if !matches!(existing, Ok(true)) {
+                return settings::refuse(
+                    "The user service already has a different or unsafe definition. Review its file, owner and permissions before retrying.",
+                );
+            }
+        }
+        Err(error) => return Err(error.error.into()),
+    }
+    Ok(())
 }
 
 /// One argument of an `ExecStart=` line, quoted for systemd.
@@ -637,17 +675,7 @@ pub async fn run(
                     "systemd --user is not available here; use `service preview` to get the unit text and install it by hand",
                 );
             }
-            if path.exists() {
-                let same = std::fs::read_to_string(&path).is_ok_and(|t| t == text);
-                if !same {
-                    return settings::refuse(format!(
-                        "{unit} already exists with different content; it is never overwritten (choose another --name or remove it yourself)"
-                    ));
-                }
-            } else {
-                std::fs::create_dir_all(&dir)?;
-                std::fs::write(&path, &text)?;
-            }
+            publish_user_definition(&path, &text)?;
             let (reloaded, why) = manager(&["daemon-reload"]).await?;
             if !reloaded {
                 return settings::refuse(format!("daemon-reload failed: {why}"));
@@ -773,6 +801,51 @@ mod tests {
             },
         );
         assert!(result.is_err(), "{result:?}");
+    }
+
+    #[test]
+    fn user_publication_keeps_a_safe_identical_definition_and_refuses_unsafe_files() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+        let temp = tempfile::tempdir().unwrap();
+        let directory = temp.path().canonicalize().unwrap().join("systemd/user");
+        let path = directory.join("forge.service");
+        publish_user_definition(&path, "unit text").unwrap();
+        let installed = std::fs::metadata(&path).unwrap();
+        assert_eq!(installed.mode() & 0o777, 0o600);
+        assert_eq!(directory.metadata().unwrap().mode() & 0o777, 0o700);
+
+        publish_user_definition(&path, "unit text").unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().ino(), installed.ino());
+        assert!(publish_user_definition(&path, "other text").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "unit text");
+
+        let link = directory.join("foreign.service");
+        symlink(&path, &link).unwrap();
+        assert!(publish_user_definition(&link, "unit text").is_err());
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o660)).unwrap();
+        assert!(publish_user_definition(&path, "unit text").is_err());
+        assert_eq!(path.metadata().unwrap().mode() & 0o777, 0o660);
+    }
+
+    #[test]
+    fn concurrent_user_publication_only_installs_one_definition() {
+        let temp = tempfile::tempdir().unwrap();
+        let directory = temp.path().canonicalize().unwrap().join("systemd/user");
+        let path = directory.join("forge.service");
+        let ready = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                ready.wait();
+                publish_user_definition(&path, "first")
+            });
+            ready.wait();
+            let second = publish_user_definition(&path, "second");
+            let first = first.join().unwrap();
+            assert_ne!(first.is_ok(), second.is_ok());
+            let winner = if first.is_ok() { "first" } else { "second" };
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), winner);
+            assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
+        });
     }
 
     #[test]
