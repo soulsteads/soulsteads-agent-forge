@@ -62,3 +62,49 @@ fn occupied_loopback_port_has_an_actionable_diagnostic_without_credentials() {
     assert!(!diagnostic.contains(credential));
     drop(occupied);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn service_status_treats_empty_xdg_config_home_as_unset() {
+    use std::{ffi::OsStr, process::Command};
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let status = |xdg: Option<&OsStr>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_soulsteads-forge"));
+        command
+            .env_clear()
+            .env("HOME", &home)
+            .current_dir(&home)
+            .args(["service", "status", "--json"]);
+        if let Some(value) = xdg {
+            command.env("XDG_CONFIG_HOME", value);
+        }
+        command.output().unwrap()
+    };
+    let unmanaged = serde_json::json!({
+        "scope": "user",
+        "unit": "agent-forge.service",
+        "installed": false,
+        "state": "unmanaged",
+        "enabled": false,
+        "reloadRequired": false
+    });
+    let explicit = home.join("explicit-config");
+    for xdg in [None, Some(OsStr::new("")), Some(explicit.as_os_str())] {
+        let result = status(xdg);
+        assert!(
+            result.status.success(),
+            "XDG_CONFIG_HOME={xdg:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap(),
+            unmanaged
+        );
+    }
+    let relative = status(Some(OsStr::new("relative-config")));
+    assert!(!relative.status.success());
+    assert!(relative.stdout.is_empty());
+    assert_eq!(std::fs::read_dir(&home).unwrap().count(), 0);
+}
