@@ -38,7 +38,7 @@ python3 scripts/check_public_source.py --revision HEAD --scope public
 python3 scripts/check_notices.py --revision HEAD
 ```
 
-Set `TMPDIR` to a writable directory outside the source tree before running the Python tests. Git objects supply the paths, links and third-party notice checks. [Source snapshots](source-release.md) describes the export format. Tooling and tests are not part of the installed runtime.
+The Python tests use the system temporary directory by default. To choose a different location, set `TMPDIR` to a writable directory outside the source tree. Git objects supply the paths, links and third-party notice checks. [Source snapshots](source-release.md) describes the export format. Tooling and tests are not part of the installed runtime.
 
 ## Installed smoke test
 

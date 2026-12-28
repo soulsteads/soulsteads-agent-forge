@@ -2,7 +2,6 @@
 import contextlib
 import importlib.util
 import io
-import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -16,7 +15,7 @@ SPEC.loader.exec_module(MODULE)
 
 class QualificationExitTests(unittest.TestCase):
     def verdict(self, passed, *, crash=False, empty=False, cleanup_error=False):
-        with tempfile.TemporaryDirectory(dir=os.environ['TMPDIR']) as directory:
+        with tempfile.TemporaryDirectory() as directory:
             driver = MODULE.Driver.__new__(MODULE.Driver)
             driver.a = SimpleNamespace(cases=[] if empty else ['chain:fixture'])
             driver.ev = Path(directory)

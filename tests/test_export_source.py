@@ -21,7 +21,7 @@ spec.loader.exec_module(export_source)
 
 class ExportTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='forge-export-test-', dir=os.environ['TMPDIR'])
+        self.temp = tempfile.TemporaryDirectory(prefix='forge-export-test-')
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
         self.repo = self.base / 'repo'

@@ -2,7 +2,6 @@
 import json
 import hashlib
 import io
-import os
 from pathlib import Path
 import sys
 import tarfile
@@ -72,7 +71,7 @@ class ClassificationTests(unittest.TestCase):
 
 class PublicationTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(prefix='forge-policy-test-', dir=os.environ['TMPDIR'])
+        temp = tempfile.TemporaryDirectory(prefix='forge-policy-test-')
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
