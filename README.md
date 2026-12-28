@@ -54,7 +54,11 @@ and a dedicated PostgreSQL database. Its dashboard listens only on localhost.
 
 Install the published CLI without cloning or building Forge:
 
-**Linux compatibility (x86_64):** The root Bash installer was tested on Debian 13, Arch Linux and Fedora 45, installing v0.4.0. The v0.5.0 archive was separately checksum-verified and its CLI version checked on those systems; it requires glibc 2.39 or newer. Omarchy is expected to work as an Arch-based system but was not directly tested. Use Bash, curl with trusted CA certificates, tar/gzip and standard Unix utilities (including `cmp` from diffutils for repeat installs). Running workflows also requires a dedicated PostgreSQL database.
+**Linux compatibility** (x86_64)
+
+- **Tested:** Debian 13, Arch Linux and Fedora 45. The Bash installer installed v0.4.0; the v0.5.0 archive was separately verified and its CLI version checked on all three.
+- **Requirements:** v0.5.0 needs glibc 2.39 or newer. Use Bash, curl, trusted CA certificates, tar/gzip and standard utilities (diffutils for repeat installs). Running workflows requires a dedicated PostgreSQL database.
+- **Omarchy:** Expected to work because it's Arch-based; not directly tested.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash
