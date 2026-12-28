@@ -175,6 +175,7 @@ tests/dashboard-onboarding-schedule.test.cjs
 tests/dashboard-overview.test.cjs
 tests/dashboard-plugins.test.cjs
 tests/dashboard-schedules.test.cjs
+tests/dashboard-session.test.cjs
 tests/dashboard-settings.test.cjs
 tests/dashboard-skills.test.cjs
 tests/dashboard-visual.test.cjs

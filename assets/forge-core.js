@@ -263,14 +263,32 @@ async function endBrowserSession(credential) {
     method: 'DELETE', headers: sessionHeaders(credential),
     signal: AbortSignal.timeout(10000)
   });
-  if (!response.ok) throw Error('Browser session revocation unavailable');
+  if (response.status !== 204 && !(isDesktopSession(credential) && response.status === 401)) {
+    throw Error('Browser session revocation unavailable');
+  }
 }
 $('sign-out').onclick = async () => {
-  if (!token) return;
+  const control = $('sign-out');
+  if (!token || control.disabled) return;
   const credential = token;
-  token = '';
-  $('sign-out').disabled = true;
+  const nativeSession = isDesktopSession(credential);
+  control.disabled = true;
   $('status').textContent = 'Signing out…';
+  if (nativeSession) {
+    try {
+      await endBrowserSession(credential);
+      if (token !== credential) return;
+      token = '';
+      showSignedOut();
+    } catch (_) {
+      if (token !== credential) return;
+      $('status').textContent = 'Forge could not confirm sign-out. Try again when the service is available.';
+      control.disabled = false;
+      control.focus();
+    }
+    return;
+  }
+  token = '';
   try {
     await endBrowserSession(credential);
   } catch (_) {
@@ -279,4 +297,14 @@ $('sign-out').onclick = async () => {
     showSignedOut();
   }
 };
+if (desktop) window.addEventListener('focus', async () => {
+  const credential = token;
+  if (!isDesktopSession(credential) || $('sign-out').disabled) return;
+  try {
+    const response = await fetch('/api/browser/session', {
+      headers:sessionHeaders(credential), cache:'no-store', signal:AbortSignal.timeout(5000)
+    });
+    expectSession(response, credential);
+  } catch (_) { /* A network failure leaves the session status unconfirmed. */ }
+});
 $('refresh').onclick=()=>act(async()=>{});$('register').onsubmit=e=>{e.preventDefault();const f=new FormData(e.target);act(()=>call('register',{work_id:f.get('work_id'),definition:{type:f.get('type'),input:parseAuthoringJson(f.get('input'))}}))};$('schedule').onsubmit=e=>{e.preventDefault();act(()=>{const f=Object.fromEntries(new FormData(e.target));f.params=parseAuthoringJson(f.params);return call('schedule',f)})};$('reconcile').onsubmit=e=>{e.preventDefault();const f=new FormData(e.target);act(()=>call('reconcile',{run_id:f.get('run_id'),decision:f.get('decision'),note:f.get('note'),output:JSON.parse(f.get('output')),settled:f.has('settled'),...(f.get('effect_id')?{effect_id:f.get('effect_id')}:{})}))};
