@@ -626,9 +626,46 @@ def main():
                 assert page.evaluate('document.documentElement.scrollWidth === innerWidth'), 'workflow library overflows on mobile'
                 page.set_viewport_size({'width': 1280, 'height': 720})
                 page.get_by_role('link', name=work_id, exact=True).click()
-                page.get_by_role('button', name='Run workflow', exact=True).click()
+                params = page.locator('#run-params-json')
+                request_key = page.locator('#run-key')
+                overrides = json.dumps({**definition['input']['params'], 'fixture_note': 'Keep this run request'})
+                params.fill(overrides)
+                page.get_by_text('Request identity', exact=True).press('Enter')
+                sent_key = request_key.input_value()
+                accepted = []
+
+                def lose_run_response(route):
+                    request = route.request.post_data_json
+                    if request.get('method') != 'run':
+                        route.continue_()
+                        return
+                    assert request['params'] == {'work_id': work_id, 'key': sent_key, 'params': json.loads(overrides)}
+                    response = route.fetch()
+                    assert response.ok and response.json()['ok']
+                    accepted.append(response.json()['result']['run_id'])
+                    route.abort('connectionfailed')
+
+                page.route('**/api', lose_run_response)
+                try:
+                    page.get_by_role('button', name='Run workflow', exact=True).click()
+                    expect(page.locator('.wf-run-card [role=alert]')).to_contain_text('same request key')
+                finally:
+                    page.unroute('**/api', lose_run_response)
+                old_field = params.element_handle()
+                page.set_viewport_size({'width': 390, 'height': 844})
+                page.locator('#refresh').click()
+                page.wait_for_function('node => !node.isConnected', arg=old_field)
+                expect(params).to_have_value(overrides)
+                expect(request_key).to_be_visible()
+                expect(request_key).to_have_value(sent_key)
+                expect(page.locator('.wf-run-card [role=alert]')).to_contain_text('same request key')
+                with page.expect_response(is_method('run')) as retried:
+                    page.get_by_role('button', name='Retry same request', exact=True).press('Enter')
+                assert retried.value.request.post_data_json['params'] == {
+                    'work_id': work_id, 'key': sent_key, 'params': json.loads(overrides)}
                 page.wait_for_url('**/#/runs/*')
                 run_id = page.url.rsplit('/', 1)[-1]
+                assert accepted == [run_id]
                 wait(run_id)
                 run = cli('runs', 'show', run_id, '--json')
                 assert run['work_id'] == work_id and run['status'] == 'SUCCESS'
@@ -675,7 +712,8 @@ def main():
                 assert steps_panel.evaluate('node => node.scrollWidth === node.clientWidth'), 'expanded input widens the timeline'
                 logs = page.locator('#log-entries')
                 expect(logs.get_by_role('columnheader', name='Type', exact=True)).to_be_visible()
-                expect(logs.get_by_role('rowheader', name='run', exact=True)).to_be_visible()
+                # Submitting the same request twice can produce two audit entries for one run.
+                expect(logs.get_by_role('rowheader', name='run', exact=True).first).to_be_visible()
                 assert logs.evaluate("""node => ['thead th:last-child', 'tbody th code'].every(selector => {
                     const text = document.createRange();
                     text.selectNodeContents(node.querySelector(selector));

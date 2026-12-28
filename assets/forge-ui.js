@@ -348,6 +348,7 @@ let workflowListRead = 0;
 let workflowDetailRead = 0;
 let workflowDraft = null;
 const pendingWorkflowToggles = new Map();
+const workflowRunDrafts = new Map();
 function workflowHeading(label, title, description, ...actions) {
   return h("header", { class: "wf-heading" }, h("div", {},
     h("p", { class: "eyebrow", text: label }), h("h2", { text: title }), h("p", { text: description })),
@@ -774,13 +775,64 @@ async function workflowDetail(id, afterToggle = false) {
     s.action.work_id ? h("p", {}, "Saved work: ", h("code", { text: s.action.work_id })) : null,
     h("p", { class: "hint", text: s.action.work_id ? "Step parameters" : "Step input" }),
     pre(s.action.input ?? s.action.params ?? null))));
-  const defaults = d.input.params || {};
-  const paramsInput = h("textarea", { id: "run-params-json", rows: 4, text: JSON.stringify(defaults, null, 2) });
-  const keyInput = h("input", { id: "run-key", value: newKey(), size: 44 });
-  const run = () => guarded(diag, async () => {
-    const r = await F.call("run", { work_id: id, key: keyInput.value, params: F.parseJson(paramsInput.value || "{}") });
-    if (isCurrent() && keyInput.isConnected) go("#/runs/" + encodeURIComponent(r.run_id));
-  });
+  const workflow = d.type === "workflow";
+  const runDraft = workflowRunDrafts.get(id) ?? {
+    params: JSON.stringify(d.input.params || {}, null, 2), key: newKey(),
+    identityOpen: false, pending: false, uncertain: false, error: "",
+  };
+  workflowRunDrafts.set(id, runDraft);
+  const paramsInput = h("textarea", { id: "run-params-json", rows: 4, text: runDraft.params,
+    oninput: () => { runDraft.params = paramsInput.value; } });
+  const keyInput = h("input", { id: "run-key", value: runDraft.key, size: 44,
+    oninput: () => { runDraft.key = keyInput.value; } });
+  const rotateKey = h("button", { type: "button", text: "New key", onclick: () => {
+    if (runDraft.pending || !isCurrent() ||
+        (runDraft.uncertain && !confirm("The previous request may already have started. Create a new key for a separate run?"))) return;
+    keyInput.value = runDraft.key = newKey();
+    runDraft.uncertain = false;
+    runDraft.error = "";
+    syncRun();
+  } });
+  const identity = h("details", { open: runDraft.identityOpen, ontoggle: () => {
+    if (identity.isConnected) runDraft.identityOpen = identity.open;
+  } },
+    h("summary", { text: "Request identity" }),
+    h("label", {}, "Request key (reuse after a lost response; a new key is a new run)", keyInput), rotateKey);
+  const runButton = h("button", { type: "button", id: "wf-run", class: "primary", onclick: async () => {
+    if (!isCurrent() || !w.enabled || runDraft.pending) return;
+    runDraft.params = paramsInput.value;
+    runDraft.key = keyInput.value;
+    let params;
+    try { params = F.parseJson(runDraft.params || "{}"); }
+    catch (error) { runDraft.error = error.message; syncRun(); return; }
+    runDraft.pending = true;
+    runDraft.error = "";
+    syncRun();
+    try {
+      const result = await F.call("run", { work_id: id, key: runDraft.key, params });
+      if (typeof result?.run_id !== "string" || !result.run_id) throw Error("Forge returned no run ID.");
+      workflowRunDrafts.delete(id);
+      if (F.connected() && onDetail()) go("#/runs/" + encodeURIComponent(result.run_id));
+    } catch (error) {
+      runDraft.uncertain ||= !error.status || error.status >= 500;
+      runDraft.error = error.message || String(error);
+    } finally {
+      runDraft.pending = false;
+      // Refresh may have rendered a new form for this same in-flight request.
+      runDraft.sync();
+    }
+  } });
+  function syncRun() {
+    const {pending, uncertain, error} = runDraft;
+    paramsInput.readOnly = keyInput.readOnly = pending || uncertain;
+    rotateKey.disabled = pending;
+    runButton.disabled = pending || !w.enabled;
+    runButton.textContent = pending ? "Starting…" : uncertain ? "Retry same request" : workflow ? "Run workflow" : "Run work";
+    alertBox(diag, pending ? "Starting run…" : uncertain && error
+      ? "Could not confirm the run. Retrying uses the same request key and parameters. " + error : error, pending ? "info" : "error");
+  }
+  runDraft.sync = syncRun;
+  syncRun();
   const pendingToggle = pendingWorkflowToggles.get(id);
   const toggle = h("button", { type: "button", id: "wf-toggle", text: w.enabled ? "Disable" : "Enable",
     disabled: Boolean(pendingToggle), onclick: async () => {
@@ -800,7 +852,6 @@ async function workflowDetail(id, afterToggle = false) {
       }
     } });
   if (pendingToggle) pendingToggle.button = toggle;
-  const workflow = d.type === "workflow";
   const runTitle = h("h3", { id: "wf-run-title", tabindex: "-1", text: "Run on demand" });
   const runHistory = "#/runs?work=" + encodeURIComponent(id);
   body.replaceChildren(
@@ -820,11 +871,8 @@ async function workflowDetail(id, afterToggle = false) {
     h("section", { class: "card wf-run-card", "aria-labelledby": "wf-run-title" },
       runTitle,
       h("label", { class: "wide" }, "Parameters JSON (overrides defaults shallowly)", paramsInput),
-      h("details", {}, h("summary", { text: "Request identity" }),
-        h("label", {}, "Request key (reuse after a lost response; a new key is a new run)", keyInput),
-        h("button", { type: "button", text: "New key", onclick: () => { keyInput.value = newKey(); } })),
-      h("div", { class: "row-actions" },
-        h("button", { type: "button", id: "wf-run", class: "primary", text: workflow ? "Run workflow" : "Run work", disabled: !w.enabled, onclick: run }), toggle),
+      identity,
+      h("div", { class: "row-actions" }, runButton, toggle),
       diag)),
     workflow ? null : h("section", { class: "card", "aria-labelledby": "wf-definition-title" },
       h("h3", { id: "wf-definition-title", text: "Definition" }),
