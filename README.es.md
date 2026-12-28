@@ -67,7 +67,7 @@ Instala la CLI publicada sin clonar ni compilar Forge:
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash
 ```
 
-Continúa solo cuando el instalador muestre `Installed forge v0.4.0`. Verifica el ejecutable instalado (debe indicar `0.4.0`) y añádelo al PATH de esta terminal:
+Continúa solo cuando el instalador muestre `Installed forge` y la etiqueta de la versión estable seleccionada. Verifica que el ejecutable indique esa versión y añádelo al PATH de esta terminal:
 
 ```bash
 "$HOME/.soulsteads/bin/soulsteads-forge" --version

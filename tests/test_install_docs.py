@@ -56,7 +56,7 @@ class InstallDocsTests(unittest.TestCase):
                 (install,) = [b for b in blocks if "/main/install.sh" in b]
                 self.assertEqual(install.strip(), "curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash")
                 (verify,) = [b for b in blocks if '"$HOME/.soulsteads/bin/soulsteads-forge" --version' in b]
-                self.assertIn("Installed forge v0.4.0", (ROOT / doc).read_text())
+                self.assertIn("Installed forge", (ROOT / doc).read_text())
                 # A bare shell pipeline cannot propagate an empty curl failure.
                 # Never chain verification or subsequent setup to that status.
                 fixture_command(self.bin / "curl", "exit 22")

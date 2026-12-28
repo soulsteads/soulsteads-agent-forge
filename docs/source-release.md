@@ -14,3 +14,7 @@ python3 scripts/check_notices.py --revision HEAD
 To export a source archive, run `python3 scripts/export_source.py HEAD OUTPUT`, where `OUTPUT` is a new directory outside the repository. The exporter reads only regular files from the selected Git commit and records mode, size and SHA-256 in a separate manifest. Local edits, untracked files, and Git history are not included. Use an operator-owned output directory; neither it nor its parents may be symbolic links.
 
 See [verification](support.md#verification) for build and test commands. A verified source archive is not evidence of a deployed service or a hosted CI result.
+
+## Maintain the root installer
+
+`install.sh` is self-contained generated Bash from [Platform at `3e17c0f`](https://github.com/soulsteads/soulsteads-platform/tree/3e17c0f9440ac65643f5184431249c865fe5781a/tooling/installer). Maintainers can reproduce it from that exact Platform checkout with `python3 -B tooling/installer/generate_dynamic.py forge --check /absolute/path/to/install.sh`. The existing source verification hook checks the independently fixed generated-script SHA-256. No runtime Platform fetch is needed. The installed CLI is checked against the selected release version; a differing existing executable is not overwritten. PostgreSQL provisioning remains a separate operator step.

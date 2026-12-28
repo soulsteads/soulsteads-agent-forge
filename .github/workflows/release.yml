@@ -64,6 +64,16 @@ jobs:
           fi
       - name: Verify pinned Platform submodule and source snapshots
         run: bash scripts/verify-platform.sh
+      - name: Exercise the stable root installer on this native runner
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          install_home=$(mktemp -d "$RUNNER_TEMP/forge-published-install.XXXXXXXX")
+          install_home=$(cd "$install_home" && pwd -P)
+          trap 'rm -rf -- "$install_home"' EXIT
+          cat install.sh | env -u SOULSTEADS_BIN_DIR HOME="$install_home" TMPDIR="$install_home" bash
+          test -x "$install_home/.soulsteads/bin/soulsteads-forge"
+          "$install_home/.soulsteads/bin/soulsteads-forge" --version
       - name: Test release manifest validation
         run: |
           python3 -B platform/tooling/tests/test_platform_release.py
