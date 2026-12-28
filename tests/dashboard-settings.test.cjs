@@ -37,8 +37,9 @@ function fixture() {
     return !current || typeof current !== "object" ? [] :
       Array.isArray(current) ? current.flatMap(all) : [current, ...current.children.flatMap(all)];
   }
+  let generation = 1;
   const context = vm.createContext({
-    h: node, U: { parseHash: () => ({ view: "settings" }) },
+    h: node, U: { parseHash: () => ({ view: "settings" }), routeGeneration: () => generation },
     td: (...children) => node("td", {}, ...children),
     chip: text => node("span", { text }),
     table: (_head, rows, attrs) => node("table", attrs, rows),
@@ -68,10 +69,22 @@ function fixture() {
       unset: all(tr).find(el => el.attrs.class === "unset"),
     };
   }
-  return { init: () => context.settings(), row, diag, writes };
+  return { init: () => context.settings(), changeRoute: () => ++generation, row, diag, writes };
 }
 const key = "database.max_connections";
 const neighborKey = "database.url_env";
+
+test("a pending settings reload cannot overwrite a draft after leaving and returning", async () => {
+  const f = fixture();
+  await f.init();
+  const editor = f.row(key);
+  const pending = f.init();
+  f.changeRoute();
+  editor.input.fill("23");
+  await pending;
+  assert.equal(f.row(key).input, editor.input);
+  assert.equal(editor.input.value, "23");
+});
 
 test("a confirmed setting save updates only the saved cell and preserves other editors", async () => {
   const f = fixture();
