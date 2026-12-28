@@ -119,6 +119,11 @@ within 15 minutes. Use `setup --require-setup-code` to enter a code from a
 private terminal. To reopen an existing home, use `serve` with its current
 database. Existing shared environments use their established setup path.
 
+With the Linux Forge desktop app installed, open the running dashboard with
+`soulsteads-forge app`. Pass `--port` when using a different listener.
+To complete fresh owner setup in the app, add `--open-setup` with the
+absolute path printed by setup.
+
 Open <http://127.0.0.1:8110/> in a browser on the machine running Forge. Look up
 `actors.operator.token` in the private file `$FORGE_HOME/config.json`, then
 paste that token into the dashboard's **Sign in** form. This is the Forge

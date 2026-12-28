@@ -33,6 +33,14 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     Init,
+    /// Open the independently installed Forge desktop app.
+    App {
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
+        port: Option<u16>,
+        /// Open a fresh installation's private enrollment launcher.
+        #[arg(long)]
+        open_setup: Option<PathBuf>,
+    },
     /// Start a new local Forge home and register the first browser owner.
     Setup {
         /// Local dashboard port.
@@ -216,6 +224,10 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         settings::client_url(&home, &overrides, env)
     };
     let command = match cli.command {
+        Command::App { port, open_setup } => {
+            return product_app::launch("forge", port, open_setup.as_deref())
+                .map_err(|error| settings::ConfigError(error.to_string()).into());
+        }
         Command::Mcp => {
             let url = client_url()?;
             return agent_forge::mcp::serve(url, cli.token_env).await;
@@ -692,3 +704,5 @@ mod tests {
         );
     }
 }
+#[path = "../vendor/soulsteads-platform/product_app.rs"]
+mod product_app;

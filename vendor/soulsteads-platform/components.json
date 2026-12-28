@@ -66,6 +66,12 @@
       "sha256": "bdf0f531b45c8be84e3689aed779b8bb64dbe33becb4b8b5a7587b1d4bc54fdb",
       "source": "crates/platform-auth/src/owner_input.rs"
     },
+    "rust-product-app": {
+      "bytes": 8230,
+      "file": "product_app.rs",
+      "sha256": "5496a0c4554ca09765289b07418ab89346ac3d054bf2a10ca9c409b3ddcf8eb3",
+      "source": "crates/platform-core/src/product_app.rs"
+    },
     "rust-product-json-fields": {
       "bytes": 6654,
       "file": "product_json_fields.rs",
@@ -99,5 +105,5 @@
   },
   "repository": "https://github.com/soulsteads/soulsteads-platform",
   "schema_version": 1,
-  "source_commit": "828c2f9c92308a651c19890746bc147fd0bcea3a"
+  "source_commit": "a946fa985e9eb2a2c29b785ff5934086a713ddfe"
 }

@@ -220,6 +220,7 @@ vendor/soulsteads-platform/local_registration.rs
 vendor/soulsteads-platform/owner_input.rs
 vendor/soulsteads-platform/platform_json_pairs.py
 vendor/soulsteads-platform/platform_release.py
+vendor/soulsteads-platform/product_app.rs
 vendor/soulsteads-platform/product_json_fields.rs
 vendor/soulsteads-platform/product_settings.rs
 vendor/soulsteads-platform/strict_json.rs
