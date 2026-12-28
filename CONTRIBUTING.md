@@ -22,6 +22,14 @@ For a bug report, include the version or commit, the steps to reproduce, and wha
 
 ## Check your change locally
 
+From the repository root, `./build.sh` builds the locked release profile and
+reuses Cargo's incremental cache. It does not install anything by default. To
+copy the binary into a directory you explicitly choose, run
+`./build.sh --install-dir /path/to/bin` (requires Python 3). A different existing
+binary is not silently overwritten. `./build.sh --help` lists the options.
+The default executable is `target/release/soulsteads-forge` (Cargo honors your
+configured target directory).
+
 Use the Rust toolchain pinned by CI and Python 3. From the repository root, run the checks relevant to your change:
 
 ```sh
