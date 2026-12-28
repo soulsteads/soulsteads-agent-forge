@@ -15,7 +15,7 @@ use std::{net::SocketAddr, sync::Arc};
 #[path = "local_setup.rs"]
 mod local_setup;
 pub(crate) use local_setup::LocalRegistration;
-pub use local_setup::prepare_fresh_home;
+pub use local_setup::{pending_setup_app, prepare_fresh_home};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {

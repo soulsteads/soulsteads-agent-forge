@@ -225,6 +225,33 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
     };
     let command = match cli.command {
         Command::App { port, open_setup } => {
+            let home = settings::resolve_home(cli.home.clone(), env).ok();
+            let pending = if let Some(path) = open_setup.as_deref() {
+                path.parent()
+                    .and_then(agent_forge::server::pending_setup_app)
+                    .filter(|(_, candidate)| candidate == path)
+            } else {
+                home.as_deref()
+                    .and_then(agent_forge::server::pending_setup_app)
+            };
+            let port = product_app::preferred_port("forge", port)
+                .map_err(|error| settings::ConfigError(error.to_string()))?
+                .or_else(|| pending.as_ref().map(|(port, _)| *port))
+                .or_else(|| {
+                    let endpoint = settings::client_url(home.as_deref()?, &overrides, env).ok()?;
+                    let uri: axum::http::Uri = endpoint.parse().ok()?;
+                    if uri.scheme_str() == Some("http") && uri.host() == Some("127.0.0.1") {
+                        uri.port_u16()
+                            .filter(|port| *port != settings::DEFAULT_PORT)
+                    } else {
+                        None
+                    }
+                });
+            let open_setup = open_setup.or_else(|| {
+                pending
+                    .filter(|(setup_port, _)| Some(*setup_port) == port)
+                    .map(|(_, path)| path)
+            });
             return product_app::launch("forge", port, open_setup.as_deref())
                 .map_err(|error| settings::ConfigError(error.to_string()).into());
         }
@@ -484,7 +511,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                         "Set FORGE_DATABASE_URL to an empty dedicated local PostgreSQL database."
                     )
                 })?;
-            agent_forge::server::prepare_fresh_home(&home, &config).await?;
+            agent_forge::server::prepare_fresh_home(&home, &config, port).await?;
             let policy = agent_forge::core::load_policy(&home)?;
             let overrides = Overrides {
                 host: Some(std::net::Ipv4Addr::LOCALHOST.into()),

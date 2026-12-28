@@ -35,7 +35,11 @@ impl LocalRegistration {
     }
 }
 
-pub async fn prepare_fresh_home(home: &Path, database_url: &str) -> Result<()> {
+pub async fn prepare_fresh_home(
+    home: &Path,
+    database_url: &str,
+    setup_port: Option<u16>,
+) -> Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     use tokio_postgres::{Config, NoTls, config::Host};
     if rustix::process::geteuid().is_root() {
@@ -89,7 +93,52 @@ pub async fn prepare_fresh_home(home: &Path, database_url: &str) -> Result<()> {
     }
     fs::DirBuilder::new().mode(0o700).create(home)?;
     // Preparing a new PostgreSQL database includes first-run migrations.
-    crate::core::init_new(home, Some(30))
+    crate::core::init_new(home, Some(30), setup_port)
+}
+
+/// Find the port from a private launch file, then verify the entire document and expiry.
+pub fn pending_setup_app(home: &Path) -> Option<(u16, PathBuf)> {
+    let path = home.join(registration::FILE);
+    let content = crate::safety::read_private(&path).ok()?;
+    if content.len() > 4096 {
+        return None;
+    }
+    let content = std::str::from_utf8(&content).ok()?;
+    let (_, target) = content.split_once(r#"<form method="post" action="http://127.0.0.1:"#)?;
+    let (port, _) = target.split_once(registration::PATH)?;
+    let port = port.parse().ok()?;
+    let registration = registration::Registration::load(home, port, "forge").ok()??;
+    registration.pending().then_some((port, path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn native_app_uses_only_the_current_private_forge_launcher() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
+        let ticket = "fake-test-registration-proof-without-host-api-authority";
+        let port = 18139;
+        let path = registration::publish(&home, port, ticket, "forge").unwrap();
+        assert_eq!(pending_setup_app(&home), Some((port, path.clone())));
+
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        assert!(pending_setup_app(&home).is_none());
+        fs::remove_file(&path).unwrap();
+        registration::publish(&home, port, ticket, "workboard").unwrap();
+        assert!(pending_setup_app(&home).is_none());
+        fs::remove_file(&path).unwrap();
+        registration::publish(&home, port, ticket, "forge").unwrap();
+        let invite = registration::Registration::load(&home, port, "forge")
+            .unwrap()
+            .unwrap();
+        assert!(invite.exchange(ticket).unwrap().is_some());
+        assert!(pending_setup_app(&home).is_none());
+    }
 }
 
 pub(crate) fn open_browser(path: &Path) {

@@ -260,10 +260,14 @@ pub fn init(home: &Path) -> Result<()> {
         load_policy(home)?;
         return Ok(());
     }
-    init_new(home, None)
+    init_new(home, None, None)
 }
 
-pub(crate) fn init_new(home: &Path, connect_timeout_seconds: Option<u64>) -> Result<()> {
+pub(crate) fn init_new(
+    home: &Path,
+    connect_timeout_seconds: Option<u64>,
+    setup_port: Option<u16>,
+) -> Result<()> {
     // Only the home and its config are created here. The state directory (and its
     // owner lock) belong to the layout the service resolves from config.json/env at
     // `serve`, so init never leaves a stray state/owner.lock at a location a config
@@ -278,6 +282,9 @@ pub(crate) fn init_new(home: &Path, connect_timeout_seconds: Option<u64>) -> Res
     let mut policy = json!({"home_id":hex(&id),"actors":{"operator":{"token":hex(&key),"capabilities":["read","register","execute","schedule","reconcile","plugins","approve","configure","transfer"],"types":["echo","fail","model","agent","workflow","harness","approval"]}},"models":{},"plugins":{},"runners":{}});
     if let Some(seconds) = connect_timeout_seconds {
         policy["database"] = json!({"connect_timeout_seconds": seconds});
+    }
+    if let Some(port) = setup_port.filter(|port| *port != 0) {
+        policy["server"] = json!({"port": port});
     }
     safety::write_new(
         &settings::config_file(home),

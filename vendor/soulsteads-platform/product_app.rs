@@ -15,9 +15,7 @@ const PRODUCTS: &[&str] = &[
     "router",
 ];
 
-/// Replace the product CLI with the separately installed Linux desktop
-/// executable and keep the desktop session's existing environment.
-pub fn launch(product: &str, port: Option<u16>, open_setup: Option<&Path>) -> io::Result<()> {
+fn validate(product: &str, port: Option<u16>) -> io::Result<()> {
     if !PRODUCTS.contains(&product) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -30,6 +28,25 @@ pub fn launch(product: &str, port: Option<u16>, open_setup: Option<&Path>) -> io
             "Choose a nonzero local port.",
         ));
     }
+    Ok(())
+}
+
+/// Resolve an explicit port, then the user's per-product desktop preference.
+/// Only discover a saved listener or use the product default on `None`.
+/// A setup launcher still needs independent product and port verification.
+pub fn preferred_port(product: &str, explicit: Option<u16>) -> io::Result<Option<u16>> {
+    validate(product, explicit)?;
+    #[cfg(target_os = "linux")]
+    if explicit.is_none() {
+        return linux::preference(product);
+    }
+    Ok(explicit)
+}
+
+/// Replace the product CLI with the separately installed Linux desktop
+/// executable and keep the desktop session's existing environment.
+pub fn launch(product: &str, port: Option<u16>, open_setup: Option<&Path>) -> io::Result<()> {
+    let port = preferred_port(product, port)?;
     if open_setup.is_some_and(|path| {
         !path.is_absolute()
             || path
@@ -55,11 +72,68 @@ pub fn launch(product: &str, port: Option<u16>, open_setup: Option<&Path>) -> io
 #[cfg(target_os = "linux")]
 mod linux {
     use std::{
-        env, fs, io,
+        env, fs,
+        io::{self, Read},
         os::unix::{fs::MetadataExt, process::CommandExt},
         path::{Path, PathBuf},
         process::Command,
     };
+
+    pub(super) fn preference(product: &str) -> io::Result<Option<u16>> {
+        let config = env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or_else(|| {
+                env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .filter(|path| path.is_absolute())
+                    .map(|home| home.join(".config"))
+            });
+        match config {
+            Some(root) => read_preference(&root, product),
+            None => Ok(None),
+        }
+    }
+
+    fn read_preference(root: &Path, product: &str) -> io::Result<Option<u16>> {
+        let path = root
+            .join("soulsteads/desktop")
+            .join(format!("{product}.port"));
+        let invalid = || {
+            io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Use a regular file containing one TCP port from 1 to 65535 at {}, or pass --port PORT.", path.display()),
+        )
+        };
+        let before = match fs::symlink_metadata(&path) {
+            Ok(value) => value,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        // Do not block on a pipe, follow a file link or read an arbitrary data file.
+        if !before.is_file() || before.len() > 64 || !trusted_owner(&before, effective_uid()?) {
+            return Err(invalid());
+        }
+        let file = fs::File::open(&path)?;
+        let info = file.metadata()?;
+        if info.dev() != before.dev() || info.ino() != before.ino() {
+            return Err(invalid());
+        }
+        let mut contents = String::new();
+        file.take(65)
+            .read_to_string(&mut contents)
+            .map_err(|_| invalid())?;
+        let value = contents.trim();
+        if contents.len() > 64 || !value.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(invalid());
+        }
+        value
+            .parse::<u16>()
+            .ok()
+            .filter(|port| *port != 0)
+            .map(Some)
+            .ok_or_else(invalid)
+    }
 
     pub(super) fn launch(
         product: &str,
@@ -171,6 +245,55 @@ mod linux {
             os::unix::fs::{symlink, DirBuilderExt, PermissionsExt},
             time::{SystemTime, UNIX_EPOCH},
         };
+
+        #[test]
+        fn explicit_ports_win_and_preferences_are_local_to_one_product() -> io::Result<()> {
+            assert_eq!(
+                super::super::preferred_port("router", Some(4014))?,
+                Some(4014)
+            );
+            assert!(super::super::preferred_port("router", Some(0)).is_err());
+            assert!(super::super::preferred_port("../elsewhere", None).is_err());
+            let scratch = env::temp_dir().join(format!(
+                "soulsteads-port-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            let dir = scratch.join("soulsteads/desktop");
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .recursive(true)
+                .create(&dir)?;
+            let result = (|| -> io::Result<()> {
+                let path = dir.join("router.port");
+                assert_eq!(read_preference(&scratch, "router")?, None);
+                fs::write(&path, " 4199\n")?;
+                assert_eq!(read_preference(&scratch, "router")?, Some(4199));
+                assert_eq!(read_preference(&scratch, "messaging")?, None);
+                for input in [
+                    "",
+                    "0",
+                    "65536",
+                    "4\n5",
+                    "+80",
+                    "http://localhost:4100",
+                    &"1".repeat(65),
+                ] {
+                    fs::write(&path, input)?;
+                    assert!(read_preference(&scratch, "router").is_err());
+                }
+                fs::remove_file(&path)?;
+                fs::write(dir.join("workboard.port"), "7878")?;
+                symlink("workboard.port", &path)?;
+                assert!(read_preference(&scratch, "router").is_err());
+                Ok(())
+            })();
+            fs::remove_dir_all(scratch)?;
+            result
+        }
 
         #[test]
         fn finds_only_the_fixed_executable_in_a_trusted_installation() -> io::Result<()> {

@@ -120,9 +120,10 @@ private terminal. To reopen an existing home, use `serve` with its current
 database. Existing shared environments use their established setup path.
 
 With the Linux Forge desktop app installed, open the running dashboard with
-`soulsteads-forge app`. Pass `--port` when using a different listener.
-To complete fresh owner setup in the app, add `--open-setup` with the
-absolute path printed by setup.
+`soulsteads-forge app`. While first-owner setup is pending, this opens the
+private launcher for the selected Forge home on its setup port. Pass `--home`
+to select another home, or `--port` and `--open-setup` to select a listener
+and launcher explicitly.
 
 Open <http://127.0.0.1:8110/> in a browser on the machine running Forge. Look up
 `actors.operator.token` in the private file `$FORGE_HOME/config.json`, then
