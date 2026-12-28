@@ -14,6 +14,10 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[path = "../vendor/soulsteads-platform/user_service.rs"]
+#[allow(dead_code)]
+mod user_service;
+
 const MANAGER_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A unit name: lowercase letters, digits and dashes, without the suffix.
@@ -30,6 +34,141 @@ pub fn unit_name(name: Option<&str>) -> Result<String> {
         );
     }
     Ok(format!("{name}{}", settings::SERVICE_SUFFIX))
+}
+
+fn user_definition(name: Option<&str>) -> Result<(String, String, PathBuf)> {
+    let unit = unit_name(name)?;
+    let label = format!("org.soulsteads.{}", unit.trim_end_matches(".service"));
+    let path = if cfg!(target_os = "macos") {
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .ok_or_else(|| {
+                settings::ConfigError("Set HOME to an absolute path for LaunchAgent setup.".into())
+            })?;
+        home.join("Library/LaunchAgents")
+            .join(format!("{label}.plist"))
+    } else {
+        settings::systemd_user_dir(&settings::process_env)?.join(&unit)
+    };
+    Ok((unit, label, path))
+}
+
+pub fn control_user(action: &str, name: Option<&str>, home: &Path, json: bool) -> Result<String> {
+    let (unit, label, path) = user_definition(name)?;
+    let executable = std::env::current_exe()?;
+    if cfg!(target_os = "linux") && path.exists() && action != "status" {
+        use rustix::fs::{Mode, OFlags, open};
+        use std::io::Read;
+        let descriptor = open(
+            &path,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+            Mode::empty(),
+        )
+        .map_err(|_| {
+            settings::ConfigError("Could not open the existing Forge service definition.".into())
+        })?;
+        let mut text = String::new();
+        let file = std::fs::File::from(descriptor);
+        if !file.metadata()?.is_file() {
+            return settings::refuse("The Forge user service definition must be a regular file.");
+        }
+        file.take(65537).read_to_string(&mut text)?;
+        let line = format!("# Home: {}", home.display());
+        if text.len() > 65536
+            || !text.starts_with(settings::SERVICE_MARKER)
+            || !text.lines().any(|row| row == line)
+        {
+            return settings::refuse(format!("{unit} was not installed for this Forge home."));
+        }
+    }
+    user_service::control(&unit, Some(&label), &path, &executable, action, json)
+        .map_err(|error| settings::ConfigError(error.to_string()).into())
+}
+
+pub fn install_launch_agent(
+    action: &str,
+    settings: &Settings,
+    policy: &Policy,
+    name: Option<&str>,
+    env_file: Option<&Path>,
+    start: bool,
+) -> Result<Value> {
+    use std::io::Write;
+    if env_file.is_some() || !required_variables(settings, policy).is_empty() {
+        return settings::refuse(
+            "A Forge LaunchAgent reads its database URL from the private Forge config.json. Keep the URL there before installing.",
+        );
+    }
+    let (unit, label, path) = user_definition(name)?;
+    let executable = std::env::current_exe()?;
+    let host = settings.server.host.to_string();
+    let port = settings.server.port.to_string();
+    let arguments = [
+        executable
+            .to_str()
+            .ok_or_else(|| settings::ConfigError("Executable path must be valid UTF-8.".into()))?,
+        "--home",
+        settings
+            .paths
+            .home
+            .to_str()
+            .ok_or_else(|| settings::ConfigError("Forge home must be valid UTF-8.".into()))?,
+        "serve",
+        "--host",
+        &host,
+        "--port",
+        &port,
+    ];
+    let mut text = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>{label}</string>
+<key>ProgramArguments</key><array>
+"#
+    );
+    for argument in arguments {
+        if argument.chars().any(char::is_control) {
+            return settings::refuse("A LaunchAgent argument contains a control character.");
+        }
+        text.push_str("<string>");
+        text.push_str(
+            &argument
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;"),
+        );
+        text.push_str("</string>\n");
+    }
+    text.push_str("</array>\n<key>Umask</key><integer>63</integer>\n<key>RunAtLoad</key><true/>\n<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n</dict></plist>\n");
+    if action == "preview" {
+        return Ok(json!({"unit":label,"path":path,"text":text}));
+    }
+    if action != "install" {
+        return settings::refuse("Choose service preview or service install.");
+    }
+    let directory = path.parent().ok_or_else(|| {
+        settings::ConfigError("Could not locate the LaunchAgent directory.".into())
+    })?;
+    std::fs::create_dir_all(directory)?;
+    if path.exists() {
+        if !std::fs::symlink_metadata(&path)?.is_file() || std::fs::read_to_string(&path)? != text {
+            return settings::refuse("The LaunchAgent already exists with another definition.");
+        }
+    } else {
+        let mut stage = tempfile::NamedTempFile::new_in(directory)?;
+        stage.write_all(text.as_bytes())?;
+        stage.as_file().sync_all()?;
+        stage.persist_noclobber(&path)?;
+    }
+    if start {
+        user_service::control(&unit, Some(&label), &path, &executable, "enable", false)
+            .map_err(|error| settings::ConfigError(error.to_string()))?;
+        user_service::control(&unit, Some(&label), &path, &executable, "start", false)
+            .map_err(|error| settings::ConfigError(error.to_string()))?;
+    }
+    Ok(json!({"unit":label,"path":path,"installed":true,"started":start}))
 }
 
 /// One argument of an `ExecStart=` line, quoted for systemd.

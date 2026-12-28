@@ -423,7 +423,14 @@ A home upgraded from before the approval/configure/transfer milestone has operat
 
 * `soulsteads-forge runners test NAME` (API/MCP `runner_test`, the **Test** button in Providers) probes one runner profile now, bypassing the 30-second listing cache: the executable, the sandbox launcher (Pi), the harness version, and whether each passed-through environment variable is set (names only). It runs the harness with `--version` only: it sends no prompt and uses no model.
 * `soulsteads-forge definitions export [--output FILE]` and `definitions import FILE [--replace] [--dry-run]` (API/MCP `definitions_export`/`definitions_import`, the Transfer view) move your work and schedule definitions as one JSON document (plugin-owned ones are excluded). Import validates **everything first** with your authority (the same checks as `work register` and `schedules create`) and refuses the whole document on any problem, listing each; it is idempotent (re-importing changes nothing); an existing identity with a different definition is a collision, refused unless `--replace`, which replaces work only if it has no unsettled run and edits a schedule in place (a schedule's work is never changed). Replacing work makes old failed runs of it non-retryable (their admitted definition no longer matches).
-* `soulsteads-forge service preview|install|uninstall|status [--name NAME] [--env-file FILE] [--start]` (API/MCP `service`, the Settings panel) generates a **systemd `--user` unit** from the resolved settings: the binary that ran the command, `--home`, and the resolved listener host and port. The unit never contains the database credential. When the database comes from `FORGE_DATABASE_URL` or `database.url_env`, `--env-file` must name a private (0600) file that defines that variable; the unit refers to it with `EnvironmentFile=` (names are checked, values are never read out). A literal `database.url` in the private `config.json` needs no env file. An existing unit with different content is never overwritten; uninstall removes only a unit carrying this tool's marker **and** this home. Without `systemd --user`, `preview` still prints the unit text. Start/stop/restart are `systemctl --user`'s job.
+* `soulsteads-forge service preview` and `service install` use the current binary, Forge home, and resolved listener. On Linux, the default user unit is `agent-forge.service`. When PostgreSQL comes from `FORGE_DATABASE_URL` or `database.url_env`, supply the private mode-0600 file with `--env-file`. Forge puts the file path in the unit. On macOS, the user LaunchAgent reads `database.url` from the private Forge config.
+
+For user services, run `service start`, `service stop`, `service restart`,
+`service status --json`, `service enable`, or `service disable` directly.
+Use `--name` with a named user instance. Run `service uninstall --yes` to
+remove its service definition while retaining the Forge home and PostgreSQL
+data. Preview, install, and legacy status are also available through the
+existing authorized service operation.
 
 ### Install a system service (Linux)
 

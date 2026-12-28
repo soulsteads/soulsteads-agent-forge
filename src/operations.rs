@@ -362,12 +362,31 @@ pub enum Service {
     Uninstall {
         #[arg(long)]
         name: Option<String>,
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        json: bool,
     },
     /// Whether the unit is installed, active and enabled.
     Status {
         #[arg(long)]
         name: Option<String>,
+        #[arg(long)]
+        json: bool,
     },
+    Start(ServiceControl),
+    Stop(ServiceControl),
+    Restart(ServiceControl),
+    Enable(ServiceControl),
+    Disable(ServiceControl),
+}
+
+#[derive(Args)]
+pub struct ServiceControl {
+    #[arg(long)]
+    pub name: Option<String>,
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Subcommand)]

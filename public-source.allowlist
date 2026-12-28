@@ -214,6 +214,7 @@ vendor/soulsteads-platform/config_postgres.rs
 vendor/soulsteads-platform/config_reviews.rs
 vendor/soulsteads-platform/config_sqlite.rs
 vendor/soulsteads-platform/config_store.rs
+vendor/soulsteads-platform/control.rs
 vendor/soulsteads-platform/database.rs
 vendor/soulsteads-platform/local_decision.rs
 vendor/soulsteads-platform/local_registration.rs
@@ -223,4 +224,8 @@ vendor/soulsteads-platform/platform_release.py
 vendor/soulsteads-platform/product_app.rs
 vendor/soulsteads-platform/product_json_fields.rs
 vendor/soulsteads-platform/product_settings.rs
+vendor/soulsteads-platform/service_launchd.rs
+vendor/soulsteads-platform/service_systemd.rs
 vendor/soulsteads-platform/strict_json.rs
+vendor/soulsteads-platform/systemd_literal.rs
+vendor/soulsteads-platform/user_service.rs

@@ -330,6 +330,15 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             agent_forge::doctor::cli(home, overrides, url, &cli.token_env, json, offline).await
         }
         Command::Service { command } => {
+            let control = |action, options: agent_forge::operations::ServiceControl| {
+                agent_forge::service_unit::control_user(
+                    action,
+                    options.name.as_deref(),
+                    &home,
+                    options.json,
+                )
+                .map(|output| println!("{}", output.trim_end()))
+            };
             let (action, name, env_file, start, scope) = match command {
                 Service::Preview {
                     scope,
@@ -342,8 +351,30 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     env_file,
                     start,
                 } => ("install", name, env_file, start, scope),
-                Service::Uninstall { name } => ("uninstall", name, None, false, Default::default()),
-                Service::Status { name } => ("status", name, None, false, Default::default()),
+                Service::Uninstall { yes, name, json } => {
+                    if !yes {
+                        return Err(settings::ConfigError(
+                            "Pass --yes to uninstall the Forge user service.".into(),
+                        )
+                        .into());
+                    }
+                    return control(
+                        "uninstall",
+                        agent_forge::operations::ServiceControl { name, json },
+                    );
+                }
+                Service::Status { name, json } if json || cfg!(target_os = "macos") => {
+                    return control(
+                        "status",
+                        agent_forge::operations::ServiceControl { name, json },
+                    );
+                }
+                Service::Status { name, .. } => ("status", name, None, false, Default::default()),
+                Service::Start(options) => return control("start", options),
+                Service::Stop(options) => return control("stop", options),
+                Service::Restart(options) => return control("restart", options),
+                Service::Enable(options) => return control("enable", options),
+                Service::Disable(options) => return control("disable", options),
             };
             if !scope.system && scope.run_as.is_some() {
                 return Err(agent_forge::settings::ConfigError(
@@ -384,18 +415,29 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             } else {
                 let policy = agent_forge::core::load_policy(&home)?;
                 let resolved = Settings::resolve(home, &policy, &overrides, env)?;
-                agent_forge::service_unit::run(
-                    action,
-                    &resolved,
-                    &policy,
-                    agent_forge::service_unit::Request {
-                        name: name.as_deref(),
-                        env_file: env_file.as_deref(),
+                if cfg!(target_os = "macos") {
+                    agent_forge::service_unit::install_launch_agent(
+                        action,
+                        &resolved,
+                        &policy,
+                        name.as_deref(),
+                        env_file.as_deref(),
                         start,
-                    },
-                    agent_forge::settings::systemd_user_dir(env)?,
-                )
-                .await?
+                    )?
+                } else {
+                    agent_forge::service_unit::run(
+                        action,
+                        &resolved,
+                        &policy,
+                        agent_forge::service_unit::Request {
+                            name: name.as_deref(),
+                            env_file: env_file.as_deref(),
+                            start,
+                        },
+                        agent_forge::settings::systemd_user_dir(env)?,
+                    )
+                    .await?
+                }
             };
             if action == "preview" {
                 print!("{}", result["text"].as_str().unwrap_or(""));
