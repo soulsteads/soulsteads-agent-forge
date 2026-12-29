@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# Product-owned guidance after the verified generated installer.
+forge_release() (
+# BEGIN PLATFORM GENERATED RELEASE INSTALLER
+#!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Keep this top-level block intact: a truncated stream cannot start the installer.
 {
@@ -381,4 +385,35 @@ case ":$PATH:" in
   *) printf 'For this terminal: export PATH=%q:"$PATH"\n' "$bin_dir";;
 esac
 printf 'No service was started. Next: %s\n' "$setup"
+}
+# END PLATFORM GENERATED RELEASE INSTALLER
+)
+
+forge_release_with_hints() (
+    set -e
+    # Do not use a conditional: it would suppress the installer's errexit.
+    forge_release "$@"
+    for arg in "$@"; do
+        case "$arg" in --help|-h|--dry-run) exit 0;; esac
+    done
+    bin_dir=${SOULSTEADS_BIN_DIR:-$HOME/.soulsteads/bin}
+    binary="${bin_dir%/}/soulsteads-forge"
+    # Use the installed binary's advertised top-level CLI, not an unknown
+    # app argument that older releases may interpret as a config filename.
+    help=$("$binary" --help 2>/dev/null) || help=
+    if [[ $(uname -s) != Linux ]]; then
+        printf '%s\n' 'Native desktop is currently Linux-only; use the browser on macOS.'
+    elif [[ $help =~ (^|$'\n')[[:space:]]+app[[:space:]]+Open[[:space:]] ]]; then
+        printf 'Desktop command (separately installed Linux desktop app required): %q app\n' "$binary"
+    else
+        printf '%s\n' 'Desktop command is not available in this installed build; use the browser.'
+    fi
+    printf '%s\n' 'Default browser URL once configured and started: http://127.0.0.1:8110/'
+    printf '%s\n' 'First prepare a dedicated PostgreSQL database and configure Forge as described in the setup guide above.'
+    printf 'Then start Forge in this terminal: %q serve --host 127.0.0.1 --port 8110\n' "$binary"
+)
+
+# Keep all executable invocations inside this final complete compound block.
+{
+    forge_release_with_hints "$@"
 }

@@ -74,4 +74,7 @@ printf '%s  %s\n' '63f909549c59d375affb37ab40a3cf3dc72198af565256afda91589af4079
 # Self-contained root installer generated from separately reviewed Platform
 # 147755eab640fb8271acab05cb8f6dd97f81062c (not the runtime gitlink).
 [[ -f install.sh && ! -L install.sh && -x install.sh ]]
-printf '%s  %s\n' '554207ca019e1aab2561a90527ca2e8cc06ce641882985a9514e36fcf735c95d' 'install.sh' | shasum -a 256 -c -
+# Verify the product-owned wrapper and the unchanged canonical generated fragment.
+printf '%s  %s\n' 'b09a6d02f6b989012e8214797c799f672adb1e0a3f0ae2c388af803816baa53d' 'install.sh' | shasum -a 256 -c -
+generated_installer_sha=$(awk '$0 == "# BEGIN PLATFORM GENERATED RELEASE INSTALLER" { inside=1; next } $0 == "# END PLATFORM GENERATED RELEASE INSTALLER" { inside=0; next } inside { print }' install.sh | shasum -a 256)
+[[ ${generated_installer_sha%% *} == '554207ca019e1aab2561a90527ca2e8cc06ce641882985a9514e36fcf735c95d' ]]

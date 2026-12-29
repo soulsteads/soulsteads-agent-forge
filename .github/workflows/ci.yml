@@ -55,11 +55,25 @@ jobs:
         run: |
           qa_home=$(mktemp -d "$RUNNER_TEMP/agent-forge-release-install.XXXXXXXX")
           trap 'rm -rf -- "$qa_home"' EXIT
-          cat install.sh | env -u SOULSTEADS_BIN_DIR HOME="$qa_home" TMPDIR="$qa_home" XDG_CONFIG_HOME="$qa_home/.config" XDG_DATA_HOME="$qa_home/.local/share" bash -s -- --version v0.4.0
+          cat install.sh | env -u SOULSTEADS_BIN_DIR HOME="$qa_home" TMPDIR="$qa_home" XDG_CONFIG_HOME="$qa_home/.config" XDG_DATA_HOME="$qa_home/.local/share" bash -s -- --version v0.4.0 | tee "$qa_home/install.log"
+          grep -Fx 'Default browser URL once configured and started: http://127.0.0.1:8110/' "$qa_home/install.log"
+          grep -F 'No service was started.' "$qa_home/install.log"
+          if grep -Eq '^  app[[:space:]]+Open[[:space:]]' <<< "$("$qa_home/.soulsteads/bin/soulsteads-forge" --help)"; then
+            grep -Fx "Desktop command (separately installed Linux desktop app required): $(printf '%q app' "$qa_home/.soulsteads/bin/soulsteads-forge")" "$qa_home/install.log"
+          else
+            grep -Fx 'Desktop command is not available in this installed build; use the browser.' "$qa_home/install.log"
+          fi
           test -x "$qa_home/.soulsteads/bin/soulsteads-forge"
           test "$("$qa_home/.soulsteads/bin/soulsteads-forge" --version)" = "soulsteads-forge 0.4.0"
           latest_home=$(mktemp -d "$qa_home/latest.XXXXXXXX")
-          cat install.sh | env -u SOULSTEADS_BIN_DIR HOME="$latest_home" TMPDIR="$latest_home" XDG_CONFIG_HOME="$latest_home/.config" XDG_DATA_HOME="$latest_home/.local/share" bash
+          cat install.sh | env -u SOULSTEADS_BIN_DIR HOME="$latest_home" TMPDIR="$latest_home" XDG_CONFIG_HOME="$latest_home/.config" XDG_DATA_HOME="$latest_home/.local/share" bash | tee "$latest_home/install.log"
+          grep -Fx 'Default browser URL once configured and started: http://127.0.0.1:8110/' "$latest_home/install.log"
+          grep -F 'No service was started.' "$latest_home/install.log"
+          if grep -Eq '^  app[[:space:]]+Open[[:space:]]' <<< "$("$latest_home/.soulsteads/bin/soulsteads-forge" --help)"; then
+            grep -Fx "Desktop command (separately installed Linux desktop app required): $(printf '%q app' "$latest_home/.soulsteads/bin/soulsteads-forge")" "$latest_home/install.log"
+          else
+            grep -Fx 'Desktop command is not available in this installed build; use the browser.' "$latest_home/install.log"
+          fi
           test -x "$latest_home/.soulsteads/bin/soulsteads-forge"
           "$latest_home/.soulsteads/bin/soulsteads-forge" --version
       - name: Offline publication safety
