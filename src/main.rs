@@ -162,10 +162,12 @@ enum Command {
         source: PathBuf,
     },
 }
-#[tokio::main(worker_threads = 2)]
-async fn main() -> std::process::ExitCode {
+fn main() -> std::process::ExitCode {
     let cli = Cli::parse();
-    let result = run(cli).await;
+    let result = match &cli.command {
+        Command::App { port, open_setup } => launch_app(&cli, *port, open_setup.clone()),
+        _ => run(cli),
+    };
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
@@ -209,6 +211,48 @@ async fn main() -> std::process::ExitCode {
         }
     }
 }
+// App must run on the original main thread, without the service runtime.
+fn launch_app(cli: &Cli, port: Option<u16>, open_setup: Option<PathBuf>) -> anyhow::Result<()> {
+    use agent_forge::settings::{self, Overrides};
+    let overrides = Overrides {
+        database_url: cli.database_url.clone(),
+        host: None,
+        port: None,
+        url: cli.url.clone(),
+    };
+    let env = &settings::process_env;
+    let home = settings::resolve_home(cli.home.clone(), env).ok();
+    let pending = if let Some(path) = open_setup.as_deref() {
+        path.parent()
+            .and_then(agent_forge::server::pending_setup_app)
+            .filter(|(_, candidate)| candidate == path)
+    } else {
+        home.as_deref()
+            .and_then(agent_forge::server::pending_setup_app)
+    };
+    let port = product_app::preferred_port("forge", port)
+        .map_err(|error| settings::ConfigError(error.to_string()))?
+        .or_else(|| pending.as_ref().map(|(port, _)| *port))
+        .or_else(|| {
+            let endpoint = settings::client_url(home.as_deref()?, &overrides, env).ok()?;
+            let uri: axum::http::Uri = endpoint.parse().ok()?;
+            if uri.scheme_str() == Some("http") && uri.host() == Some("127.0.0.1") {
+                uri.port_u16()
+                    .filter(|port| *port != settings::DEFAULT_PORT)
+            } else {
+                None
+            }
+        });
+    let open_setup = open_setup.or_else(|| {
+        pending
+            .filter(|(setup_port, _)| Some(*setup_port) == port)
+            .map(|(_, path)| path)
+    });
+    product_app::launch("forge", port, open_setup.as_deref())
+        .map_err(|error| settings::ConfigError(error.to_string()).into())
+}
+
+#[tokio::main(worker_threads = 2)]
 async fn run(cli: Cli) -> anyhow::Result<()> {
     use agent_forge::settings::{self, Overrides, Settings};
     let overrides = Overrides {
@@ -224,36 +268,11 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         settings::client_url(&home, &overrides, env)
     };
     let command = match cli.command {
-        Command::App { port, open_setup } => {
-            let home = settings::resolve_home(cli.home.clone(), env).ok();
-            let pending = if let Some(path) = open_setup.as_deref() {
-                path.parent()
-                    .and_then(agent_forge::server::pending_setup_app)
-                    .filter(|(_, candidate)| candidate == path)
-            } else {
-                home.as_deref()
-                    .and_then(agent_forge::server::pending_setup_app)
-            };
-            let port = product_app::preferred_port("forge", port)
-                .map_err(|error| settings::ConfigError(error.to_string()))?
-                .or_else(|| pending.as_ref().map(|(port, _)| *port))
-                .or_else(|| {
-                    let endpoint = settings::client_url(home.as_deref()?, &overrides, env).ok()?;
-                    let uri: axum::http::Uri = endpoint.parse().ok()?;
-                    if uri.scheme_str() == Some("http") && uri.host() == Some("127.0.0.1") {
-                        uri.port_u16()
-                            .filter(|port| *port != settings::DEFAULT_PORT)
-                    } else {
-                        None
-                    }
-                });
-            let open_setup = open_setup.or_else(|| {
-                pending
-                    .filter(|(setup_port, _)| Some(*setup_port) == port)
-                    .map(|(_, path)| path)
-            });
-            return product_app::launch("forge", port, open_setup.as_deref())
-                .map_err(|error| settings::ConfigError(error.to_string()).into());
+        Command::App { .. } => {
+            return Err(settings::ConfigError(
+                "Desktop commands must run on the main thread.".into(),
+            )
+            .into());
         }
         Command::Mcp => {
             let url = client_url()?;
