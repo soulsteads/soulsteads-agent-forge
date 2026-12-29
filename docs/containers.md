@@ -126,8 +126,9 @@ to an equivalent local PostgreSQL 16 image). Then run:
 sh scripts/smoke-container-service.sh "$engine" "$image"
 ```
 
-The test creates disposable Forge and PostgreSQL volumes and containers,
-publishes PostgreSQL only on an engine-assigned host loopback port, and runs
-Forge with host networking as described above. It checks both UI modes,
-authenticated and unauthenticated API responses, and a restart using the same
-home and database. It requires host Python 3; it removes only its own fixtures.
+The test creates disposable containers, a Forge home volume, and an in-memory
+PostgreSQL database. It publishes PostgreSQL only on an engine-assigned host
+loopback port and runs Forge with host networking as described above. It checks
+both UI modes, authenticated and unauthenticated API responses, and a restart
+using the same home and database. It requires host Python 3 and removes its
+fixtures on exit.

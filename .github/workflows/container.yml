@@ -32,3 +32,9 @@ jobs:
         run: "$ENGINE build --tag $IMAGE ."
       - name: Check installed image
         run: sh scripts/smoke-container.sh "$ENGINE" "$IMAGE"
+      - name: Pull the PostgreSQL 16 fixture
+        if: matrix.engine == 'docker'
+        run: docker pull docker.io/library/postgres:16-alpine
+      - name: Check the PostgreSQL-backed service
+        if: matrix.engine == 'docker'
+        run: sh scripts/smoke-container-service.sh "$ENGINE" "$IMAGE"

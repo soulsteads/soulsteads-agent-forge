@@ -1,5 +1,5 @@
 #!/bin/sh
-# Disposable native-Linux host-network smoke with an isolated PostgreSQL volume.
+# Disposable native-Linux host-network smoke with an in-memory PostgreSQL fixture.
 set -eu
 engine=${1:-docker}
 image=${2:-localhost/soulsteads-agent-forge:smoke}
@@ -9,14 +9,11 @@ suffix=$(od -An -N 8 -tx1 /dev/urandom | tr -d ' \n')
 forge="soulsteads-forge-smoke-$suffix"
 postgres="soulsteads-forge-db-$suffix"
 forge_volume=$("$engine" volume create "soulsteads-forge-home-$suffix")
-postgres_volume=''
 cleanup() {
   "$engine" rm -f "$forge" "$postgres" >/dev/null 2>&1 || :
   "$engine" volume rm "$forge_volume" >/dev/null
-  if [ -n "$postgres_volume" ]; then "$engine" volume rm "$postgres_volume" >/dev/null; fi
 }
 trap cleanup EXIT
-postgres_volume=$("$engine" volume create "soulsteads-forge-db-$suffix")
 run() {
   "$engine" run --rm --network none --mount "type=volume,source=$forge_volume,target=/data" "$@"
 }
@@ -29,13 +26,14 @@ SMOKE_FORGE_TOKEN=$(run --entrypoint cat "$image" /data/forge/config.json | pyth
 export SMOKE_FORGE_TOKEN
 POSTGRES_PASSWORD=$(od -An -N 24 -tx1 /dev/urandom | tr -d ' \n')
 export POSTGRES_PASSWORD
-"$engine" run -d --name "$postgres" --mount "type=volume,source=$postgres_volume,target=/var/lib/postgresql/data" \
+"$engine" run -d --name "$postgres" --tmpfs /var/lib/postgresql/data:rw,size=256m \
   -p 127.0.0.1::5432 -e POSTGRES_USER=forge -e POSTGRES_DB=forge -e POSTGRES_PASSWORD \
   "$postgres_image" >/dev/null
 pg_port=$("$engine" port "$postgres" 5432/tcp | head -n 1 | awk -F: '{print $NF}')
 ready=0
 for attempt in $(seq 1 120); do
-  if "$engine" exec "$postgres" pg_isready -U forge -d forge >/dev/null 2>&1; then ready=1; break; fi
+  # The initdb server accepts Unix sockets before the final TCP listener starts.
+  if "$engine" exec "$postgres" pg_isready -h 127.0.0.1 -U forge -d forge >/dev/null 2>&1; then ready=1; break; fi
   sleep .5
 done
 [ "$ready" = 1 ] || { echo 'PostgreSQL fixture did not become ready' >&2; exit 1; }
@@ -82,3 +80,4 @@ check_forge false
 "$engine" rm "$forge" >/dev/null
 start_forge
 check_forge true
+printf '%s\n' 'Verified Forge dashboard opt-out, API authentication, and restart.'
