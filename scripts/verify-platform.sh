@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Fresh trusted checkout only; review the Platform revision and manifest pin together.
 set -euo pipefail
-PLATFORM_COMMIT=8a04f3085ed33b589180eb2d1be0e52c64a152fe
-PLATFORM_MANIFEST_SHA=169e89624a5c28aa352b4d21c9d88bf712baeb5c3f29571f1b06ab71ba182229
+PLATFORM_COMMIT=cf856c40882b6c1ef34a207733b09c1fd5e8143b
+PLATFORM_MANIFEST_SHA=4cdd2ea058d0dc369675ba151b95fca388156a1ebd9edb6bc8d551903e154cda
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https
 [[ "$PLATFORM_COMMIT" =~ ^[0-9a-f]{40}$ ]]
