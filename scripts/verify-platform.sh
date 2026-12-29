@@ -72,6 +72,9 @@ printf '%s  %s\n' '63f909549c59d375affb37ab40a3cf3dc72198af565256afda91589af4079
 (cd vendor && shasum -a 256 -c soulsteads-build.sha256)
 
 # Self-contained root installer generated from separately reviewed Platform
-# 147755eab640fb8271acab05cb8f6dd97f81062c (not the runtime gitlink).
+# 09b3be7a08c2f7624a92e8a3aad141b46aefbeaf (Platform #22 draft; not runtime gitlink).
+# Generate forge --with-release-hooks; embed exact linux-user-service-upgrade.sh
+# and reviewed Forge-specific hooks before the install directory validation.
+# Source completion uses forge_next_step only; source publication stays no-clobber.
 [[ -f install.sh && ! -L install.sh && -x install.sh ]]
-printf '%s  %s\n' '554207ca019e1aab2561a90527ca2e8cc06ce641882985a9514e36fcf735c95d' 'install.sh' | shasum -a 256 -c -
+printf '%s  %s\n' '48aa9138d48339df06c01f7f85aab8107fa034102ddf039f1be88ff96d3293fa' 'install.sh' | shasum -a 256 -c -
