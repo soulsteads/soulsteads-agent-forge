@@ -70,6 +70,22 @@ class InstallDocsTests(unittest.TestCase):
                 self.assertTrue(version_call.exists())
                 version_call.unlink()
 
+    def test_desktop_capability_guidance_uses_exact_markers(self):
+        source = (ROOT / "install.sh").read_text()
+        renderer = source.split("# BEGIN FORGE DESKTOP GUIDANCE\n", 1)[1].split("# END FORGE DESKTOP GUIDANCE", 1)[0]
+        for platform, help_text, expected in (
+            ("Linux", "Desktop mode: integrated", "Native desktop command: /tmp/Forge\\ QA/soulsteads-forge app"),
+            ("Linux", "Desktop mode: headless", "Native desktop is not included in this headless build; use the browser."),
+            ("Darwin", "Desktop mode: unsupported", "Native desktop is not available on this installed platform; use the browser."),
+            ("Linux", "  app  Open the optional desktop", "Desktop command (older separate Linux desktop app required): /tmp/Forge\\ QA/soulsteads-forge app"),
+            ("Darwin", "  app  Open the optional desktop", "Native desktop is not available on this installed platform; use the browser."),
+            ("Linux", "Usage: command", "Desktop command is not available in this installed build; use the browser."),
+            ("Linux", "Example: Desktop mode: integrated", "Desktop command is not available in this installed build; use the browser."),
+        ):
+            with self.subTest(platform=platform, help=help_text):
+                actual = subprocess.check_output(["/bin/bash", "-c", renderer + '\nforge_desktop_hint_from_help "$@"', "_", "/tmp/Forge QA/soulsteads-forge", platform, "", help_text], text=True)
+                self.assertEqual(actual.strip(), expected)
+
     def test_service_retry_preserves_existing_private_file(self):
         fixture_command(
             self.bin / "soulsteads-forge",

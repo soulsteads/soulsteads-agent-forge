@@ -246,7 +246,9 @@ fn launch_app(cli: &Cli, port: Option<u16>, open_setup: Option<PathBuf>) -> anyh
         });
     let port = port.unwrap_or(settings::DEFAULT_PORT);
     if open_setup.is_some()
-        && !pending.as_ref().is_some_and(|(setup_port, _)| *setup_port == port)
+        && !pending
+            .as_ref()
+            .is_some_and(|(setup_port, _)| *setup_port == port)
     {
         return Err(settings::ConfigError(
             "The private setup launcher is unavailable, expired, or belongs to another port."

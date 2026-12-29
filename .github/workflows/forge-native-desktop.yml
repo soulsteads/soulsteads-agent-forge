@@ -18,6 +18,18 @@ jobs:
   native-desktop:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: forge
+          POSTGRES_PASSWORD: fixture-only
+          POSTGRES_DB: forge_native_desktop_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U forge -d forge_native_desktop_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
     env:
       RUSTUP_TOOLCHAIN: '1.100.0'
       CARGO_BUILD_JOBS: '2'
@@ -32,7 +44,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config cmake \
             libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev \
-            librsvg2-dev libxdo-dev libayatana-appindicator3-dev xvfb xauth dbus-x11
+            librsvg2-dev libxdo-dev libayatana-appindicator3-dev xvfb xauth dbus-x11 \
+            xdotool x11-utils openbox at-spi2-core gir1.2-atspi-2.0 python3-gi
           pkg-config --exists 'webkit2gtk-4.1 >= 2.40' gtk+-3.0 libsoup-3.0
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           bash scripts/verify-platform.sh
@@ -54,23 +67,20 @@ jobs:
           for variant in headless gui; do
             binary="$scratch/$variant/soulsteads-forge"
             "$binary" --version
-            strip --strip-all -o "$scratch/$variant.stripped" "$binary"
-            stat -c "$variant stripped bytes: %s" "$scratch/$variant.stripped"
             readelf -d "$binary" > "$scratch/$variant-needed.txt"
           done
           if grep -E 'NEEDED.*(libgtk|libwebkit|libsoup)' "$scratch/headless-needed.txt"; then
             exit 1
           fi
           grep -E 'NEEDED.*libwebkit' "$scratch/gui-needed.txt"
-          headless_bytes=$(stat -c %s "$scratch/headless.stripped")
-          gui_bytes=$(stat -c %s "$scratch/gui.stripped")
-          printf 'Measured native GUI stripped delta: %s bytes\n' "$((gui_bytes - headless_bytes))"
           [[ -z $(git status --porcelain --untracked-files=no) ]]
-      - name: Verify actual native loopback document and measure idle memory
+      - name: Verify native identity fixture and actual local Forge owner console
+        env:
+          FORGE_DESKTOP_TEST_DATABASE_URL: postgresql://forge:fixture-only@127.0.0.1:5432/forge_native_desktop_ci
         run: |
           set -euo pipefail
           scratch="$FORGE_DESKTOP_QA"
           mkdir -m 700 "$scratch/runtime"
           env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR="$scratch/runtime" \
-            xvfb-run -a dbus-run-session -- python3 -B tests/native-desktop-qualification.py \
+            xvfb-run -a dbus-run-session -- /usr/bin/python3 -B tests/native-desktop-qualification.py \
             "$scratch/headless/soulsteads-forge" "$scratch/gui/soulsteads-forge"

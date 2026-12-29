@@ -1,5 +1,31 @@
 #!/usr/bin/env bash
 # Product-owned guidance after the verified generated installer.
+# Product-owned UI guidance; read only the trusted installed CLI's top-level help.
+# BEGIN FORGE DESKTOP GUIDANCE
+forge_desktop_hint_from_help() {
+    local binary=$1 platform=$2 port=$3 help=$4 command
+    printf -v command '%q app' "$binary"
+    if [[ -n $port ]]; then command="$command --port $port"; fi
+    if grep -Fxq 'Desktop mode: integrated' <<< "$help"; then
+        printf 'Native desktop command: %s\n' "$command"
+    elif grep -Fxq 'Desktop mode: headless' <<< "$help"; then
+        printf '%s\n' 'Native desktop is not included in this headless build; use the browser.'
+    elif grep -Fxq 'Desktop mode: unsupported' <<< "$help" || [[ $platform != Linux ]]; then
+        printf '%s\n' 'Native desktop is not available on this installed platform; use the browser.'
+    elif grep -Eq '^[[:space:]]+app[[:space:]]+Open[[:space:]]' <<< "$help"; then
+        printf 'Desktop command (older separate Linux desktop app required): %s\n' "$command"
+    else
+        printf '%s\n' 'Desktop command is not available in this installed build; use the browser.'
+    fi
+}
+# END FORGE DESKTOP GUIDANCE
+forge_desktop_hint() {
+    local binary=$1 platform=$2 port=$3 help
+    help=$("$binary" --help 2>/dev/null) || help=
+    forge_desktop_hint_from_help "$binary" "$platform" "$port" "$help"
+}
+
+
 forge_release() (
 # BEGIN PLATFORM GENERATED RELEASE INSTALLER
 #!/usr/bin/env bash
@@ -398,20 +424,7 @@ forge_release_with_hints() (
     done
     bin_dir=${SOULSTEADS_BIN_DIR:-$HOME/.soulsteads/bin}
     binary="${bin_dir%/}/soulsteads-forge"
-    # Use the installed binary's advertised top-level CLI, not an unknown
-    # app argument that older releases may interpret as a config filename.
-    help=$("$binary" --help 2>/dev/null) || help=
-    if [[ $help == *'Desktop mode: integrated'* ]]; then
-        printf 'Native desktop command: %q app\n' "$binary"
-    elif [[ $help == *'Desktop mode: headless'* ]]; then
-        printf '%s\n' 'Native desktop is not included in this headless build; use the browser.'
-    elif [[ $(uname -s) != Linux ]]; then
-        printf '%s\n' 'Native desktop is currently Linux-only; use the browser on macOS.'
-    elif [[ $help =~ (^|$'\n')[[:space:]]+app[[:space:]]+Open[[:space:]] ]]; then
-        printf 'Desktop command (separately installed Linux desktop app required): %q app\n' "$binary"
-    else
-        printf '%s\n' 'Desktop command is not available in this installed build; use the browser.'
-    fi
+    forge_desktop_hint "$binary" "$(uname -s)" ""
     printf '%s\n' 'Default browser URL once configured and started: http://127.0.0.1:8110/'
     printf '%s\n' 'First prepare a dedicated PostgreSQL database and configure Forge as described in the setup guide above.'
     printf 'Then start Forge in this terminal: %q serve --host 127.0.0.1 --port 8110\n' "$binary"

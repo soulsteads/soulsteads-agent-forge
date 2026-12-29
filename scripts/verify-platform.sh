@@ -75,6 +75,6 @@ printf '%s  %s\n' '63f909549c59d375affb37ab40a3cf3dc72198af565256afda91589af4079
 # 147755eab640fb8271acab05cb8f6dd97f81062c (not the runtime gitlink).
 [[ -f install.sh && ! -L install.sh && -x install.sh ]]
 # Verify the product-owned wrapper and the unchanged canonical generated fragment.
-printf '%s  %s\n' '81637e2b94134aeaa780eff9f74f92985591648c5cb01dff4245257118e4b177' 'install.sh' | shasum -a 256 -c -
+printf '%s  %s\n' '24aedf03ea19d3b45f85070bcbddb1b69c148711ab2d57ff835143d4e4b442bf' 'install.sh' | shasum -a 256 -c -
 generated_installer_sha=$(awk '$0 == "# BEGIN PLATFORM GENERATED RELEASE INSTALLER" { inside=1; next } $0 == "# END PLATFORM GENERATED RELEASE INSTALLER" { inside=0; next } inside { print }' install.sh | shasum -a 256)
 [[ ${generated_installer_sha%% *} == '554207ca019e1aab2561a90527ca2e8cc06ce641882985a9514e36fcf735c95d' ]]

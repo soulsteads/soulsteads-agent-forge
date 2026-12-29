@@ -59,14 +59,19 @@ jobs:
           grep -Fx 'Default browser URL once configured and started: http://127.0.0.1:8110/' "$qa_home/install.log"
           grep -F 'No service was started.' "$qa_home/install.log"
           help=$("$qa_home/.soulsteads/bin/soulsteads-forge" --help)
-          if [[ $help == *'Desktop mode: integrated'* ]]; then
+          if grep -Fxq 'Desktop mode: integrated' <<< "$help"; then
             grep -Fx "Native desktop command: $(printf '%q app' "$qa_home/.soulsteads/bin/soulsteads-forge")" "$qa_home/install.log"
-          elif [[ $help == *'Desktop mode: headless'* ]]; then
+          elif grep -Fxq 'Desktop mode: headless' <<< "$help"; then
             grep -Fx 'Native desktop is not included in this headless build; use the browser.' "$qa_home/install.log"
-          elif grep -Eq '^  app[[:space:]]+Open[[:space:]]' <<< "$help"; then
-            grep -Fx "Desktop command (separately installed Linux desktop app required): $(printf '%q app' "$qa_home/.soulsteads/bin/soulsteads-forge")" "$qa_home/install.log"
+            if grep -Fq "$(printf '%q app' "$qa_home/.soulsteads/bin/soulsteads-forge")" "$qa_home/install.log"; then exit 1; fi
+          elif grep -Fxq 'Desktop mode: unsupported' <<< "$help" || [[ $(uname -s) != Linux ]]; then
+            grep -Fx 'Native desktop is not available on this installed platform; use the browser.' "$qa_home/install.log"
+            if grep -Fq "$(printf '%q app' "$qa_home/.soulsteads/bin/soulsteads-forge")" "$qa_home/install.log"; then exit 1; fi
+          elif grep -Eq '^[[:space:]]+app[[:space:]]+Open[[:space:]]' <<< "$help"; then
+            grep -Fx "Desktop command (older separate Linux desktop app required): $(printf '%q app' "$qa_home/.soulsteads/bin/soulsteads-forge")" "$qa_home/install.log"
           else
             grep -Fx 'Desktop command is not available in this installed build; use the browser.' "$qa_home/install.log"
+            if grep -Fq "$(printf '%q app' "$qa_home/.soulsteads/bin/soulsteads-forge")" "$qa_home/install.log"; then exit 1; fi
           fi
           test -x "$qa_home/.soulsteads/bin/soulsteads-forge"
           test "$("$qa_home/.soulsteads/bin/soulsteads-forge" --version)" = "soulsteads-forge 0.4.0"
@@ -75,14 +80,19 @@ jobs:
           grep -Fx 'Default browser URL once configured and started: http://127.0.0.1:8110/' "$latest_home/install.log"
           grep -F 'No service was started.' "$latest_home/install.log"
           help=$("$latest_home/.soulsteads/bin/soulsteads-forge" --help)
-          if [[ $help == *'Desktop mode: integrated'* ]]; then
+          if grep -Fxq 'Desktop mode: integrated' <<< "$help"; then
             grep -Fx "Native desktop command: $(printf '%q app' "$latest_home/.soulsteads/bin/soulsteads-forge")" "$latest_home/install.log"
-          elif [[ $help == *'Desktop mode: headless'* ]]; then
+          elif grep -Fxq 'Desktop mode: headless' <<< "$help"; then
             grep -Fx 'Native desktop is not included in this headless build; use the browser.' "$latest_home/install.log"
-          elif grep -Eq '^  app[[:space:]]+Open[[:space:]]' <<< "$help"; then
-            grep -Fx "Desktop command (separately installed Linux desktop app required): $(printf '%q app' "$latest_home/.soulsteads/bin/soulsteads-forge")" "$latest_home/install.log"
+            if grep -Fq "$(printf '%q app' "$latest_home/.soulsteads/bin/soulsteads-forge")" "$latest_home/install.log"; then exit 1; fi
+          elif grep -Fxq 'Desktop mode: unsupported' <<< "$help" || [[ $(uname -s) != Linux ]]; then
+            grep -Fx 'Native desktop is not available on this installed platform; use the browser.' "$latest_home/install.log"
+            if grep -Fq "$(printf '%q app' "$latest_home/.soulsteads/bin/soulsteads-forge")" "$latest_home/install.log"; then exit 1; fi
+          elif grep -Eq '^[[:space:]]+app[[:space:]]+Open[[:space:]]' <<< "$help"; then
+            grep -Fx "Desktop command (older separate Linux desktop app required): $(printf '%q app' "$latest_home/.soulsteads/bin/soulsteads-forge")" "$latest_home/install.log"
           else
             grep -Fx 'Desktop command is not available in this installed build; use the browser.' "$latest_home/install.log"
+            if grep -Fq "$(printf '%q app' "$latest_home/.soulsteads/bin/soulsteads-forge")" "$latest_home/install.log"; then exit 1; fi
           fi
           test -x "$latest_home/.soulsteads/bin/soulsteads-forge"
           "$latest_home/.soulsteads/bin/soulsteads-forge" --version

@@ -1,8 +1,10 @@
 //! Headless app guidance; no service or sibling executable is started.
 use std::path::Path;
 
-pub(super) const HELP_FOOTER: &str =
-    "Guides: https://github.com/soulsteads/soulsteads-agent-forge/blob/main/docs/guide.md\nDesktop mode: headless";
+#[cfg(target_os = "linux")]
+pub(super) const HELP_FOOTER: &str = "Guides: https://github.com/soulsteads/soulsteads-agent-forge/blob/main/docs/guide.md\nDesktop mode: headless";
+#[cfg(not(target_os = "linux"))]
+pub(super) const HELP_FOOTER: &str = "Guides: https://github.com/soulsteads/soulsteads-agent-forge/blob/main/docs/guide.md\nDesktop mode: unsupported";
 
 pub(super) fn launch(port: u16, open_setup: Option<&Path>) -> anyhow::Result<()> {
     println!("Native desktop is not included in this headless build.");

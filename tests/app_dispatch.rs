@@ -44,10 +44,19 @@ fn desktop_dispatch_uses_the_suite_layout_and_explicit_port_first() {
         String::from_utf8(output.stdout).unwrap()
     };
 
-    assert_eq!(run(&[]), "Native desktop is not included in this headless build.\nBrowser URL when Forge dashboard is running: http://127.0.0.1:43101/\n");
+    assert_eq!(
+        run(&[]),
+        "Native desktop is not included in this headless build.\nBrowser URL when Forge dashboard is running: http://127.0.0.1:43101/\n"
+    );
     let preference = forge.join("desktop.port");
     fs::write(&preference, "43102\n").unwrap();
     fs::set_permissions(&preference, fs::Permissions::from_mode(0o600)).unwrap();
-    assert_eq!(run(&[]), "Native desktop is not included in this headless build.\nBrowser URL when Forge dashboard is running: http://127.0.0.1:43102/\n");
-    assert_eq!(run(&["--port", "43103"]), "Native desktop is not included in this headless build.\nBrowser URL when Forge dashboard is running: http://127.0.0.1:43103/\n");
+    assert_eq!(
+        run(&[]),
+        "Native desktop is not included in this headless build.\nBrowser URL when Forge dashboard is running: http://127.0.0.1:43102/\n"
+    );
+    assert_eq!(
+        run(&["--port", "43103"]),
+        "Native desktop is not included in this headless build.\nBrowser URL when Forge dashboard is running: http://127.0.0.1:43103/\n"
+    );
 }
