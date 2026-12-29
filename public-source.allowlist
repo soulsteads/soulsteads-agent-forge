@@ -1,6 +1,7 @@
 .dockerignore
 .github/workflows/ci.yml
 .github/workflows/container.yml
+.github/workflows/forge-native-desktop.yml
 .github/workflows/release.yml
 .gitignore
 .gitmodules
@@ -61,6 +62,11 @@ examples/rust-pr-review/import.json
 examples/rust-pr-review/review_packet.py
 examples/vela-review/workflow.json
 examples/workboard-report/workflow.json
+gui/Cargo.lock
+gui/README.md
+gui/desktop_dispatch.rs
+gui/overlay.py
+gui/stage.sh
 install.sh
 platform
 public-source.allowlist
@@ -124,6 +130,7 @@ src/dbos/effects.rs
 src/dbos/maintenance.rs
 src/dbos/mod.rs
 src/dbos/queue_policy.rs
+src/desktop_dispatch.rs
 src/desktop_browser.rs
 src/definitions_io.rs
 src/doctor.rs
@@ -192,6 +199,7 @@ tests/fixtures/demo-plugin/ui/page.js
 tests/fixtures/effect-plugin.cjs
 tests/fixtures/regenerate_demo_plugin.py
 tests/harness_gate.rs
+tests/native-desktop-qualification.py
 tests/plugin_process.rs
 tests/reference/team-schedule-receipt-contract.md
 tests/safety.rs

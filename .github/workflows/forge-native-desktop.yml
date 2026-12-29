@@ -1,0 +1,76 @@
+name: Forge same-executable native desktop qualification
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/forge-native-desktop.yml'
+      - 'gui/**'
+      - 'build.sh'
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'tests/native-desktop-qualification.py'
+
+permissions:
+  contents: read
+
+jobs:
+  native-desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      RUSTUP_TOOLCHAIN: '1.100.0'
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Prepare build host and verify pinned product sources
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config cmake \
+            libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev \
+            librsvg2-dev libxdo-dev libayatana-appindicator3-dev xvfb xauth dbus-x11
+          pkg-config --exists 'webkit2gtk-4.1 >= 2.40' gtk+-3.0 libsoup-3.0
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          bash scripts/verify-platform.sh
+      - name: Build both actual installed Forge variants
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          scratch=$(mktemp -d "$RUNNER_TEMP/forge-desktop.XXXXXXXX")
+          echo "FORGE_DESKTOP_QA=$scratch" >> "$GITHUB_ENV"
+          export CARGO_TARGET_DIR="$scratch/target"
+          ./build.sh --headless --install-dir "$scratch/headless"
+          # Test the GUI-only lock's exact getrandom/SHA-2/zeroize compatibility
+          # in the ordinary product library before building the graphical binary.
+          compatibility=$(mktemp -d "$scratch/compatibility.XXXXXXXX")
+          bash gui/stage.sh "$PWD" "$compatibility"
+          (cd "$compatibility/forge" && cargo test --locked --lib -- --test-threads=1)
+          ./build.sh --native-desktop --install-dir "$scratch/gui"
+          for variant in headless gui; do
+            binary="$scratch/$variant/soulsteads-forge"
+            "$binary" --version
+            strip --strip-all -o "$scratch/$variant.stripped" "$binary"
+            stat -c "$variant stripped bytes: %s" "$scratch/$variant.stripped"
+            readelf -d "$binary" > "$scratch/$variant-needed.txt"
+          done
+          if grep -E 'NEEDED.*(libgtk|libwebkit|libsoup)' "$scratch/headless-needed.txt"; then
+            exit 1
+          fi
+          grep -E 'NEEDED.*libwebkit' "$scratch/gui-needed.txt"
+          headless_bytes=$(stat -c %s "$scratch/headless.stripped")
+          gui_bytes=$(stat -c %s "$scratch/gui.stripped")
+          printf 'Measured native GUI stripped delta: %s bytes\n' "$((gui_bytes - headless_bytes))"
+          [[ -z $(git status --porcelain --untracked-files=no) ]]
+      - name: Verify actual native loopback document and measure idle memory
+        run: |
+          set -euo pipefail
+          scratch="$FORGE_DESKTOP_QA"
+          mkdir -m 700 "$scratch/runtime"
+          env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR="$scratch/runtime" \
+            xvfb-run -a dbus-run-session -- python3 -B tests/native-desktop-qualification.py \
+            "$scratch/headless/soulsteads-forge" "$scratch/gui/soulsteads-forge"

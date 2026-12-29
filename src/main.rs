@@ -7,12 +7,13 @@ use agent_forge::operations::{
 };
 use clap::{Parser, Subcommand};
 use std::{net::IpAddr, path::PathBuf};
+mod desktop_dispatch;
 #[derive(Parser)]
 #[command(
     name = "soulsteads-forge",
     version,
     about = "Run and inspect repeatable agent workflows on your own machine.",
-    after_help = "Guides: https://github.com/soulsteads/soulsteads-agent-forge/blob/main/docs/guide.md"
+    after_help = desktop_dispatch::HELP_FOOTER
 )]
 struct Cli {
     /// Forge home. Default: FORGE_HOME, then ~/.soulsteads/forge.
@@ -33,7 +34,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     Init,
-    /// Open the independently installed Forge desktop app.
+    /// Open the native Forge desktop when included, or show browser guidance.
     App {
         #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
         port: Option<u16>,
@@ -243,13 +244,20 @@ fn launch_app(cli: &Cli, port: Option<u16>, open_setup: Option<PathBuf>) -> anyh
                 None
             }
         });
-    let open_setup = open_setup.or_else(|| {
-        pending
-            .filter(|(setup_port, _)| Some(*setup_port) == port)
-            .map(|(_, path)| path)
-    });
-    product_app::launch("forge", port, open_setup.as_deref())
-        .map_err(|error| settings::ConfigError(error.to_string()).into())
+    let port = port.unwrap_or(settings::DEFAULT_PORT);
+    if open_setup.is_some()
+        && !pending.as_ref().is_some_and(|(setup_port, _)| *setup_port == port)
+    {
+        return Err(settings::ConfigError(
+            "The private setup launcher is unavailable, expired, or belongs to another port."
+                .into(),
+        )
+        .into());
+    }
+    let open_setup = pending
+        .filter(|(setup_port, _)| *setup_port == port)
+        .map(|(_, path)| path);
+    desktop_dispatch::launch(port, open_setup.as_deref())
 }
 
 #[tokio::main(worker_threads = 2)]
@@ -794,4 +802,5 @@ mod tests {
 }
 #[rustfmt::skip]
 #[path = "../vendor/soulsteads-platform/product_app.rs"]
-mod product_app;
+// Keep the reviewed shared port preferences intact; launch belongs to desktop_dispatch.
+pub mod product_app;

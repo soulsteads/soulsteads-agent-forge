@@ -401,7 +401,11 @@ forge_release_with_hints() (
     # Use the installed binary's advertised top-level CLI, not an unknown
     # app argument that older releases may interpret as a config filename.
     help=$("$binary" --help 2>/dev/null) || help=
-    if [[ $(uname -s) != Linux ]]; then
+    if [[ $help == *'Desktop mode: integrated'* ]]; then
+        printf 'Native desktop command: %q app\n' "$binary"
+    elif [[ $help == *'Desktop mode: headless'* ]]; then
+        printf '%s\n' 'Native desktop is not included in this headless build; use the browser.'
+    elif [[ $(uname -s) != Linux ]]; then
         printf '%s\n' 'Native desktop is currently Linux-only; use the browser on macOS.'
     elif [[ $help =~ (^|$'\n')[[:space:]]+app[[:space:]]+Open[[:space:]] ]]; then
         printf 'Desktop command (separately installed Linux desktop app required): %q app\n' "$binary"

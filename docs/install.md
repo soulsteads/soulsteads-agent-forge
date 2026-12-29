@@ -130,9 +130,11 @@ within 15 minutes. Use `setup --require-setup-code` to enter a code from a
 private terminal. To reopen an existing home, use `serve` with its current
 database. Existing shared environments use their established setup path.
 
-With the Linux Forge desktop app installed, open the running dashboard with
-`soulsteads-forge app`. The CLI looks for the desktop executable beside
-itself and in `~/.soulsteads/bin`. It resolves the port from `--port PORT`,
+In a Linux graphical session, the [native desktop source-build preview](../gui/README.md)
+opens the running dashboard with `soulsteads-forge app` in the same executable.
+The normal headless source build prints browser guidance without launching a separate
+helper. Earlier published CLI builds with app support still use a separate desktop
+companion. Native macOS integration remains unqualified; use the browser there. It resolves the port from `--port PORT`,
 then `~/.soulsteads/forge/desktop.port`, then the pending setup or configured
 local endpoint for the selected Forge home. It automatically opens a
 pending private launcher when it matches that port. Use `--home` to select
