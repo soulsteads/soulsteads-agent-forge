@@ -4,7 +4,7 @@
 
 Le [README en anglais](README.md) fait foi ; cette traduction peut ne pas intégrer les dernières mises à jour.
 
-<!-- English source: README.md at f10fad150aef1a01b49a3ae4dde4721b686d5b33 (blob 9c6534ae6c0ec835234356f40d1a73589100311f). -->
+<!-- English source: README.md at f10fad150aef (blob 9c6534ae6c0e). -->
 
 ![Logo d’Agent Forge](assets/masthead.svg)
 

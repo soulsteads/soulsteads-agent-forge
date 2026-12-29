@@ -30,35 +30,35 @@ schedule firing safely.
 ## Compatibility evidence
 
 This investigation examined Forge main at
-[f10fad1](https://github.com/soulsteads/soulsteads-agent-forge/commit/f10fad150aef1a01b49a3ae4dde4721b686d5b33)
+[f10fad1](https://github.com/soulsteads/soulsteads-agent-forge/commit/f10fad150aef)
 and the **exact locked upstream Rust DBOS 0.6.0** source distribution. The
 findings were rechecked against Forge main
-[706e5566](https://github.com/soulsteads/soulsteads-agent-forge/commit/706e55666cde828106518766c8b2696a761a68bc):
+[706e5566](https://github.com/soulsteads/soulsteads-agent-forge/commit/706e55666cde):
 the same DBOS lockfile checksum, PostgreSQL runtime and bootstrap, private
 SQLite application store, and PostgreSQL backup contract remain unchanged.
 The
 [official crate archive](https://static.crates.io/crates/dbos/dbos-0.6.0.crate)
 matched its Cargo.lock SHA-256
-`52002b63cc5090beac80d464aa659e1332b93e20ce6ae4756a9cd3c8e1d57488`.
+`52002b63cc50…`.
 Its packaged VCS metadata identifies upstream commit
-[d4bdb1a](https://github.com/dbos-inc/dbos-transact-rust/tree/d4bdb1a6024b79f86f298c023a8b490bb1e0515b).
+[d4bdb1a](https://github.com/dbos-inc/dbos-transact-rust/tree/d4bdb1a6024b).
 
 | Evidence | Consequence |
 | --- | --- |
 | Forge [Cargo manifest](../Cargo.toml) pins DBOS 0.6.0 with `engine`, `macros`, and `runtime-tokio`; SQLx 0.9.0 selects PostgreSQL. Forge separately uses bundled rusqlite 0.30.0 with backup support. | These are independent stores; adding a SQLite SQLx feature would not change the execution backend. |
-| The pinned [upstream manifest](https://github.com/dbos-inc/dbos-transact-rust/blob/d4bdb1a6024b79f86f298c023a8b490bb1e0515b/crates/dbos/Cargo.toml) always selects SQLx PostgreSQL. Runtime features choose the async runtime, not a storage backend. | There is no SQLite feature to enable. |
-| Upstream's [system database trait](https://github.com/dbos-inc/dbos-transact-rust/blob/d4bdb1a6024b79f86f298c023a8b490bb1e0515b/crates/dbos/src/sysdb/mod.rs) anticipates additional implementations. The packaged source has only [PostgresSystemDatabase](https://github.com/dbos-inc/dbos-transact-rust/blob/d4bdb1a6024b79f86f298c023a8b490bb1e0515b/crates/dbos/src/sysdb/postgres.rs), including its PostgreSQL-compatible dialect handling. | An abstraction is not a shipped SQLite implementation. Queue claims, transaction semantics, durable step identity, native schedule operations and notifications still need a real supported backend. |
-| Both engine and client connect through the private [upstream connection implementation](https://github.com/dbos-inc/dbos-transact-rust/blob/d4bdb1a6024b79f86f298c023a8b490bb1e0515b/crates/dbos/src/connection.rs), which constructs PostgresSystemDatabase directly. The public [configuration](https://github.com/dbos-inc/dbos-transact-rust/blob/d4bdb1a6024b79f86f298c023a8b490bb1e0515b/crates/dbos/src/config.rs) configures a URL, not a backend factory. | Implementing the trait in Forge alone would not make the current SDK launch or client use it. A supported upstream execution and client entrypoint is required. |
+| The pinned [upstream manifest](https://github.com/dbos-inc/dbos-transact-rust/blob/d4bdb1a6024b/crates/dbos/Cargo.toml) always selects SQLx PostgreSQL. Runtime features choose the async runtime, not a storage backend. | There is no SQLite feature to enable. |
+| Upstream's [system database trait](https://github.com/dbos-inc/dbos-transact-rust/blob/d4bdb1a6024b/crates/dbos/src/sysdb/mod.rs) anticipates additional implementations. The packaged source has only [PostgresSystemDatabase](https://github.com/dbos-inc/dbos-transact-rust/blob/d4bdb1a6024b/crates/dbos/src/sysdb/postgres.rs), including its PostgreSQL-compatible dialect handling. | An abstraction is not a shipped SQLite implementation. Queue claims, transaction semantics, durable step identity, native schedule operations and notifications still need a real supported backend. |
+| Both engine and client connect through the private [upstream connection implementation](https://github.com/dbos-inc/dbos-transact-rust/blob/d4bdb1a6024b/crates/dbos/src/connection.rs), which constructs PostgresSystemDatabase directly. The public [configuration](https://github.com/dbos-inc/dbos-transact-rust/blob/d4bdb1a6024b/crates/dbos/src/config.rs) configures a URL, not a backend factory. | Implementing the trait in Forge alone would not make the current SDK launch or client use it. A supported upstream execution and client entrypoint is required. |
 | Forge's [runtime configuration](../src/dbos/config.rs) accepts only explicit PostgreSQL URLs, and [startup](../src/dbos/mod.rs) uses the PostgreSQL bootstrap before validating native queues and admitted backlog. [Backup and restore](../src/backup.rs) use PostgreSQL utilities and identity binding. | Forge's backend selection, migration, identity, startup, diagnostics and backup interfaces would also need deliberate changes. |
 
-The pinned upstream [README](https://github.com/dbos-inc/dbos-transact-rust/blob/d4bdb1a6024b79f86f298c023a8b490bb1e0515b/README.md)
+The pinned upstream [README](https://github.com/dbos-inc/dbos-transact-rust/blob/d4bdb1a6024b/README.md)
 describes PostgreSQL-based durable execution and identifies Rust 0.6 as
 pre-production. This is a finding about the pinned Rust version, not a claim
 about other SDK languages or a later upstream release.
 
 A local release check separately downloaded the published Linux x86_64
 Forge v0.4.0 archive, verified SHA-256
-`9100dfbe1f1452fe43e4f156d0d1dc4954677692df93dd9eb91b008a48003e4c`
+`9100dfbe1f14…`
 against the pinned installer, and ran the extracted CLI in a disposable home.
 `init` created only the private configuration. Passing a synthetic
 `sqlite://` URL to `doctor --offline --json` returned exit 1 and a failed
@@ -138,3 +138,5 @@ success is not SQLite execution proof.
 
 No SQLite-native execution test can pass against the present pinned API, and
 no new SQL backend, scheduler or default change is included in this plan.
+
+[Full verification digests](../verification-digests.tsv) are indexed by the prefixes shown here.
