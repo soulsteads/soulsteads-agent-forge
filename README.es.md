@@ -4,7 +4,7 @@
 
 El [README en inglés](README.md) es la referencia oficial; esta traducción puede tardar en incorporar actualizaciones.
 
-<!-- English source: README.md at f10fad150aef1a01b49a3ae4dde4721b686d5b33 (blob 9c6534ae6c0ec835234356f40d1a73589100311f). -->
+<!-- English source: README.md at f10fad150aef (blob 9c6534ae6c0e). -->
 
 ![Marca de Agent Forge](assets/masthead.svg)
 

@@ -4,7 +4,7 @@
 
 [英文 README](README.md) 是权威版本；译文可能滞后于更新。
 
-<!-- English source: README.md at f10fad150aef1a01b49a3ae4dde4721b686d5b33 (blob 9c6534ae6c0ec835234356f40d1a73589100311f). -->
+<!-- English source: README.md at f10fad150aef (blob 9c6534ae6c0e). -->
 
 ![Agent Forge 产品标识](assets/masthead.svg)
 

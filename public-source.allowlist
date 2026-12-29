@@ -1,6 +1,7 @@
 .dockerignore
 .github/workflows/ci.yml
 .github/workflows/container.yml
+.github/workflows/preflight.yml
 .github/workflows/release.yml
 .gitignore
 .gitmodules
@@ -125,8 +126,8 @@ src/dbos/effects.rs
 src/dbos/maintenance.rs
 src/dbos/mod.rs
 src/dbos/queue_policy.rs
-src/desktop_browser.rs
 src/definitions_io.rs
+src/desktop_browser.rs
 src/doctor.rs
 src/flow_core.rs
 src/flow_effects.rs
@@ -140,9 +141,9 @@ src/harness_soulsteads.rs
 src/harness_tests.rs
 src/inspection.rs
 src/lib.rs
+src/local_setup.rs
 src/lost_runs.rs
 src/m4_tests.rs
-src/local_setup.rs
 src/main.rs
 src/mcp.rs
 src/operations.rs
@@ -200,6 +201,7 @@ tests/test_acp_qualification.py
 tests/test_debian_package.py
 tests/test_export_source.py
 tests/test_install_docs.py
+tests/test_install_upgrade.py
 tests/test_network_qualification.py
 tests/test_publication_checks.py
 tests/test_quickstart_db_guard.py
@@ -210,6 +212,7 @@ tests/test_workflow_examples.py
 tests/vela-live-browser.cjs
 tests/vela-live.py
 tests/workflow_credentials.rs
+validate.sh
 vendor/PLATFORM.md
 vendor/soulsteads-build.sha256
 vendor/soulsteads-build/build-common.sh
@@ -241,3 +244,4 @@ vendor/soulsteads-platform/strict_json.rs
 vendor/soulsteads-platform/systemd_literal.rs
 vendor/soulsteads-platform/user_layout.rs
 vendor/soulsteads-platform/user_service.rs
+verification-digests.tsv

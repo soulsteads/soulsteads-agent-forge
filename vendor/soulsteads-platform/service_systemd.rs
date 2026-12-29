@@ -74,7 +74,7 @@ fn router_preflight(executable: &Path, check: &str, start: &str) -> bool {
 
 // Accept the product renderers' literal user definitions. Avoid aliases,
 // additional units, command hooks, continuations and alternate executables.
-fn validate<'a>(
+pub(super) fn validate<'a>(
     content: &'a str,
     executable: &Path,
     home: &Path,
@@ -161,7 +161,7 @@ fn literal_arguments(command: &str, executable: &Path) -> io::Result<Vec<String>
     Ok(arguments)
 }
 
-fn user_path(target: &ServiceTarget, home: &Path) -> PathBuf {
+pub(super) fn user_path(target: &ServiceTarget, home: &Path) -> PathBuf {
     let config = config_home(home, env::var_os("XDG_CONFIG_HOME"));
     config.join("systemd/user").join(target.name())
 }
@@ -176,14 +176,18 @@ fn config_home(home: &Path, directory: Option<std::ffi::OsString>) -> PathBuf {
 pub(super) fn installed_arguments(
     target: &ServiceTarget,
     executable: &Path,
+    select: impl FnOnce(&str) -> io::Result<PathBuf>,
 ) -> io::Result<Option<Vec<String>>> {
     let home = home()?;
     let path = user_path(target, &home);
     let Some(file) = Definition::open(&path, &path, executable, Action::Status)? else {
         return Ok(None);
     };
-    let command = validate(&file.content, executable, &home, target.name())?;
-    literal_arguments(command, executable).map(Some)
+    let selected = select(&file.content)?;
+    let command = validate(&file.content, &selected, &home, target.name())?;
+    let arguments = literal_arguments(command, &selected)?;
+    file.check()?;
+    Ok(Some(arguments))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -359,6 +363,7 @@ pub(super) fn control(
     executable: &Path,
     action: Action,
     json: bool,
+    select: impl FnOnce(&str) -> io::Result<PathBuf>,
 ) -> io::Result<String> {
     let home = home()?;
     let expected = user_path(&target, &home);
@@ -369,7 +374,9 @@ pub(super) fn control(
             report(&target, State::Unmanaged, false, false, json)
         });
     };
-    validate(&file.content, executable, &home, target.name())?;
+    let selected = select(&file.content)?;
+    validate(&file.content, &selected, &home, target.name())?;
+    file.check()?;
     let unit = Unit { target, file };
     let first = unit.inspect()?;
     if action == Action::Status {

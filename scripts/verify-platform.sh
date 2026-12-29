@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Fresh trusted checkout only; review the Platform revision and manifest pin together.
 set -euo pipefail
-PLATFORM_COMMIT=8a04f3085ed33b589180eb2d1be0e52c64a152fe
-PLATFORM_MANIFEST_SHA=169e89624a5c28aa352b4d21c9d88bf712baeb5c3f29571f1b06ab71ba182229
+PLATFORM_COMMIT=cf856c40882b6c1ef34a207733b09c1fd5e8143b
+PLATFORM_MANIFEST_SHA=4cdd2ea058d0dc369675ba151b95fca388156a1ebd9edb6bc8d551903e154cda
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https
 [[ "$PLATFORM_COMMIT" =~ ^[0-9a-f]{40}$ ]]
@@ -72,6 +72,9 @@ printf '%s  %s\n' '63f909549c59d375affb37ab40a3cf3dc72198af565256afda91589af4079
 (cd vendor && shasum -a 256 -c soulsteads-build.sha256)
 
 # Self-contained root installer generated from separately reviewed Platform
-# 147755eab640fb8271acab05cb8f6dd97f81062c (not the runtime gitlink).
+# 09b3be7a08c2f7624a92e8a3aad141b46aefbeaf (Platform #22 draft; not runtime gitlink).
+# Generate forge --with-release-hooks; embed exact linux-user-service-upgrade.sh
+# and reviewed Forge-specific hooks before the install directory validation.
+# Source completion uses forge_next_step only; source publication stays no-clobber.
 [[ -f install.sh && ! -L install.sh && -x install.sh ]]
-printf '%s  %s\n' '554207ca019e1aab2561a90527ca2e8cc06ce641882985a9514e36fcf735c95d' 'install.sh' | shasum -a 256 -c -
+printf '%s  %s\n' '48aa9138d48339df06c01f7f85aab8107fa034102ddf039f1be88ff96d3293fa' 'install.sh' | shasum -a 256 -c -

@@ -4,7 +4,7 @@
 
 This page identifies the selected source reference and the boundaries of the native runtime. It is for implementation and qualification review, not a deployment walkthrough.
 
-This MVP uses the Soulsteads Agent Forge Rust reference at commit `2becad67206cf50b595a4f47b83a73d1f3c0ce2e`. The selected Apache-2.0 source is adapted under this repository's Apache-2.0 license.
+This MVP uses the Soulsteads Agent Forge Rust reference at commit `2becad67206c`. The selected Apache-2.0 source is adapted under this repository's Apache-2.0 license.
 
 The extraction comprises the native DBOS runtime/configuration, admission/submission metadata, maintenance bridge, and effect-receipt boundary in `src/dbos/`. Local filesystem ownership helpers were adapted for this standalone home. The runtime was integrated with Forge work definitions, native schedules, authenticated HTTP, native MCP, executable extensions, and coherent backup/restore.
 
