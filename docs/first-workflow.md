@@ -30,14 +30,12 @@ URL-encode special characters in the password. For a non-loopback address,
 include `sslmode=verify-full&sslrootcert=/absolute/path/to/ca.pem` and use a
 server certificate valid for that address. The quickstart accepts only these
 connection options. Use the manual setup below for other connection forms.
-Never use a production database for this example. Run:
+Never use a production database for this example. Review the [demo script](../scripts/run-demo.sh)
+and run it from a local checkout.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/scripts/run-demo.sh | bash -s -- --empty-database
+bash scripts/run-demo.sh --empty-database
 ```
-
-You can [inspect the demo script](../scripts/run-demo.sh) first, or run
-`bash scripts/run-demo.sh --empty-database` from a checkout.
 
 The script verifies and downloads Forge v0.3.0, starts it on `127.0.0.1`,
 and runs the two-step example. No model, agent login, or other Soulsteads

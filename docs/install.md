@@ -36,10 +36,10 @@ it prints a manual restart command. If a restart fails, the selected CLI stays
 installed and the command reports the error. Keep a separate backup of your
 Forge home and PostgreSQL database before changing versions, and review the
 release notes before rolling back. Custom install locations and source builds
-do not replace a different executable. To select the release in this guide or
-build official main locally,
-use the same entry point with `| bash -s -- --version v0.4.0` or
-`| bash -s -- --source` instead of `| bash`. Source builds require Git,
+do not replace a different executable. From a checkout, run
+`bash install.sh --version v0.4.0` to select the release in this guide or
+`bash install.sh --source` to build official main.
+Source builds require Git,
 Python 3 for source verification, the supported Rust toolchain and
 normal native build prerequisites; they do not provision PostgreSQL. If your platform is unsupported, use a [native release package](first-workflow.md#release-packages)
 or the [Homebrew guide](https://github.com/soulsteads/soulsteads/blob/main/docs/HOMEBREW.md).
