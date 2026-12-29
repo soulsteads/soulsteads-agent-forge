@@ -751,10 +751,24 @@ class PinnedReleaseReadinessReportTests(unittest.TestCase):
             self.assertIn(target.removeprefix('/params/'), params)
         self.assertEqual(params['mode'], 'live')
         self.assertEqual(params['repository'], 'example-org/widget')
-        self.assertRegex(params['revision'], r'^[0-9a-f]{40}$')
+        self.assertEqual(params['revision'], 'REVIEWED_COMMIT_ID')
         self.assertEqual(params['tag'], 'v1.2.3')
         self.assertTrue(params['required_checks'])
         self.assertTrue(params['required_artifacts'])
+
+        def resolved_input():
+            return {key: params[reference['$ref'].removeprefix('/params/')]
+                    for key, reference in action_input.items()}
+
+        module = self.load_collector_module()
+        with mock.patch.dict(os.environ, {module.ALLOWLIST_ENV: params['repository']}):
+            # The README requires supplying the reviewed full revision before use.
+            # An unreplaced placeholder must still fail the real collector validator.
+            with self.assertRaisesRegex(module.InputError, 'revision_must_be_full_40_character_sha'):
+                module._validate_input(resolved_input())
+            params['revision'] = REPORT_INPUT['revision']
+            self.assertRegex(params['revision'], r'^[0-9a-f]{40}$')
+            self.assertEqual(module._validate_input(resolved_input())['revision'], REPORT_INPUT['revision'])
 
     def test_live_mode_rejects_present_observed_at_even_when_null(self):
         module = self.load_collector_module()
