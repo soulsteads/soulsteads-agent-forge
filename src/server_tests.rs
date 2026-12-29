@@ -888,3 +888,43 @@ async fn desktop_browser_session_requires_the_exact_cookie_and_window_binding() 
     );
     assert_eq!(resume().send().await.unwrap().status(), 401);
 }
+
+#[tokio::test]
+async fn api_only_hides_dashboard_and_keeps_api_authentication() {
+    let (_home, core) = core();
+    let app = crate::server::api_only(crate::server::router(core));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = reqwest::Client::new();
+    for path in [
+        "/",
+        "/assets/dashboard.js",
+        "/plugins/test/assets/page.js",
+        "/setup/open",
+    ] {
+        let response = client
+            .get(format!("http://{address}{path}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::NOT_FOUND, "{path}");
+    }
+    let response = client
+        .post(format!("http://{address}/api"))
+        .json(&json!({"method":"unknown"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::FORBIDDEN);
+    let response = client
+        .post(format!("http://{address}/api"))
+        .bearer_auth("s".repeat(32))
+        .json(&json!({"method":"unknown"}))
+        .send()
+        .await
+        .unwrap();
+    assert_ne!(response.status(), reqwest::StatusCode::FORBIDDEN);
+    assert_ne!(response.status(), reqwest::StatusCode::NOT_FOUND);
+    task.abort();
+}

@@ -1064,6 +1064,19 @@ pub(crate) fn router_with_desktop(core: Arc<Core>, desktop_port: Option<u16>) ->
         .layer(DefaultBodyLimit::max(1024 * 1024))
         .layer(axum::middleware::map_response(security_headers))
 }
+pub(crate) fn api_only(app: Router) -> Router {
+    app.layer(axum::middleware::from_fn(
+        |request: axum::extract::Request, next: axum::middleware::Next| async move {
+            let path = request.uri().path();
+            if path == "/api" || path.starts_with("/api/") || path == "/mcp" {
+                next.run(request).await
+            } else {
+                StatusCode::NOT_FOUND.into_response()
+            }
+        },
+    ))
+}
+
 pub async fn serve(settings: Settings, policy: crate::core::Policy) -> Result<()> {
     serve_with_browser_owner(settings, policy, None).await
 }
@@ -1074,11 +1087,24 @@ pub async fn serve_with_browser_owner(
     policy: crate::core::Policy,
     actor: Option<String>,
 ) -> Result<()> {
-    serve_mode(settings, policy, actor, false).await
+    serve_with_browser_owner_ui(settings, policy, actor, true).await
+}
+
+/// Start Forge with optional dashboard pages; API and MCP access remain available.
+pub async fn serve_with_browser_owner_ui(
+    settings: Settings,
+    policy: crate::core::Policy,
+    actor: Option<String>,
+    web_ui: bool,
+) -> Result<()> {
+    if !web_ui && actor.is_some() {
+        return crate::settings::refuse("Browser enrollment requires the web UI");
+    }
+    serve_mode(settings, policy, actor, false, web_ui).await
 }
 
 pub async fn serve_fresh_local(settings: Settings, policy: crate::core::Policy) -> Result<()> {
-    serve_mode(settings, policy, None, true).await
+    serve_mode(settings, policy, None, true, true).await
 }
 
 async fn serve_mode(
@@ -1086,6 +1112,7 @@ async fn serve_mode(
     policy: crate::core::Policy,
     actor: Option<String>,
     fresh_local: bool,
+    web_ui: bool,
 ) -> Result<()> {
     use std::io::IsTerminal;
     if actor.is_some() && (!std::io::stdin().is_terminal() || !std::io::stdout().is_terminal()) {
@@ -1244,7 +1271,8 @@ async fn serve_mode(
     let desktop_port = (host == std::net::Ipv4Addr::LOCALHOST && tls.is_none())
         .then(|| listener.local_addr().map(|address| address.port()))
         .transpose()?;
-    let app = router_with_desktop(core.clone(), desktop_port);
+    let app = router_with_desktop(core.clone(), if web_ui { desktop_port } else { None });
+    let app = if web_ui { app } else { api_only(app) };
     let shutdown = async {
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
             .expect("signal registration");

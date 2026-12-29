@@ -107,3 +107,12 @@ or model account is required to start Forge.
 Licensed under [Apache-2.0](LICENSE). See [third-party licenses](THIRD_PARTY_NOTICES.md) for the dependency inventory.
 
 <!-- Soulsteads project concept and direction: Scott Glover (scottgl@gmail.com). -->
+
+### Running without the dashboard
+
+The dashboard is enabled by default when serving Forge. Use `serve --no-web-ui`
+or set `SOULSTEADS_WEB_UI=false` (or `0`) to disable browser pages, assets, and
+the desktop launcher while retaining the authenticated HTTP and optional MCP APIs.
+`true` or `1` enables the default; invalid values are rejected. The flag takes
+precedence over the environment. Browser owner enrollment requires the dashboard;
+`setup` remains an explicitly interactive browser setup flow.

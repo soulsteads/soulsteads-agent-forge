@@ -112,6 +112,9 @@ enum Command {
         command: Backups,
     },
     Serve {
+        /// Disable dashboard pages and assets while retaining the HTTP and MCP APIs.
+        #[arg(long, conflicts_with = "enroll_browser_owner")]
+        no_web_ui: bool,
         /// Issue a one-time browser owner enrollment code for this configured actor.
         /// Requires an interactive foreground terminal; cannot replace an existing account.
         #[arg(long)]
@@ -534,7 +537,22 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             host,
             port,
             enroll_browser_owner,
+            no_web_ui,
         } => {
+            let web_ui = if no_web_ui {
+                false
+            } else {
+                match std::env::var("SOULSTEADS_WEB_UI").as_deref() {
+                    Ok("true" | "1") | Err(std::env::VarError::NotPresent) => true,
+                    Ok("false" | "0") => false,
+                    _ => {
+                        return Err(agent_forge::settings::ConfigError(
+                            "SOULSTEADS_WEB_UI must be true, false, 1, or 0".into(),
+                        )
+                        .into());
+                    }
+                }
+            };
             let policy = agent_forge::core::load_policy(&home)?;
             let overrides = Overrides {
                 host,
@@ -542,8 +560,13 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 ..overrides
             };
             let settings = Settings::resolve(home, &policy, &overrides, env)?;
-            agent_forge::server::serve_with_browser_owner(settings, policy, enroll_browser_owner)
-                .await
+            agent_forge::server::serve_with_browser_owner_ui(
+                settings,
+                policy,
+                enroll_browser_owner,
+                web_ui,
+            )
+            .await
         }
         Command::QueuePolicy(args) => {
             agent_forge::dbos::queue_policy::run(&home, &overrides, env, args).await
