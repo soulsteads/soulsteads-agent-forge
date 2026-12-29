@@ -102,3 +102,25 @@ fresh disposable volume. Run the offline image smoke locally with:
 ```sh
 sh scripts/smoke-container.sh "$engine" "$image"
 ```
+
+### API-only mode
+
+Add `-e SOULSTEADS_WEB_UI=false` to the service container, or add
+`--no-web-ui` to `serve`, to disable the dashboard while retaining the
+authenticated API and any configured MCP endpoint. Browser owner enrollment
+requires the dashboard; use a documented non-browser credential path for an
+API-only installation. Restart with the same home and database to change modes.
+
+For a live service smoke on native Linux, first make the local
+`docker.io/library/postgres:16-alpine` image available (or set `POSTGRES_IMAGE`
+to an equivalent local PostgreSQL 16 image). Then run:
+
+```sh
+sh scripts/smoke-container-service.sh "$engine" "$image"
+```
+
+The test creates disposable Forge and PostgreSQL volumes and containers,
+publishes PostgreSQL only on an engine-assigned host loopback port, and runs
+Forge with host networking as described above. It checks both UI modes,
+authenticated and unauthenticated API responses, and a restart using the same
+home and database. It requires host Python 3; it removes only its own fixtures.
