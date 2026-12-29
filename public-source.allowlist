@@ -100,6 +100,7 @@ scripts/release-notices/jsonschema.LICENSE
 scripts/release-notices/simd.LICENSE
 scripts/release-notices/upstream.json
 scripts/run-demo.sh
+scripts/smoke-container-service.sh
 scripts/smoke-container.sh
 scripts/smoke-release-postgres.sh
 scripts/smoke_installed.py
