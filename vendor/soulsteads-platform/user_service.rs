@@ -110,7 +110,7 @@ impl Action {
 #[cfg(target_os = "linux")]
 pub fn installed_arguments(unit: &str, executable: &Path) -> io::Result<Option<Vec<String>>> {
     let target = ServiceTarget::systemd(ServiceScope::User, unit).map_err(|_| error(CONFLICT))?;
-    linux::installed_arguments(&target, executable)
+    linux::installed_arguments(&target, executable, |_| Ok(executable.to_owned()))
 }
 
 /// Manage exactly the calling user's definition. No elevation, package or
@@ -128,7 +128,9 @@ pub fn control(
     let target = ServiceTarget::systemd(ServiceScope::User, unit).map_err(|_| error(CONFLICT))?;
     let _ = (launchd_label, &target, path, executable, action, json);
     #[cfg(target_os = "linux")]
-    return linux::control(target, path, executable, action, json);
+    return linux::control(target, path, executable, action, json, |_| {
+        Ok(executable.to_owned())
+    });
     #[cfg(target_os = "macos")]
     return macos::control(
         launchd_label.ok_or_else(|| error("This product has no user LaunchAgent."))?,
@@ -142,6 +144,78 @@ pub fn control(
         io::ErrorKind::Unsupported,
         "User services require Linux or macOS.",
     ))
+}
+
+// Private service copies use the same native definition lock and literal
+// checks as a directly installed CLI. Select only from the locked bytes.
+#[cfg(target_os = "linux")]
+// Only consumers of the optional sixth source file call these hooks.
+#[allow(dead_code)]
+pub(super) mod selected {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn target(unit: &str) -> io::Result<ServiceTarget> {
+        ServiceTarget::systemd(ServiceScope::User, unit).map_err(|_| error(CONFLICT))
+    }
+
+    pub(crate) fn validate(
+        unit: &str,
+        path: &Path,
+        executable: &Path,
+        content: &str,
+    ) -> io::Result<()> {
+        let home = native::home()?;
+        if path != linux::user_path(&target(unit)?, &home) {
+            return Err(error(CONFLICT));
+        }
+        linux::validate(content, executable, &home, unit).map(|_| ())
+    }
+
+    pub(crate) fn inspect<T>(
+        unit: &str,
+        path: &Path,
+        inspect: impl FnOnce(&str) -> io::Result<T>,
+    ) -> io::Result<Option<T>> {
+        let expected = linux::user_path(&target(unit)?, &native::home()?);
+        let executable = std::env::current_exe()?;
+        let Some(file) = native::Definition::open(path, &expected, &executable, Action::Status)?
+        else {
+            return Ok(None);
+        };
+        let value = inspect(&file.content)?;
+        file.check()?;
+        Ok(Some(value))
+    }
+
+    pub(crate) fn control(
+        unit: &str,
+        path: &Path,
+        action: &str,
+        json: bool,
+        select: impl FnOnce(&str) -> io::Result<PathBuf>,
+    ) -> io::Result<String> {
+        linux::control(
+            target(unit)?,
+            path,
+            &std::env::current_exe()?,
+            Action::parse(action)?,
+            json,
+            select,
+        )
+    }
+
+    pub(crate) fn arguments(
+        unit: &str,
+        path: &Path,
+        select: impl FnOnce(&str) -> io::Result<PathBuf>,
+    ) -> io::Result<Option<Vec<String>>> {
+        let target = target(unit)?;
+        if path != linux::user_path(&target, &native::home()?) {
+            return Err(error(CONFLICT));
+        }
+        linux::installed_arguments(&target, &std::env::current_exe()?, select)
+    }
 }
 
 // All interpolated identifiers must already be validated by ServiceTarget.
