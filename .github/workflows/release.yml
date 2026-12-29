@@ -23,11 +23,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {platform: linux-x86_64, runner: ubuntu-24.04, kernel: Linux, machine: x86_64, target: x86_64-unknown-linux-gnu, arch: amd64}
-          - {platform: linux-aarch64, runner: ubuntu-24.04-arm, kernel: Linux, machine: aarch64, target: aarch64-unknown-linux-gnu, arch: arm64}
-          - {platform: macos-x86_64, runner: macos-15-intel, kernel: Darwin, machine: x86_64, target: x86_64-apple-darwin}
-          - {platform: macos-arm64, runner: macos-15, kernel: Darwin, machine: arm64, target: aarch64-apple-darwin}
+        # Automatic validation is Linux-only; manual dispatch keeps the full native matrix.
+        include: >-
+          ${{ fromJSON(github.event_name == 'workflow_dispatch'
+          && '[{"platform":"linux-x86_64","runner":"ubuntu-24.04","kernel":"Linux","machine":"x86_64","target":"x86_64-unknown-linux-gnu","arch":"amd64"},{"platform":"linux-aarch64","runner":"ubuntu-24.04-arm","kernel":"Linux","machine":"aarch64","target":"aarch64-unknown-linux-gnu","arch":"arm64"},{"platform":"macos-x86_64","runner":"macos-15-intel","kernel":"Darwin","machine":"x86_64","target":"x86_64-apple-darwin"},{"platform":"macos-arm64","runner":"macos-15","kernel":"Darwin","machine":"arm64","target":"aarch64-apple-darwin"}]'
+          || '[{"platform":"linux-x86_64","runner":"ubuntu-24.04","kernel":"Linux","machine":"x86_64","target":"x86_64-unknown-linux-gnu","arch":"amd64"},{"platform":"linux-aarch64","runner":"ubuntu-24.04-arm","kernel":"Linux","machine":"aarch64","target":"aarch64-unknown-linux-gnu","arch":"arm64"}]') }}
     defaults:
       run:
         shell: bash
@@ -196,14 +196,15 @@ jobs:
           (cd dist; shasum -a 256 -c SHA256SUMS)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: forge-${{ matrix.platform }}
+          name: ${{ github.event_name == 'workflow_dispatch' && 'forge' || 'forge-validation' }}-${{ matrix.platform }}
           path: dist/
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
 
   collect:
-    if: github.event_name != 'release'
+    # Linux-only PR checks never produce a complete staged release.
+    if: github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
