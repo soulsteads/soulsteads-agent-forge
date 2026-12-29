@@ -3,6 +3,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -219,6 +220,104 @@ class ReleaseAssets(unittest.TestCase):
             self.assertEqual((notices / 'selected-1.0.0/LICENSE').read_bytes(), b'Synthetic notice\r\n')
             self.assertEqual((notices / 'INDEX.tsv').read_text().splitlines()[1:],
                              ['selected-1.0.0\tMIT\tLICENSE'])
+
+
+class Objc2ReleaseNotices(unittest.TestCase):
+    registry = 'registry+https://github.com/rust-lang/crates.io-index'
+    revision = '7b1abfd750a2cacaea71d6a56ecfb83cb7de560b'
+    notice_sha = '7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54'
+    archives = {
+        'objc2-core-foundation': '2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536',
+        'objc2-system-configuration': '7216bd11cbda54ccabcab84d523dc93b858ec75ecfb3a7d89513fa22464da396',
+    }
+
+    def fixture(self, crate):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        source = root / 'source'
+        source.mkdir()
+        bundle = root / 'bundle'
+        bundle.mkdir()
+        fallbacks = root / 'scripts/release-notices'
+        shutil.copytree(ROOT / 'scripts/release-notices', fallbacks)
+        notice = fallbacks / 'objc2-0.3.2.LICENSE'
+        name = f'{crate}-0.3.2'
+        vcs = source / '.cargo_vcs_info.json'
+        vcs.write_text(json.dumps({'git': {'sha1': self.revision},
+                                   'path_in_vcs': f'framework-crates/{crate}'}))
+        lock = root / 'Cargo.lock'
+        lock.write_text(f'[[package]]\nname = "{crate}"\nversion = "0.3.2"\n'
+                        f'source = "{self.registry}"\nchecksum = "{self.archives[crate]}"\n')
+        package = {'id': crate, 'name': crate, 'version': '0.3.2',
+                   'source': self.registry, 'repository': 'https://github.com/madsmtm/objc2',
+                   'license': 'Zlib OR Apache-2.0 OR MIT', 'license_file': None,
+                   'manifest_path': str(source / 'Cargo.toml')}
+        metadata = root / 'metadata.json'
+        metadata.write_text(json.dumps({'resolve': {'root': 'app'}, 'packages': [
+            {'id': 'app', 'name': 'app', 'version': '1.0.0'}, package]}))
+        tree = root / 'tree.txt'
+        tree.write_text(f'app v1.0.0\n{crate} v0.3.2\n')
+        script = (ROOT / 'scripts/build-release-bundle.sh').read_text().split("<<'PY'\n", 1)[1].split('\nPY\n', 1)[0]
+        def generate():
+            return subprocess.run([sys.executable, '-B', '-c', script, metadata, bundle, tree],
+                                  cwd=root, capture_output=True, text=True, timeout=10)
+        return generate, bundle, notice, vcs, lock, metadata
+
+    def test_both_exact_framework_crates_include_full_notice_and_origin(self):
+        for crate, checksum in self.archives.items():
+            with self.subTest(crate=crate):
+                generate, bundle, notice, _, _, _ = self.fixture(crate)
+                result = generate()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                notices = bundle / 'dependency-notices'
+                target = notices / f'{crate}-0.3.2'
+                data = notice.read_bytes()
+                self.assertEqual(sha256(data).hexdigest(), self.notice_sha)
+                self.assertEqual((target / 'LICENSE.md').read_bytes(), data)
+                self.assertIn(b'Apple SDKs', data)
+                origin = (target / 'ORIGIN.txt').read_text()
+                self.assertIn(checksum, origin)
+                self.assertIn(self.revision, origin)
+                self.assertIn(self.notice_sha, origin)
+                self.assertIn(f'{crate}-0.3.2\tZlib OR Apache-2.0 OR MIT\tLICENSE.md, ORIGIN.txt',
+                              (notices / 'INDEX.tsv').read_text())
+
+    def test_pinned_framework_notices_fail_closed(self):
+        for crate in self.archives:
+            for defect, expected in (
+                ('missing-notice', 'Missing or unsafe upstream notice'),
+                ('altered-notice', 'Upstream notice checksum mismatch'),
+                ('symlink-notice', 'Missing or unsafe upstream notice'),
+                ('wrong-lock', 'Upstream notice lock mismatch'),
+                ('wrong-vcs-revision', 'Upstream notice provenance mismatch'),
+                ('wrong-vcs-path', 'Upstream notice metadata or VCS path mismatch'),
+                ('wrong-source', 'Upstream notice provenance mismatch'),
+                ('wrong-license', 'Upstream notice metadata or VCS path mismatch'),
+            ):
+                with self.subTest(crate=crate, defect=defect):
+                    generate, bundle, notice, vcs, lock, metadata = self.fixture(crate)
+                    if defect == 'missing-notice':
+                        notice.unlink()
+                    elif defect == 'altered-notice':
+                        notice.write_bytes(notice.read_bytes() + b'altered')
+                    elif defect == 'symlink-notice':
+                        original = notice.with_suffix('.original')
+                        notice.rename(original)
+                        notice.symlink_to(original)
+                    elif defect == 'wrong-lock':
+                        lock.write_text(lock.read_text().replace(self.archives[crate], '0' * 64))
+                    elif defect == 'wrong-vcs-revision':
+                        vcs.write_text(vcs.read_text().replace(self.revision, '0' * 40))
+                    elif defect == 'wrong-vcs-path':
+                        vcs.write_text(vcs.read_text().replace(f'framework-crates/{crate}', 'other'))
+                    else:
+                        graph = json.loads(metadata.read_text())
+                        key, value = ('source', 'git+https://example.invalid') if defect == 'wrong-source' else ('license', 'MIT')
+                        graph['packages'][1][key] = value
+                        metadata.write_text(json.dumps(graph))
+                    result = generate()
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn(expected, result.stderr)
+                    self.assertFalse((bundle / 'dependency-notices/INDEX.tsv').exists())
 
 
 if __name__ == "__main__":

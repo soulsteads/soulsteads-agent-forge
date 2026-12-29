@@ -97,6 +97,7 @@ scripts/release-manifest.py
 scripts/release-notices/agent-client-protocol.LICENSE
 scripts/release-notices/dbos.LICENSE
 scripts/release-notices/jsonschema.LICENSE
+scripts/release-notices/objc2-0.3.2.LICENSE
 scripts/release-notices/simd.LICENSE
 scripts/release-notices/upstream.json
 scripts/run-demo.sh
