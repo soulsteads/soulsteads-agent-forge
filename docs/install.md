@@ -130,7 +130,7 @@ within 15 minutes. Use `setup --require-setup-code` to enter a code from a
 private terminal. To reopen an existing home, use `serve` with its current
 database. Existing shared environments use their established setup path.
 
-In a Linux graphical session, the [native desktop source-build preview](../gui/README.md)
+In a Linux graphical session, the [native desktop source-build preview](https://github.com/soulsteads/soulsteads-agent-forge/blob/main/gui/README.md)
 opens the running dashboard with `soulsteads-forge app` in the same executable.
 The normal headless source build prints browser guidance without launching a separate
 helper. Earlier published CLI builds with app support still use a separate desktop

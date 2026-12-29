@@ -126,6 +126,15 @@ def qualify(headless, gui):
             assert not marker.exists()
         finally:
             helper.unlink()
+        # The same actual native binary must report a safe actionable GUI error
+        # when run outside a graphical session, not unrelated database recovery.
+        no_display = {key: value for key, value in env.items()
+                      if key not in ("DISPLAY", "WAYLAND_DISPLAY")}
+        refused = subprocess.run([str(gui), "app", "--port", "9876"],
+                                 env=no_display, text=True, capture_output=True, timeout=10)
+        assert refused.returncode != 0
+        assert "Could not open the native Forge dashboard." in refused.stderr, refused.stderr
+        assert "database connectivity and recovery markers" not in refused.stderr
         log = root / "app.log"
         with server("forge") as fixture, app(gui, env, fixture.server_port, log) as child:
             assert Path("/proc", str(child.pid), "exe").resolve() == gui.resolve()
