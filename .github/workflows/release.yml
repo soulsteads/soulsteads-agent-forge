@@ -9,7 +9,6 @@ on:
         required: true
   release:
     types: [published]
-  pull_request:
 
 permissions:
   contents: read
@@ -65,7 +64,6 @@ jobs:
       - name: Verify pinned Platform submodule and source snapshots
         run: bash scripts/verify-platform.sh
       - name: Exercise the stable root installer on this native runner
-        if: github.event_name == 'pull_request'
         shell: bash
         run: |
           install_home=$(mktemp -d "$RUNNER_TEMP/forge-published-install.XXXXXXXX")
