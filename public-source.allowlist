@@ -243,3 +243,4 @@ vendor/soulsteads-platform/strict_json.rs
 vendor/soulsteads-platform/systemd_literal.rs
 vendor/soulsteads-platform/user_layout.rs
 vendor/soulsteads-platform/user_service.rs
+verification-digests.tsv

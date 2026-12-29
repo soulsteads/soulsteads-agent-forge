@@ -71,7 +71,7 @@ workflow["params"].pop("observed_at")
 workflow["params"].update({
     "mode": "live",
     "repository": "example-org/widget",
-    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "revision": "REVIEWED_COMMIT_ID",
     "tag": "v1.2.3",
     "required_checks": ["build", "test"],
     "required_artifacts": ["dist.tar.gz", "SHA256SUMS"],
