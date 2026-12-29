@@ -18,15 +18,26 @@ In Bash, install the published CLI without cloning the repository:
 curl -fsSL https://raw.githubusercontent.com/soulsteads/soulsteads-agent-forge/main/install.sh | bash
 ```
 
-Wait for the installer to report `Installed forge` and the selected stable release tag before continuing. Verify the installed binary reports that release’s version, then add it to this terminal’s PATH:
+Wait for the installer to report `Installed forge`, `Updated forge`, or `Already installed forge` and the selected release tag before continuing. Verify the installed binary reports that release’s version, then add it to this terminal’s PATH:
 
 ```bash
 "$HOME/.soulsteads/bin/soulsteads-forge" --version
 export PATH="$HOME/.soulsteads/bin:$PATH"
 ```
 
-The installer verifies the downloaded release. It does not start a
-service. To select the release in this guide or build official main locally,
+The installer verifies the downloaded release. A fresh install does not start a
+service. Rerun the same command to upgrade the default user executable, or use
+an exact published version. It replaces a different safe executable without
+keeping a second copy; a matching running Linux `agent-forge.service` is
+restarted and verified. This may interrupt running workflows. Stopped,
+custom-named, macOS, system and unrelated services are not started or restarted.
+An identical install only reports the result; if an old process is still running,
+it prints a manual restart command. If a restart fails, the selected CLI stays
+installed and the command reports the error. Keep a separate backup of your
+Forge home and PostgreSQL database before changing versions, and review the
+release notes before rolling back. Custom install locations and source builds
+do not replace a different executable. To select the release in this guide or
+build official main locally,
 use the same entry point with `| bash -s -- --version v0.4.0` or
 `| bash -s -- --source` instead of `| bash`. Source builds require Git,
 Python 3 for source verification, the supported Rust toolchain and
