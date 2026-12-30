@@ -148,7 +148,10 @@ pub(crate) async fn plugins(client: &ApiClient, command: Plugins) -> Result<()> 
                 }
             }
         }
-        Plugins::Check { source } => {
+        Plugins::Check {
+            source,
+            offline: false,
+        } => {
             let result = client
                 .invoke(
                     "plugin_install",
@@ -156,6 +159,9 @@ pub(crate) async fn plugins(client: &ApiClient, command: Plugins) -> Result<()> 
                 )
                 .await?;
             println!("{}", serde_json::to_string_pretty(&result)?);
+        }
+        Plugins::Check { offline: true, .. } => {
+            bail!("Offline checks must run locally before the service client is created")
         }
         Plugins::Install { source } => {
             let result = client

@@ -273,7 +273,12 @@ pub enum Plugins {
         json: bool,
     },
     /// Validate a plugin directory (manifest, digests, collisions) without installing it.
-    Check { source: PathBuf },
+    Check {
+        source: PathBuf,
+        /// Verify local manifest and bytes without service, credentials or execution.
+        #[arg(long)]
+        offline: bool,
+    },
     /// Install a plugin directory: stage, verify every digest, atomically publish. Installed DISABLED.
     Install { source: PathBuf },
     /// Enable an installed plugin: verify, describe, materialize its jobs and workflows.
