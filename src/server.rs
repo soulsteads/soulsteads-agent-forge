@@ -1017,44 +1017,56 @@ pub(crate) fn router(core: Arc<Core>) -> Router {
     router_with_desktop(core, None)
 }
 
+#[cfg(test)]
 pub(crate) fn router_with_desktop(core: Arc<Core>, desktop_port: Option<u16>) -> Router {
+    router_with_ui(core, desktop_port, true)
+}
+
+pub(crate) fn router_with_ui(core: Arc<Core>, desktop_port: Option<u16>, web_ui: bool) -> Router {
+    // Keep service endpoints and their existing authorization independent of the
+    // dashboard. In particular signed GitHub event previews are not browser UI.
     let routes = Router::new()
-        .route(
-            "/",
-            get(|| async { Html(include_str!("../assets/dashboard.html")) }),
-        )
-        .route("/assets/{name}", get(static_asset))
         .route("/api", post(api))
         .route("/hooks/github", post(crate::github_hooks::receive))
-        .route("/api/settings/storage", get(crate::storage_web::status))
-        .route(
-            "/api/settings/storage/preview",
-            post(crate::storage_web::preview),
-        )
-        .route(
-            "/api/settings/storage/apply",
-            post(crate::storage_web::apply),
-        )
-        .route(
-            "/api/settings/storage/cancel",
-            post(crate::storage_web::cancel),
-        )
-        .route(
-            "/api/browser/session",
-            get(browser_session_resume)
-                .post(browser_session_start)
-                .delete(browser_session_end),
-        )
-        .route(
-            "/api/browser/account",
-            get(browser_account_mode).post(browser_owner_enroll),
-        )
-        .route("/api/browser/account/login", post(browser_owner_login))
-        .merge(local_setup::routes())
         .route("/api/stream", post(stream))
-        .route("/api/plugins/{id}/{*rest}", any(plugin_http))
-        .route("/plugins/{id}/assets/{*path}", get(plugin_asset))
-        .with_state(core.clone());
+        .route("/api/plugins/{id}/{*rest}", any(plugin_http));
+    let routes = if web_ui {
+        routes
+            .route(
+                "/",
+                get(|| async { Html(include_str!("../assets/dashboard.html")) }),
+            )
+            .route("/assets/{name}", get(static_asset))
+            .route("/api/settings/storage", get(crate::storage_web::status))
+            .route(
+                "/api/settings/storage/preview",
+                post(crate::storage_web::preview),
+            )
+            .route(
+                "/api/settings/storage/apply",
+                post(crate::storage_web::apply),
+            )
+            .route(
+                "/api/settings/storage/cancel",
+                post(crate::storage_web::cancel),
+            )
+            .route(
+                "/api/browser/session",
+                get(browser_session_resume)
+                    .post(browser_session_start)
+                    .delete(browser_session_end),
+            )
+            .route(
+                "/api/browser/account",
+                get(browser_account_mode).post(browser_owner_enroll),
+            )
+            .route("/api/browser/account/login", post(browser_owner_login))
+            .merge(local_setup::routes())
+            .route("/plugins/{id}/assets/{*path}", get(plugin_asset))
+    } else {
+        routes
+    };
+    let routes = routes.with_state(core.clone());
     let routes = if let Some(server) = core.settings.get().map(|settings| &settings.server)
         && server.mcp_http
     {
@@ -1067,12 +1079,13 @@ pub(crate) fn router_with_desktop(core: Arc<Core>, desktop_port: Option<u16>) ->
     };
     routes
         .layer(axum::middleware::from_fn_with_state(
-            crate::desktop_browser::Listener(desktop_port),
+            crate::desktop_browser::Listener(if web_ui { desktop_port } else { None }),
             crate::desktop_browser::authenticate,
         ))
         .layer(DefaultBodyLimit::max(1024 * 1024))
         .layer(axum::middleware::map_response(security_headers))
 }
+
 pub async fn serve(settings: Settings, policy: crate::core::Policy) -> Result<()> {
     serve_with_browser_owner(settings, policy, None).await
 }
@@ -1083,11 +1096,24 @@ pub async fn serve_with_browser_owner(
     policy: crate::core::Policy,
     actor: Option<String>,
 ) -> Result<()> {
-    serve_mode(settings, policy, actor, false).await
+    serve_with_browser_owner_ui(settings, policy, actor, true).await
+}
+
+/// Start Forge with optional dashboard pages; API and MCP access remain available.
+pub async fn serve_with_browser_owner_ui(
+    settings: Settings,
+    policy: crate::core::Policy,
+    actor: Option<String>,
+    web_ui: bool,
+) -> Result<()> {
+    if !web_ui && actor.is_some() {
+        return crate::settings::refuse("Browser enrollment requires the web UI");
+    }
+    serve_mode(settings, policy, actor, false, web_ui).await
 }
 
 pub async fn serve_fresh_local(settings: Settings, policy: crate::core::Policy) -> Result<()> {
-    serve_mode(settings, policy, None, true).await
+    serve_mode(settings, policy, None, true, true).await
 }
 
 async fn serve_mode(
@@ -1095,6 +1121,7 @@ async fn serve_mode(
     policy: crate::core::Policy,
     actor: Option<String>,
     fresh_local: bool,
+    web_ui: bool,
 ) -> Result<()> {
     use std::io::IsTerminal;
     if actor.is_some() && (!std::io::stdin().is_terminal() || !std::io::stdout().is_terminal()) {
@@ -1253,7 +1280,7 @@ async fn serve_mode(
     let desktop_port = (host == std::net::Ipv4Addr::LOCALHOST && tls.is_none())
         .then(|| listener.local_addr().map(|address| address.port()))
         .transpose()?;
-    let app = router_with_desktop(core.clone(), desktop_port);
+    let app = router_with_ui(core.clone(), desktop_port, web_ui);
     let shutdown = async {
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
             .expect("signal registration");

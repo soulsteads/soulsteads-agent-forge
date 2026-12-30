@@ -39,7 +39,7 @@ segment. If you can't meet this requirement, use PostgreSQL running directly
 on the host with a loopback listener instead.
 
 The Forge image does not include a database, agent harnesses, or executable
-plugins. Start with the no-model workflow in the [quick start](../README.md#quick-start).
+plugins. Start with the dashboard’s no-model example below.
 
 Forge refuses all non-loopback listener addresses. Use native Linux host
 networking for this recipe; `-p` on a bridged container does not make its
@@ -69,9 +69,16 @@ Open <http://127.0.0.1:8110/> and sign in with the operator token at
 `actors.operator.token` in the volume's `/data/forge/config.json`. Read it
 privately, e.g. copy that file with the engine's `cp` into a mode-`0700`
 directory outside the checkout; do not print it in logs or share it with agents.
-A dashboard response is only a listener check. To verify execution, run the
-quickstart's deterministic workflow and inspect its terminal output. To use
-CLI/MCP from the host, follow [Operations](operations.md#operational-cli)
+A dashboard response is only a listener check. To verify execution from the
+browser:
+
+1. Select **Workflows**, then **+ New workflow**.
+2. Select **Load example**, enter a new workflow ID, and select **Create workflow**.
+3. Select **Run workflow** on the workflow page. The run should reach **SUCCESS**
+   and show `Published: Reviewed: Draft for operators: release notes` in its
+   final output. The example uses local echo steps and needs no model or harness.
+
+To use CLI/MCP from the host, follow [Operations](operations.md#operational-cli)
 and supply the token privately to the client, not in a URL.
 
 ## Retain the home and the database
@@ -102,3 +109,28 @@ fresh disposable volume. Run the offline image smoke locally with:
 ```sh
 sh scripts/smoke-container.sh "$engine" "$image"
 ```
+
+### API-only mode
+
+Add `-e SOULSTEADS_WEB_UI=false` to the service container, or add
+`--no-web-ui` to `serve`, to disable the dashboard while retaining the
+authenticated API, configured MCP endpoint and separately configured signed-event
+preview endpoint. Browser sign-in, enrollment and browser-only settings require
+the dashboard; use a documented non-browser credential path for an
+API-only installation. Restart with the same home and database to change modes.
+
+For a live service smoke on native Linux, first make the local
+`docker.io/library/postgres:16-alpine` image available (or set `POSTGRES_IMAGE`
+to an equivalent local PostgreSQL 16 image). Then run:
+
+```sh
+sh scripts/smoke-container-service.sh "$engine" "$image"
+```
+
+The test creates disposable containers, a Forge home volume, and an in-memory
+PostgreSQL database. It publishes PostgreSQL only on an engine-assigned host
+loopback port and runs Forge with host networking as described above. It checks
+the environment opt-out, explicit flag precedence, default UI after restart,
+authenticated and unauthenticated API/MCP responses, and a restart using the same
+home and database. The full Docker and Podman matrix runs only when dispatched. It requires host Python 3 and removes its
+fixtures on exit.

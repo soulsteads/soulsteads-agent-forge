@@ -102,6 +102,16 @@ or model account is required to start Forge.
 
 *Part of [Soulsteads team agent infrastructure](https://github.com/soulsteads/soulsteads). Forge runs independently; configure each workflow and its agent or other steps yourself.*
 
+### Running without the dashboard
+
+The dashboard is enabled by default when serving Forge. Use `serve --no-web-ui`
+or set `SOULSTEADS_WEB_UI=false` (or `0`) to disable browser pages, assets, sign-in/enrollment, desktop launcher, and
+browser-only settings while retaining the authenticated HTTP and optional MCP APIs and the separately
+configured signed-event preview endpoint.
+`true` or `1` enables the default; invalid values are rejected. The flag takes
+precedence over the environment. Browser owner enrollment requires the dashboard;
+`setup` remains an explicitly interactive browser setup flow.
+
 ## License
 
 Licensed under [Apache-2.0](LICENSE). See [third-party licenses](THIRD_PARTY_NOTICES.md) for the dependency inventory.
