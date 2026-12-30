@@ -764,6 +764,16 @@ class PinnedReleaseReadinessReportTests(unittest.TestCase):
         self.assertTrue(params['required_checks'])
         self.assertTrue(params['required_artifacts'])
 
+        resolved_input = {
+            key: params[reference['$ref'].removeprefix('/params/')]
+            for key, reference in action_input.items()
+        }
+        module = self.load_collector_module()
+        with mock.patch.dict(os.environ, {module.ALLOWLIST_ENV: params['repository']}):
+            self.assertEqual(module._validate_input(resolved_input)['revision'], revision)
+            with self.assertRaisesRegex(module.InputError, 'revision_must_be_full_40_character_sha'):
+                module._validate_input(dict(resolved_input, revision='REVIEWED_COMMIT_ID'))
+
     def test_live_mode_rejects_present_observed_at_even_when_null(self):
         module = self.load_collector_module()
         for observed_at in (None, REPORT_INPUT['observed_at']):
