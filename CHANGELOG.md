@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.1
+
+Changes since [`v0.5.0`](https://github.com/soulsteads/soulsteads-agent-forge/releases/tag/v0.5.0).
+
+### Highlights
+
+- Repair macOS package dependency notices using the verified upstream objc2 notice.
+- Re-running the root installer updates a verified standard user installation while preserving Forge home and workflow data. Explicit incomplete prereleases can install the verified package for the selected platform.
+- Offer a verified local console URL if the Linux desktop companion cannot open.
+- Clarify Linux installer compatibility and add a sample workflow-run walkthrough.
+
+### Upgrade notes
+
+- PostgreSQL remains required for durable DBOS workflows. Back up Forge home and its database; the installer does not provision a database automatically.
+- Default installation still selects and verifies the complete stable release. Exact prereleases remain opt-in. The combined native desktop build is not included in this release.
+
 ## 0.5.0
 
 Changes since [`v0.4.0`](https://github.com/soulsteads/soulsteads-agent-forge/releases/tag/v0.4.0).
