@@ -52,14 +52,20 @@ reference.
 
 Save this standard-library Python snippet as
 `convert-release-readiness.py`, then run it from the repository root with
-`python3 convert-release-readiness.py > release-readiness-live-import.json`.
-Replace the example repository, full commit SHA, tag, required check names and
-exact asset names with the chosen values before using the generated import.
+the full commit ID you reviewed. For example, from a checkout of the reviewed
+revision, run `python3 convert-release-readiness.py "$(git rev-parse HEAD)" > release-readiness-live-import.json`.
+Replace the example repository, tag, required check names and exact asset names
+with the chosen values before using the generated import.
 
 ```python
 from copy import deepcopy
 import json
 from pathlib import Path
+import re
+import sys
+
+if len(sys.argv) != 2 or not re.fullmatch(r"[0-9a-f]{40}", sys.argv[1]):
+    sys.exit("Pass the full reviewed commit ID as the only argument.")
 
 source = json.loads(Path("examples/release-readiness-report/import.json").read_text())
 live = deepcopy(source)
@@ -71,7 +77,7 @@ workflow["params"].pop("observed_at")
 workflow["params"].update({
     "mode": "live",
     "repository": "example-org/widget",
-    "revision": "REVIEWED_COMMIT_ID",
+    "revision": sys.argv[1],
     "tag": "v1.2.3",
     "required_checks": ["build", "test"],
     "required_artifacts": ["dist.tar.gz", "SHA256SUMS"],

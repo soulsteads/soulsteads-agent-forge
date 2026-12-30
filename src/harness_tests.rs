@@ -1,6 +1,7 @@
 //! Deterministic fault tests for harness workloads. The `stdio` fixtures below are
 //! test-only fake harnesses; they never qualify Codex, Claude Code or OpenCode.
 use crate::{
+    containment::{self, Contained, Mode},
     core::{self, Core, hash},
     dbos::admission::{AdmissionStore, Envelope, Invocation},
     harness::RunnerProfile,
@@ -893,13 +894,30 @@ async fn timeout_terminates_the_process_tree_and_requires_reconciliation() {
     assert_eq!(launches(home.path()), "1");
 }
 
+/// Linux containers often have a read-only cgroup v2 mount. Always exercise
+/// scan containment and verify that forcing an unavailable cgroup fails closed.
+fn containment_modes() -> &'static [(Mode, &'static str)] {
+    let id = format!(
+        "test-probe-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    );
+    let mut probe = Contained::create(Mode::Auto, &id).unwrap();
+    let delegated = probe.cgroup.is_some();
+    probe.disarm();
+    probe.cleanup().unwrap();
+    if delegated {
+        &[(Mode::Scan, "scan"), (Mode::Cgroup, "cgroup")]
+    } else {
+        assert_eq!(probe.kind, "scan");
+        assert!(Contained::create(Mode::Cgroup, &id).is_err());
+        &[(Mode::Scan, "scan")]
+    }
+}
+
 #[tokio::test]
 async fn cancellation_fence_terminates_the_tree_including_setsid_descendants() {
-    for &mode in if cfg!(target_os = "linux") {
-        &["cgroup", "scan"][..]
-    } else {
-        &["scan"]
-    } {
+    for &(_, mode) in containment_modes() {
         let (home, core) = fixture_with(mode);
         let e = admitted(&core, "cancel");
         let a = action("detach");
@@ -950,11 +968,7 @@ async fn cancellation_fence_terminates_the_tree_including_setsid_descendants() {
 
 #[tokio::test]
 async fn timeout_kills_setsid_descendants() {
-    for &mode in if cfg!(target_os = "linux") {
-        &["cgroup", "scan"][..]
-    } else {
-        &["scan"]
-    } {
+    for &(_, mode) in containment_modes() {
         let (home, core) = fixture_with(mode);
         let e = admitted(&core, "detach-timeout");
         assert!(
@@ -978,12 +992,7 @@ async fn timeout_kills_setsid_descendants() {
 
 #[test]
 fn orphaned_attempt_is_terminated_on_restart_and_pid_reuse_is_not_touched() {
-    use crate::containment::{self, Contained, Mode};
-    for &mode in if cfg!(target_os = "linux") {
-        &[Mode::Cgroup, Mode::Scan][..]
-    } else {
-        &[Mode::Scan]
-    } {
+    for &(mode, _) in containment_modes() {
         let (home, core) = fixture();
         // Simulate a Forge crash: a harness tree launched by a previous process.
         let invocation = Core::harness_invocation("run-orphan", "root/step:h", 1);
