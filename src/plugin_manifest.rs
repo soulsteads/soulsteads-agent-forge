@@ -290,7 +290,7 @@ fn underscored(value: &str) -> bool {
 pub fn digest_text(bytes: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes))
 }
-fn digest_ok(value: &str) -> bool {
+pub(crate) fn digest_ok(value: &str) -> bool {
     value.strip_prefix("sha256:").is_some_and(|hex| {
         hex.len() == 64
             && hex

@@ -272,15 +272,29 @@ pub enum Plugins {
         #[arg(long)]
         json: bool,
     },
-    /// Validate a plugin directory (manifest, digests, collisions) without installing it.
+    /// Validate a local directory or GitHub HTTPS link without installing.
     Check {
         source: PathBuf,
-        /// Verify local manifest and bytes without service, credentials or execution.
+        /// Relative package directory for a GitHub repository.
+        #[arg(long, conflicts_with = "offline")]
+        path: Option<String>,
+        /// Reviewed manifest digest; required for remote package checks.
+        #[arg(long, conflicts_with = "offline")]
+        manifest_sha256: Option<String>,
+        /// Verify a local package without a service, credentials or database.
         #[arg(long)]
         offline: bool,
     },
-    /// Install a plugin directory: stage, verify every digest, atomically publish. Installed DISABLED.
-    Install { source: PathBuf },
+    /// Install a local directory or GitHub HTTPS link. Installed DISABLED.
+    Install {
+        source: PathBuf,
+        /// Relative package directory for a GitHub repository.
+        #[arg(long)]
+        path: Option<String>,
+        /// Reviewed manifest digest; required for remote packages.
+        #[arg(long)]
+        manifest_sha256: Option<String>,
+    },
     /// Enable an installed plugin: verify, describe, materialize its jobs and workflows.
     Enable { id: String },
     /// Disable a plugin (refused while it has active runs or calls).

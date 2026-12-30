@@ -815,7 +815,14 @@ async fn a_crash_after_staging_leaves_nothing_visible_and_a_retry_succeeds() {
     let e = env();
     let error = e
         .core
-        .plugin_install_with("operator", &e.src(), false, Some(CrashAt::AfterStage))
+        .plugin_install_with(
+            "operator",
+            &e.src(),
+            false,
+            None,
+            None,
+            Some(CrashAt::AfterStage),
+        )
         .await
         .unwrap_err();
     assert!(message(error).contains("simulated crash"));
@@ -853,7 +860,14 @@ async fn a_crash_after_the_rename_leaves_an_orphan_that_is_invisible_and_replace
     let e = env();
     let error = e
         .core
-        .plugin_install_with("operator", &e.src(), false, Some(CrashAt::AfterRename))
+        .plugin_install_with(
+            "operator",
+            &e.src(),
+            false,
+            None,
+            None,
+            Some(CrashAt::AfterRename),
+        )
         .await
         .unwrap_err();
     assert!(message(error).contains("simulated crash"));
@@ -891,7 +905,14 @@ async fn a_crash_after_the_rename_leaves_an_orphan_that_is_invisible_and_replace
         .unwrap();
     let _ = e
         .core
-        .plugin_install_with("operator", &e.src(), false, Some(CrashAt::AfterRename))
+        .plugin_install_with(
+            "operator",
+            &e.src(),
+            false,
+            None,
+            None,
+            Some(CrashAt::AfterRename),
+        )
         .await;
     assert!(e.release().is_dir());
     let restarted = core_at(e.home.path());
@@ -2008,4 +2029,39 @@ fn offline_package_check_verifies_without_running_executable() {
     );
     std::fs::write(package.path().join("bin/demo-plugin"), b"changed").unwrap();
     assert!(crate::plugin_registry::check_package(package.path()).is_err());
+}
+
+#[tokio::test]
+async fn unpinned_or_untrusted_remote_package_refused_before_download() {
+    let e = env();
+    let pin = "e".repeat(40);
+    let official = format!("https://github.com/soulsteads/soulsteads-forge-plugins/tree/{pin}/one");
+    let untrusted = format!("https://github.com/other/repo/tree/{pin}/one");
+    let err = e
+        .core
+        .plugin_install_with("operator", &official, false, None, None, None)
+        .await
+        .unwrap_err();
+    assert!(message(err).contains("reviewed manifest_sha256"));
+    let digest = manifest::digest_text(b"fixture");
+    let err = e
+        .core
+        .plugin_install_with("operator", &untrusted, false, None, Some(&digest), None)
+        .await
+        .unwrap_err();
+    assert!(message(err).contains("official Soulsteads Forge Plugins repository"));
+    assert!(e.core.plugins_view().as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn reviewed_manifest_mismatch_never_registers_a_package() {
+    let e = env();
+    let wrong = manifest::digest_text(b"wrong");
+    let result = e
+        .core
+        .plugin_install_with("operator", &e.src(), false, None, Some(&wrong), None)
+        .await;
+    assert!(message(result.unwrap_err()).contains("expected SHA-256"));
+    assert!(e.core.plugins_view().as_array().unwrap().is_empty());
+    assert_eq!(e.staging_entries(), 0);
 }

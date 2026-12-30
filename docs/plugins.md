@@ -4,7 +4,7 @@
 
 Use the plugin interface only when a built-in work type does not fit your task. Review the executable, its permissions and lifecycle before installation.
 
-**On this page:** [Manifest reference](#manifest-reference) · [Lifecycle](#lifecycle) · [Protocol 2](#protocol-2) · [Surfaces](#surfaces) · [Security model](#security-model) · [Process environment](#process-environment) · [Configured executables (protocol 1)](#configured-executables-protocol-1)
+**On this page:** [GitHub install](#install-from-github) · [GitHub webhook review preview](#github-webhook-review-preview) · [Manifest reference](#manifest-reference) · [Lifecycle](#lifecycle) · [Protocol 2](#protocol-2) · [Surfaces](#surfaces) · [Security model](#security-model) · [Process environment](#process-environment) · [Configured executables (protocol 1)](#configured-executables-protocol-1)
 
 Forge supports two kinds of executable plugin. Both speak JSON over stdio and run under the service's operating-system user. The [environment allowlist](#process-environment) limits inherited variables; it does not sandbox the executable. Install only code you trust.
 
@@ -14,6 +14,32 @@ Forge supports two kinds of executable plugin. Both speak JSON over stdio and ru
 | Ship jobs, workflows, CLI commands, HTTP routes, MCP tools, or dashboard pages | An [installed plugin](#lifecycle) with a `manifest.json` (protocol 2) |
 
 Core ships the extension points and no bundled plugin. The only plugin in the source tree is a **test-only fixture** (`tests/fixtures/demo-plugin`, not part of the published crate) with one contribution of each kind. DBOS remains the only workflow runner: plugin jobs and workflows are materialized into the ordinary work store and native schedules and run by the existing `forge_execute_v1` / `forge_scheduled_v1` workflows; plugin calls that run inside workflows go through the same checkpointed step, effect key and reconciliation rules as every other external effect.
+
+## Install from GitHub
+
+Remote acquisition is limited to the official Soulsteads Forge Plugins repository,
+a selected package directory and a previously reviewed full immutable commit.
+An independently reviewed manifest digest is required for both remote check
+and install. The package is installed disabled; no package executable runs
+during download, verification or installation. Local package behavior and
+explicit enablement checks remain unchanged.
+
+Use a locally reviewed package directory instead if source identity cannot be
+established. Integrity verification identifies exact reviewed bytes; it is not
+a replacement for reviewing code or an operating-system sandbox. The offline
+check remains available without any service, token or database.
+
+## GitHub webhook review preview
+
+The opt-in signed event receiver recognizes configured repositories and
+workflow targets. It returns bounded, inert requests marked
+`human_review_required` and `executed:false` only. It never starts, queues,
+or admits work from a webhook. Review requests do not contain raw PR bodies or
+credentials. Repeated signed input produces the same receipt. The receiver
+is not a durable workflow queue or execution guarantee; an authorized
+operator must independently review the current target and request the work
+through the existing Forge execution flow. Keep the endpoint private and
+off by default; any future automatic activation needs separate qualification.
 
 ## Manifest reference
 
