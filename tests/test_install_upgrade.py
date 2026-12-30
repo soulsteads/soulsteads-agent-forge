@@ -26,8 +26,15 @@ NAME = "soulsteads-forge"
                      "Requires an ordinary Linux user, compiler and procfs")
 class InstallerUpgrade(unittest.TestCase):
     def test_installer_replaces_once_and_preserves_unrelated_workspace(self):
+        # The installer rejects a writable ancestor such as /tmp for its
+        # destination, even when the fixture home itself has mode 0700.
+        parent = Path(tempfile.gettempdir()).resolve()
+        if any(p.stat().st_mode & 0o022 for p in (parent, *parent.parents)):
+            parent = ROOT
         for mode in ("running", "inactive", "other-path", "same-byte-old"):
-            with self.subTest(mode=mode), tempfile.TemporaryDirectory(prefix="forge-install-") as tmp:
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory(
+                prefix="forge-install-", dir=parent
+            ) as tmp:
                 root = Path(tmp).resolve()
                 home, tools, scratch = (root / name for name in ("home", "tools", "scratch"))
                 for directory in (home, tools, scratch):

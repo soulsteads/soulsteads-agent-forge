@@ -726,8 +726,16 @@ class PinnedReleaseReadinessReportTests(unittest.TestCase):
         readme = (REPORT_EXAMPLE / 'README.md').read_text()
         section = readme.split('### Convert the fixture import to a live workflow', 1)[1]
         script = section.split('```python\n', 1)[1].split('\n```', 1)[0]
+        for args in ([], ['abc123'], ['x' * 40]):
+            invalid = subprocess.run(
+                [sys.executable, '-c', script, *args], cwd=EXAMPLES.parent,
+                text=True, capture_output=True, check=False,
+            )
+            self.assertNotEqual(invalid.returncode, 0)
+            self.assertEqual(invalid.stdout, '')
+        revision = 'ab' * 20
         result = subprocess.run(
-            [sys.executable, '-c', script], cwd=EXAMPLES.parent,
+            [sys.executable, '-c', script, revision], cwd=EXAMPLES.parent,
             text=True, capture_output=True, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -751,7 +759,7 @@ class PinnedReleaseReadinessReportTests(unittest.TestCase):
             self.assertIn(target.removeprefix('/params/'), params)
         self.assertEqual(params['mode'], 'live')
         self.assertEqual(params['repository'], 'example-org/widget')
-        self.assertRegex(params['revision'], r'^[0-9a-f]{40}$')
+        self.assertEqual(params['revision'], revision)
         self.assertEqual(params['tag'], 'v1.2.3')
         self.assertTrue(params['required_checks'])
         self.assertTrue(params['required_artifacts'])
