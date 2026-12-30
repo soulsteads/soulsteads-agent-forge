@@ -310,10 +310,10 @@ test("a current poll failure stays silent and does not rearm", async () => {
 test("a first visit offers workflow creation and import before scheduling", async () => {
   const f = offlinePage(), opened = f.navigate("#/overview");
   const data = sample("empty", 0, 0);
-  data.overview.counts.work = 0;
   data.overview.upcoming = [];
   respond(f, 0, data);
   await opened;
+  assert.equal(f.$("ov-health-region").children[1], f.$("ov-upcoming-empty"));
   const links = f.$("ov-upcoming-empty").findAll(node => node.localName === "a");
   assert.deepEqual(links.map(a => [a.textContent, a.attributes.href]), [
     ["Create workflow", "#/workflows?mode=new"], ["Import workflow", "#/transfer"],
