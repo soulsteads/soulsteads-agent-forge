@@ -945,15 +945,39 @@ async fn api_only_hides_dashboard_and_keeps_service_authentication() {
         response.headers()["content-security-policy"],
         crate::server::CSP
     );
+    // This fixture deliberately has no native DBOS client. Authentication
+    // succeeds, but a scheduler-backed snapshot must remain unavailable.
+    let response = request()
+        .bearer_auth("s".repeat(32))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
-        request()
-            .bearer_auth("s".repeat(32))
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        reqwest::StatusCode::OK
+        response.json::<Value>().await.unwrap(),
+        json!({"ok":false,"error":"Service unavailable; inspect scoped state and operator configuration"})
     );
+
+    // Independently exercise an authenticated, read-only API operation that
+    // does not require a native DBOS client or register a schedule.
+    let preview = || {
+        client
+            .post(format!("{base}/api"))
+            .json(&json!({"method":"schedule_preview","params":{"cron":"0 0 9 * * 0","tz":"UTC","count":1}}))
+    };
+    assert_eq!(
+        preview().send().await.unwrap().status(),
+        reqwest::StatusCode::FORBIDDEN
+    );
+    let response = preview()
+        .bearer_auth("s".repeat(32))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["result"]["valid"], true);
     let initialize = || {
         mcp_request(
             &client,
