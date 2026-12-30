@@ -15,7 +15,9 @@ async def main():
  with (state/'stderr.log').open('w') as err:
   async with stdio_client(parameters,errlog=err) as (read,write):
    async with ClientSession(read,write) as client:
-    init=await client.initialize();tools=await client.list_tools();names={t.name for t in tools.tools}
+    await client.initialize()
+    tools = await client.list_tools()
+    names = {t.name for t in tools.tools}
     assert {'forge_snapshot','forge_work','forge_register','forge_inspect','forge_reconcile'}<=names,names
     tool=next(t for t in tools.tools if t.name=='forge_register')
     assert tool.annotations and tool.annotations.readOnlyHint is False

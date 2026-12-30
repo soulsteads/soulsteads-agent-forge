@@ -199,12 +199,14 @@ async def qualify(args, report):
             report['dashboard_sha256'] = hashlib.sha256(
                 (await page.content()).encode()).hexdigest()
             await connect()
+            last_expected = None
             for phase_name in ('initial', 'refresh', 'reload-reconnect'):
                 phase = args.output / phase_name
                 phase.mkdir()
                 if phase_name == 'refresh':
                     await action(page.locator('#refresh'))
                     # The final selected checkpoint remains selected after Refresh.
+                    require(last_expected is not None, 'no initial selection to verify after refresh')
                     await detail(last_expected, phase / 'retained-selection-browser.json')
                 elif phase_name == 'reload-reconnect':
                     await page.reload()
