@@ -348,9 +348,15 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 Plugins::Check {
                     source,
                     offline: true,
+                    ..
                 },
         } => {
-            let result = agent_forge::plugin_registry::check_package(&source)?;
+            let result = agent_forge::plugin_registry::check_package(&source).map_err(|e| {
+                agent_forge::client::ClientError(format!(
+                    "Package check failed: {}",
+                    e.to_string().escape_default()
+                ))
+            })?;
             println!("{}", serde_json::to_string_pretty(&result)?);
             return Ok(());
         }

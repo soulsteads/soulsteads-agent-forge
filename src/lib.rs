@@ -62,6 +62,7 @@ pub mod containment;
 pub mod core;
 mod definitions_io;
 pub mod doctor;
+mod github_hooks;
 pub mod harness;
 mod lost_runs;
 mod overview;

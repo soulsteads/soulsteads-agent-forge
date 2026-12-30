@@ -113,7 +113,7 @@ async fn dispatch(core: &Arc<Core>, actor: &str, request: Request) -> Result<Val
         "service" => &["action", "name", "env_file", "start"],
         "plugin_list" | "plugin_tools" => &[],
         "plugin_show" => &["id", "check"],
-        "plugin_install" => &["source", "dry_run"],
+        "plugin_install" => &["source", "dry_run", "path", "manifest_sha256"],
         "plugin_enable" | "plugin_disable" | "plugin_uninstall" => &["id"],
         "plugin_run" => &["id", "command"],
         "plugin_mcp" => &["tool", "arguments"],
@@ -409,10 +409,18 @@ async fn dispatch(core: &Arc<Core>, actor: &str, request: Request) -> Result<Val
             .await
         }
         "plugin_install" => {
-            core.plugin_install(
+            core.plugin_install_with(
                 actor,
                 text(p, "source")?,
-                p.get("dry_run").and_then(Value::as_bool).unwrap_or(false),
+                p.get("dry_run")
+                    .map(|v| v.as_bool().ok_or(Invalid("dry_run must be boolean")))
+                    .transpose()?
+                    .unwrap_or(false),
+                p.get("path").map(|_| text(p, "path")).transpose()?,
+                p.get("manifest_sha256")
+                    .map(|_| text(p, "manifest_sha256"))
+                    .transpose()?,
+                None,
             )
             .await
         }
@@ -1017,6 +1025,7 @@ pub(crate) fn router_with_desktop(core: Arc<Core>, desktop_port: Option<u16>) ->
         )
         .route("/assets/{name}", get(static_asset))
         .route("/api", post(api))
+        .route("/hooks/github", post(crate::github_hooks::receive))
         .route("/api/settings/storage", get(crate::storage_web::status))
         .route(
             "/api/settings/storage/preview",

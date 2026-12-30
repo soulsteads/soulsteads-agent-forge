@@ -28,6 +28,9 @@ use std::{
     sync::{Arc, Mutex, RwLock},
 };
 
+#[path = "plugin_github.rs"]
+mod github;
+
 const MAX_FILES: usize = 512;
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_TREE_BYTES: u64 = 64 * 1024 * 1024;
@@ -927,7 +930,8 @@ impl Core {
 
     // ---- Install --------------------------------------------------------------------
     pub async fn plugin_install(&self, actor: &str, source: &str, dry_run: bool) -> Result<Value> {
-        self.plugin_install_with(actor, source, dry_run, None).await
+        self.plugin_install_with(actor, source, dry_run, None, None, None)
+            .await
     }
     /// The `plugins` capability for a lifecycle operation. A denied attempt is audited
     /// (actor, operation, target), because a refused lifecycle change is security-relevant.
@@ -1014,21 +1018,61 @@ impl Core {
         actor: &str,
         source: &str,
         dry_run: bool,
+        package: Option<&str>,
+        expected: Option<&str>,
         crash: Option<CrashAt>,
     ) -> Result<Value> {
-        self.lifecycle_permit(actor, "install", source_label(source))?;
+        let remote = source.contains("://") && !source.starts_with('/');
+        self.lifecycle_permit(
+            actor,
+            "install",
+            if remote {
+                "github"
+            } else {
+                source_label(source)
+            },
+        )?;
+        if expected.is_some_and(|s| !manifest::digest_ok(s)) {
+            return refuse("manifest_sha256 must be a full lowercase sha256: digest");
+        }
+        // A remote package is never promoted without an operator-supplied reviewed pin.
+        // Verify before any network access; a local package retains its prior behavior.
+        if remote && expected.is_none() {
+            return refuse("a reviewed manifest_sha256 is required for GitHub packages");
+        }
+        // No network before authorization, no lifecycle lock held across a download.
+        let downloaded = if remote {
+            Some(github::download(source, package).await?)
+        } else if package.is_some() {
+            return refuse("--path requires a GitHub source");
+        } else {
+            None
+        };
+        let origin = downloaded
+            .as_ref()
+            .map(|d| json!({"commit":d.commit,"path":d.package}));
         let guard = self.registry.lock_lifecycle().await;
         let paths = self.paths.clone();
         let from = PathBuf::from(source);
-        let staged = tokio::task::spawn_blocking(move || stage(&paths, &from)).await??;
+        let staged = tokio::task::spawn_blocking(move || {
+            let root = downloaded
+                .as_ref()
+                .map_or(from.as_path(), |d| d.directory.path());
+            stage(&paths, root)
+        })
+        .await??;
         crash_point(CrashAt::AfterStage, crash)?;
-        let checked = self.check_install(&staged.manifest).and_then(|()| {
+        let checked = (|| {
+            if expected.is_some_and(|pin| pin != staged.manifest_sha256) {
+                return refuse("staged manifest does not match the expected SHA-256 digest");
+            }
+            self.check_install(&staged.manifest)?;
             let planned = Self::plan_work(&staged.manifest, &staged.dir)?;
             for p in &planned {
                 self.install_check(actor, p)?;
             }
             Ok(planned)
-        });
+        })();
         if checked.is_err() || dry_run {
             let _ = remove_tree(&staged.dir);
             let planned = checked?;
@@ -1041,6 +1085,7 @@ impl Core {
                 .collect::<Vec<_>>();
             return Ok(
                 json!({"valid":true,"installed":false,"id":staged.manifest.id,"version":staged.manifest.version,
+                    "origin":origin,"manifest_sha256":staged.manifest_sha256,
                     "work":work,"work_types":work_types(&planned),
                     "authority_gaps":gaps,"hints":hint}),
             );
@@ -1093,6 +1138,7 @@ impl Core {
             .insert(m.id.clone(), entry);
         self.record(actor, "plugin_install", &m.id, &m.version)?;
         let mut view = view;
+        view["origin"] = json!(origin);
         view["work"] = json!(planned_view.0);
         view["authority_gaps"] = json!(planned_view.1);
         Ok(view)

@@ -135,6 +135,7 @@ src/flow_effects.rs
 src/flow_runtime.rs
 src/flow_schema.rs
 src/flow_tests.rs
+src/github_hooks.rs
 src/harness.rs
 src/harness_acp.rs
 src/harness_pi.rs
@@ -151,6 +152,7 @@ src/operations.rs
 src/overview.rs
 src/parity_tests.rs
 src/plugin.rs
+src/plugin_github.rs
 src/plugin_manifest.rs
 src/plugin_registry.rs
 src/plugin_tests.rs
