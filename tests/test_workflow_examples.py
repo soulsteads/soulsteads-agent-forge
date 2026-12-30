@@ -1,6 +1,7 @@
 import hashlib
 import http.client
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -311,6 +312,17 @@ REPORT_INPUT = {
 }
 
 
+class ReaderResponse(io.BytesIO):
+    """In-memory urlopen response with a real, bounded read cursor."""
+
+    def __init__(self, url, body):
+        super().__init__(body)
+        self.url = url
+
+    def geturl(self):
+        return self.url
+
+
 class PinnedReleaseReadinessReportTests(unittest.TestCase):
     def invoke(self, operation, input_value=None):
         request = {'api_version': 1, 'operation': operation}
@@ -475,23 +487,11 @@ class PinnedReleaseReadinessReportTests(unittest.TestCase):
 
     def test_live_reader_enforces_overall_deadline_and_response_byte_cap(self):
         module = self.load_collector_module()
-        class FakeResponse:
-            def __init__(self, url, body): self.url, self.body = url, body
-            def __enter__(self): return self
-            def __exit__(self, *args): return False
-            def geturl(self): return self.url
-            def read(self, size=-1):
-                offset = getattr(self, 'offset', 0)
-                if size < 0:
-                    size = len(self.body) - offset
-                data = self.body[offset:offset + size]
-                self.offset = offset + len(data)
-                return data
         class FakeOpener:
             def __init__(self, body): self.body, self.calls = body, 0
             def open(self, request, timeout):
                 self.calls += 1
-                return FakeResponse(request.full_url, self.body)
+                return ReaderResponse(request.full_url, self.body)
         path = f"/repos/{REPORT_INPUT['repository']}/releases/tags/v1.2.3"
         reader = module.GitHubReader(REPORT_INPUT['repository'])
         timed_out = FakeOpener(b'{}')
@@ -510,20 +510,6 @@ class PinnedReleaseReadinessReportTests(unittest.TestCase):
 
     def test_live_reader_paginates_with_commit_bound_fixed_api_urls(self):
         module = self.load_collector_module()
-        class FakeResponse:
-            def __init__(self, url, data):
-                self.url = url
-                self.body = json.dumps(data).encode('utf-8')
-            def __enter__(self): return self
-            def __exit__(self, *args): return False
-            def geturl(self): return self.url
-            def read(self, size=-1):
-                offset = getattr(self, 'offset', 0)
-                if size < 0:
-                    size = len(self.body) - offset
-                data = self.body[offset:offset + size]
-                self.offset = offset + len(data)
-                return data
         class FakeOpener:
             def __init__(self, pages):
                 self.pages = pages
@@ -535,7 +521,7 @@ class PinnedReleaseReadinessReportTests(unittest.TestCase):
                 self.methods.append(request.get_method())
                 self.timeouts.append(timeout)
                 key = urlsplit(request.full_url).path + '?' + urlsplit(request.full_url).query
-                return FakeResponse(request.full_url, self.pages[key])
+                return ReaderResponse(request.full_url, json.dumps(self.pages[key]).encode())
         complete_pages = {}
         for page, count in ((1, 100), (2, 1)):
             path = f"/repos/{REPORT_INPUT['repository']}/commits/{REPORT_INPUT['revision']}/check-runs?per_page=100&page={page}"
@@ -569,21 +555,6 @@ class PinnedReleaseReadinessReportTests(unittest.TestCase):
         tag_object = '2' * 40
         base = f"/repos/{REPORT_INPUT['repository']}"
         ref_path = base + '/git/ref/tags/v1.2.3'
-        tag_path = base + f'/git/tags/{tag_object}'
-        class FakeResponse:
-            def __init__(self, url, data):
-                self.url = url
-                self.body = json.dumps(data).encode('utf-8')
-            def __enter__(self): return self
-            def __exit__(self, *args): return False
-            def geturl(self): return self.url
-            def read(self, size=-1):
-                offset = getattr(self, 'offset', 0)
-                if size < 0:
-                    size = len(self.body) - offset
-                data = self.body[offset:offset + size]
-                self.offset = offset + len(data)
-                return data
         class FakeOpener:
             def __init__(self, detail_sha=tag_object):
                 self.urls = []
@@ -595,7 +566,7 @@ class PinnedReleaseReadinessReportTests(unittest.TestCase):
                          if path == ref_path else
                          {'tag': 'v1.2.3', 'sha': self.detail_sha,
                           'object': {'sha': revision, 'type': 'commit'}})
-                return FakeResponse(request.full_url, value)
+                return ReaderResponse(request.full_url, json.dumps(value).encode())
         reader = module.GitHubReader(REPORT_INPUT['repository'])
         fake = FakeOpener()
         reader.opener = fake

@@ -137,6 +137,7 @@ src/flow_schema.rs
 src/flow_tests.rs
 src/github_hooks.rs
 src/harness.rs
+src/harness/tests.rs
 src/harness_acp.rs
 src/harness_pi.rs
 src/harness_soulsteads.rs
@@ -166,6 +167,7 @@ src/server.rs
 src/server_tests.rs
 src/service_unit.rs
 src/settings.rs
+src/settings/tests.rs
 src/settings_storage.rs
 src/skills.rs
 src/storage_web.rs
