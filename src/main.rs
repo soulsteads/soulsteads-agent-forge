@@ -343,6 +343,17 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 .execute(&client_url()?, &cli.token_env)
                 .await;
         }
+        Command::Plugins {
+            command:
+                Plugins::Check {
+                    source,
+                    offline: true,
+                },
+        } => {
+            let result = agent_forge::plugin_registry::check_package(&source)?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
+            return Ok(());
+        }
         Command::Plugins { command } => {
             return Operation::Plugins(command)
                 .execute(&client_url()?, &cli.token_env)

@@ -152,7 +152,7 @@ impl Drop for CallGuard {
 fn read_regular(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let mut file = std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
         .open(path)
         .with_context(|| "plugin file could not be opened")?;
     let meta = file.metadata()?;
@@ -246,6 +246,69 @@ fn verify_tree(root: &Path, m: &Manifest, manifest_sha256: &str) -> Result<()> {
         }
     }
     Ok(())
+}
+
+// Gather declared inline types before plugin executables can be described.
+// References by work ID still need the live actor and registration checks.
+fn work_types(planned: &[Planned]) -> BTreeSet<String> {
+    fn visit(work: &Value, types: &mut BTreeSet<String>) {
+        let Some(kind) = work["type"].as_str() else {
+            return;
+        };
+        types.insert(kind.to_owned());
+        let input = &work["input"];
+        if kind == "workflow" {
+            for step in input["steps"].as_array().into_iter().flatten() {
+                visit(&step["action"], types);
+            }
+        } else if kind == "agent" {
+            types.insert("model".into());
+            for tool in input["tools"].as_array().into_iter().flatten() {
+                if let Some(name) = tool["type"].as_str() {
+                    types.insert(name.to_owned());
+                }
+            }
+        }
+    }
+    let mut types = BTreeSet::new();
+    for p in planned {
+        visit(&p.resource.work, &mut types);
+    }
+    types
+}
+
+fn work_rows(planned: &[Planned]) -> Vec<Value> {
+    planned
+        .iter()
+        .map(|p| {
+            json!({
+                "work_id":p.work_id, "kind":if p.kind == Kind::Job {"job"} else {"workflow"},
+                "type":p.resource.work["type"],"scheduled":p.resource.schedule.is_some(),
+                "enabled":p.resource.enabled
+            })
+        })
+        .collect()
+}
+
+/// Verify the package in disposable staging, without a configured service,
+/// runner, home or actor. Never launch the executable during this check.
+pub fn check_package(source: &Path) -> Result<Value> {
+    let scratch = tempfile::tempdir()?;
+    let paths = Paths::defaults(&scratch.path().canonicalize()?);
+    let staged = stage(&paths, &std::path::absolute(source)?)?;
+    let result = (|| {
+        let planned = Core::plan_work(&staged.manifest, &staged.dir)?;
+        for p in &planned {
+            Core::check_structure(p)?;
+        }
+        Ok(json!({"valid":true, "offline":true, "installed":false,
+            "id":staged.manifest.id, "version":staged.manifest.version,
+            "manifest_sha256":staged.manifest_sha256,
+            "work":work_rows(&planned),"work_types":work_types(&planned),
+            "hints":["Use plugins check against the service for actor, registry and configuration checks."]}))
+    })();
+    remove_tree(&staged.dir)?;
+    result
 }
 
 struct Staged {
@@ -884,29 +947,28 @@ impl Core {
     /// register and execute each one. A plugin whose own type is not granted installs,
     /// but cannot be enabled until the operator adds the type to the actor's `types`.
     fn work_authority(&self, actor: &str, planned: &[Planned]) -> (Vec<Value>, Vec<String>) {
-        let mut types: BTreeSet<String> = BTreeSet::new();
-        let rows = planned
-            .iter()
-            .map(|p| {
-                let kind = p.resource.work["type"].as_str().unwrap_or("").to_owned();
-                types.insert(kind.clone());
-                json!({"work_id":p.work_id,"kind":if p.kind == Kind::Job {"job"} else {"workflow"},"type":kind,"scheduled":p.resource.schedule.is_some(),"enabled":p.resource.enabled})
-            })
-            .collect();
-        let gaps = types
+        let gaps = work_types(planned)
             .into_iter()
             .filter(|t| {
                 self.permit(actor, "register", Some(t)).is_err()
                     || self.permit(actor, "execute", Some(t)).is_err()
             })
             .collect();
-        (rows, gaps)
+        (work_rows(planned), gaps)
     }
     /// Strict, install-time validation of one job/workflow resource: its shape, the
     /// actor's authority and, for core types, the complete registration checks. Types
     /// owned by plugins cannot be described before they are enabled, so a definition that
     /// runs one is validated structurally here and completely at enable.
     fn install_check(&self, actor: &str, p: &Planned) -> Result<()> {
+        Self::check_structure(p)?;
+        let work = &p.resource.work;
+        if work["type"].as_str().unwrap().starts_with("plugin.") {
+            return Ok(());
+        }
+        self.check_registration(actor, p)
+    }
+    fn check_structure(p: &Planned) -> Result<()> {
         let work = &p.resource.work;
         let shape = work.as_object().is_some_and(|o| {
             o.len() == 2
@@ -919,12 +981,6 @@ impl Core {
                 p.work_id
             ));
         }
-        if work["type"]
-            .as_str()
-            .is_some_and(|t| t.starts_with("plugin."))
-        {
-            return Ok(());
-        }
         // Closed structural validation of flows (dependencies, references, limits) needs
         // no type catalog, so it is complete even when a step runs a not-yet-enabled
         // plugin type.
@@ -933,6 +989,10 @@ impl Core {
                 PluginError(format!("resource {} is invalid: {error:#}", p.work_id))
             })?;
         }
+        Ok(())
+    }
+    fn check_registration(&self, actor: &str, p: &Planned) -> Result<()> {
+        let work = &p.resource.work;
         match self.check_definition(actor, work) {
             Ok(()) => Ok(()),
             Err(error)
@@ -963,7 +1023,7 @@ impl Core {
         let staged = tokio::task::spawn_blocking(move || stage(&paths, &from)).await??;
         crash_point(CrashAt::AfterStage, crash)?;
         let checked = self.check_install(&staged.manifest).and_then(|()| {
-            let planned = self.plan_work(actor, &staged.manifest, &staged.dir)?;
+            let planned = Self::plan_work(&staged.manifest, &staged.dir)?;
             for p in &planned {
                 self.install_check(actor, p)?;
             }
@@ -981,7 +1041,7 @@ impl Core {
                 .collect::<Vec<_>>();
             return Ok(
                 json!({"valid":true,"installed":false,"id":staged.manifest.id,"version":staged.manifest.version,
-                    "work":work,"work_types":planned.iter().filter_map(|p| p.resource.work["type"].as_str().map(str::to_owned)).collect::<BTreeSet<_>>(),
+                    "work":work,"work_types":work_types(&planned),
                     "authority_gaps":gaps,"hints":hint}),
             );
         }
@@ -1142,8 +1202,7 @@ impl Core {
             let (release, m, recorded) = (release.clone(), manifest.clone(), recorded.clone());
             tokio::task::spawn_blocking(move || verify_tree(&release, &m, &recorded)).await??;
         }
-        let described = self.describe(&manifest, &release).await?;
-        let planned = self.plan_work(actor, &manifest, &release)?;
+        let planned = Self::plan_work(&manifest, &release)?;
         // Name the exact missing type instead of a generic authority refusal.
         let (_, gaps) = self.work_authority(actor, &planned);
         if let Some(gap) = gaps.first() {
@@ -1151,6 +1210,9 @@ impl Core {
                 "actor {actor} may not register and execute work of type {gap}: add \"{gap}\" to the actor's `types` (with the register and execute capabilities) in config.json, restart, then enable plugin {id}"
             ));
         }
+        self.permit(actor, "register", Some(&manifest.work_type()))?;
+        self.permit(actor, "execute", Some(&manifest.work_type()))?;
+        let described = self.describe(&manifest, &release).await?;
         self.set_entry(id, Phase::Enabled, Some(described), None)?;
         if let Err(error) = self.activate(actor, &manifest, &planned).await {
             let _ = self.deactivate_materialized(id).await;
@@ -1189,7 +1251,7 @@ impl Core {
         Ok(())
     }
 
-    fn plan_work(&self, actor: &str, m: &Manifest, release: &Path) -> Result<Vec<Planned>> {
+    fn plan_work(m: &Manifest, release: &Path) -> Result<Vec<Planned>> {
         let mut planned = Vec::new();
         for c in m.of_kind(Kind::Job).chain(m.of_kind(Kind::Workflow)) {
             let path = work_resource_path(m, c.kind, &c.id)?;
@@ -1198,7 +1260,6 @@ impl Core {
             if let Some(schedule) = &resource.schedule {
                 crate::core::check_schedule_timing(&schedule.cron, &schedule.timezone)?;
             }
-            let _ = actor;
             planned.push(Planned {
                 work_id: m.work_id(&c.id),
                 contribution_id: c.id.clone(),

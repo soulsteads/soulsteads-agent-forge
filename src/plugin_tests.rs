@@ -1837,6 +1837,7 @@ async fn install_dry_run_shows_the_work_types_the_jobs_will_run_and_authority_ga
         .filter_map(Value::as_str)
         .collect();
     assert!(types.contains(&TYPE), "{types:?}");
+    assert!(types.contains(&"echo"), "include inline workflow steps");
     assert!(
         dry["work"]
             .as_array()
@@ -1880,6 +1881,12 @@ async fn install_dry_run_shows_the_work_types_the_jobs_will_run_and_authority_ga
         .unwrap();
     assert_eq!(dry["authority_gaps"], json!([TYPE, "workflow"]));
     assert!(dry["hints"][0].as_str().unwrap().contains(TYPE));
+    // A valid package whose inert executable would fail if launched.
+    // Denied enable must name the missing authority BEFORE describing it.
+    build_plugin(e.source.path(), true, |files, manifest| {
+        unscheduled(files, manifest);
+        files.insert("bin/demo-plugin".into(), b"#!/bin/sh\nexit 77\n".to_vec());
+    });
     // Install succeeds (disabled) but enable names the missing type.
     core.plugin_install("installer", &e.src(), false)
         .await
@@ -1890,6 +1897,30 @@ async fn install_dry_run_shows_the_work_types_the_jobs_will_run_and_authority_ga
         .unwrap_err();
     let text = message(error);
     assert!(text.contains(TYPE) && text.contains("`types`"), "{text}");
+
+    // No declared work does not waive the plugin type's own authority.
+    let no_work = tempfile::tempdir().unwrap();
+    build_plugin(no_work.path(), true, |files, manifest| {
+        manifest["id"] = json!("no-work");
+        manifest["contributions"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|entry| !matches!(entry["kind"].as_str(), Some("job" | "workflow")));
+        manifest["resource_declarations"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|entry| !matches!(entry["kind"].as_str(), Some("job" | "workflow")));
+        files.retain(|path, _| !path.starts_with("jobs/") && !path.starts_with("flows/"));
+        files.insert("bin/demo-plugin".into(), b"#!/bin/sh\nexit 77\n".to_vec());
+    });
+    core.plugin_install("installer", no_work.path().to_str().unwrap(), false)
+        .await
+        .unwrap();
+    let error = core
+        .plugin_enable("installer", "no-work")
+        .await
+        .unwrap_err();
+    assert!(message(error).contains("work type `plugin.no-work`"));
 }
 
 #[tokio::test]
@@ -1957,4 +1988,24 @@ async fn an_unauthorized_actor_gets_403_before_any_disabled_route_state() {
         .await
         .unwrap();
     assert_eq!(reply.status, 503);
+}
+
+#[test]
+fn offline_package_check_verifies_without_running_executable() {
+    let package = tempfile::tempdir().unwrap();
+    build_plugin(package.path(), true, |files, manifest| {
+        unscheduled(files, manifest);
+        files.insert("bin/demo-plugin".into(), b"#!/bin/sh\nexit 77\n".to_vec());
+    });
+    let checked = crate::plugin_registry::check_package(package.path()).unwrap();
+    assert_eq!(checked["installed"], false);
+    assert_eq!(checked["offline"], true);
+    assert!(
+        checked["manifest_sha256"]
+            .as_str()
+            .unwrap()
+            .starts_with("sha256:")
+    );
+    std::fs::write(package.path().join("bin/demo-plugin"), b"changed").unwrap();
+    assert!(crate::plugin_registry::check_package(package.path()).is_err());
 }
