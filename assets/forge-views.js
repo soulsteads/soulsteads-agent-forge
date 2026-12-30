@@ -123,6 +123,13 @@ async function overview({ fromRoute = true, silent = false } = {}) {
     ? table(["Next due", "Schedule", "Work", "Cron · zone"], o.upcoming.map((u) => h("tr", {},
       td(U.iso(u.next_run)), td(h("a", { href: "#/schedules/" + encodeURIComponent(u.schedule_name), text: u.schedule_name })),
       td(u.work_id), td(h("code", { text: u.schedule }), " ", h("small", { text: u.cron_timezone || "UTC" })))), { id: "ov-upcoming" })
+    : o.counts.work === 0
+    ? h("div", { class: "empty", id: "ov-upcoming-empty" },
+      h("h4", { text: "No workflows yet" }),
+      h("p", { text: "Create or import your first workflow before scheduling it." }),
+      h("div", { class: "row-actions" },
+        h("a", { class: "action-link primary", href: "#/workflows?mode=new", text: "Create workflow" }),
+        h("a", { href: "#/transfer", text: "Import workflow" })))
     : h("div", { class: "empty", id: "ov-upcoming-empty" },
       h("h4", { text: "No active schedules" }),
       h("p", { text: "Choose enabled work and set when it should run." }),
