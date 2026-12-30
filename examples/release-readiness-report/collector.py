@@ -354,12 +354,6 @@ class GitHubReader:
         return snapshot
 
 
-def _api_path(snapshot: dict, section: str, fallback: str) -> str:
-    source = snapshot.get(section, {})
-    paths = source.get("api_paths", []) if isinstance(source, dict) else []
-    return paths[0] if isinstance(paths, list) and paths and isinstance(paths[0], str) else fallback
-
-
 def _build_report(value: dict, snapshot: dict) -> dict:
     repository = value["repository"]
     revision = value["revision"]

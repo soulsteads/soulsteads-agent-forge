@@ -3,7 +3,7 @@ Requires FORGE_DATABASE_URL (dedicated PostgreSQL), FORGE_TEST_STATE (fresh dir)
 optional LOCAL_MODEL_BASE_URL/LOCAL_MODEL_ID, and an installed candidate.
 """
 
-import argparse, json, os, subprocess, sys, time, uuid, hashlib, shutil
+import argparse, json, os, subprocess, time, uuid, hashlib, shutil
 from pathlib import Path
 import httpx
 
