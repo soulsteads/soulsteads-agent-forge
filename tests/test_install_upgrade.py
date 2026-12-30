@@ -22,15 +22,37 @@ ASSET = f"{REPO}-linux-x86_64.tar.gz"
 NAME = "soulsteads-forge"
 
 
+def fixture_parent(candidates):
+    """Match install.sh ownership and mode checks on every ancestor."""
+    for candidate in candidates:
+        try:
+            parent = candidate.resolve()
+            if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
+                continue
+            chain = (p.stat() for p in (parent, *parent.parents))
+            if all(s.st_uid in (0, os.geteuid()) and not s.st_mode & 0o022 for s in chain):
+                return parent
+        except OSError:
+            continue
+    raise unittest.SkipTest("Set TMPDIR to a writable directory with trusted ancestors")
+
+
 @unittest.skipUnless(sys.platform.startswith("linux") and os.getuid() != 0 and shutil.which("cc"),
                      "Requires an ordinary Linux user, compiler and procfs")
 class InstallerUpgrade(unittest.TestCase):
+    def test_shared_temporary_checkout_is_not_a_fallback(self):
+        parent = fixture_parent([Path(tempfile.gettempdir()), Path.home(), ROOT])
+        with tempfile.TemporaryDirectory(dir=parent) as folder:
+            shared = Path(folder) / "shared"
+            checkout = shared / "checkout"
+            checkout.mkdir(parents=True)
+            shared.chmod(0o777)
+            self.assertEqual(fixture_parent([shared, checkout, parent]), parent)
+            with self.assertRaises(unittest.SkipTest):
+                fixture_parent([shared, checkout])
+
     def test_installer_replaces_once_and_preserves_unrelated_workspace(self):
-        # The installer rejects a writable ancestor such as /tmp for its
-        # destination, even when the fixture home itself has mode 0700.
-        parent = Path(tempfile.gettempdir()).resolve()
-        if any(p.stat().st_mode & 0o022 for p in (parent, *parent.parents)):
-            parent = ROOT
+        parent = fixture_parent([Path(tempfile.gettempdir()), Path.home(), ROOT])
         for mode in ("running", "inactive", "other-path", "same-byte-old"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory(
                 prefix="forge-install-", dir=parent
