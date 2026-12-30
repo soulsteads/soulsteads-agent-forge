@@ -947,11 +947,7 @@ async fn api_only_hides_dashboard_and_keeps_service_authentication() {
     );
     // This fixture deliberately has no native DBOS client. Authentication
     // succeeds, but a scheduler-backed snapshot must remain unavailable.
-    let response = request()
-        .bearer_auth("s".repeat(32))
-        .send()
-        .await
-        .unwrap();
+    let response = request().bearer_auth("s".repeat(32)).send().await.unwrap();
     assert_eq!(response.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         response.json::<Value>().await.unwrap(),
@@ -969,11 +965,7 @@ async fn api_only_hides_dashboard_and_keeps_service_authentication() {
         preview().send().await.unwrap().status(),
         reqwest::StatusCode::FORBIDDEN
     );
-    let response = preview()
-        .bearer_auth("s".repeat(32))
-        .send()
-        .await
-        .unwrap();
+    let response = preview().bearer_auth("s".repeat(32)).send().await.unwrap();
     assert_eq!(response.status(), reqwest::StatusCode::OK);
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["ok"], true);
