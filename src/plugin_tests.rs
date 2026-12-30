@@ -2065,3 +2065,18 @@ async fn reviewed_manifest_mismatch_never_registers_a_package() {
     assert!(e.core.plugins_view().as_array().unwrap().is_empty());
     assert_eq!(e.staging_entries(), 0);
 }
+
+#[tokio::test]
+async fn first_inline_step_can_bind_its_own_plugin_from_params() {
+    let e = env();
+    build_plugin(e.source.path(), true, |files, manifest| {
+        unscheduled(files, manifest);
+        let raw = files.get_mut("flows/pipeline.json").unwrap();
+        let mut flow: Value = serde_json::from_slice(raw).unwrap();
+        flow["work"]["input"]["params"] = json!({"text":"sample"});
+        flow["work"]["input"]["steps"][0]["action"]["input"]["text"] =
+            json!({"$ref":"/params/text"});
+        *raw = serde_json::to_vec(&flow).unwrap();
+    });
+    e.enabled().await;
+}

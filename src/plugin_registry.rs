@@ -964,13 +964,13 @@ impl Core {
     /// actor's authority and, for core types, the complete registration checks. Types
     /// owned by plugins cannot be described before they are enabled, so a definition that
     /// runs one is validated structurally here and completely at enable.
-    fn install_check(&self, actor: &str, p: &Planned) -> Result<()> {
+    fn install_check(&self, actor: &str, p: &Planned, own_type: &str) -> Result<()> {
         Self::check_structure(p)?;
         let work = &p.resource.work;
         if work["type"].as_str().unwrap().starts_with("plugin.") {
             return Ok(());
         }
-        self.check_registration(actor, p)
+        self.check_registration(actor, p, own_type)
     }
     fn check_structure(p: &Planned) -> Result<()> {
         let work = &p.resource.work;
@@ -995,7 +995,7 @@ impl Core {
         }
         Ok(())
     }
-    fn check_registration(&self, actor: &str, p: &Planned) -> Result<()> {
+    fn check_registration(&self, actor: &str, p: &Planned, own_type: &str) -> Result<()> {
         let work = &p.resource.work;
         match self.check_definition(actor, work) {
             Ok(()) => Ok(()),
@@ -1004,6 +1004,22 @@ impl Core {
                     error.to_string().as_str(),
                     "unknown work type" | "unsupported action type"
                 ) && work.to_string().contains("\"plugin.") =>
+            {
+                Ok(())
+            }
+            // A parameterized first step skips static leaf validation and reaches
+            // destination binding before this package has been enabled. Defer only
+            // its own missing destination. Enable checks the complete definition.
+            Err(error)
+                if error.to_string() == "unknown action type" && {
+                    let types = work_types(std::slice::from_ref(p));
+                    types.contains(own_type)
+                        && types.iter().all(|ty| {
+                            !ty.starts_with("plugin.")
+                                || ty == own_type
+                                || self.plugin(ty).is_some()
+                        })
+                } =>
             {
                 Ok(())
             }
@@ -1069,7 +1085,7 @@ impl Core {
             self.check_install(&staged.manifest)?;
             let planned = Self::plan_work(&staged.manifest, &staged.dir)?;
             for p in &planned {
-                self.install_check(actor, p)?;
+                self.install_check(actor, p, &staged.manifest.work_type())?;
             }
             Ok(planned)
         })();
