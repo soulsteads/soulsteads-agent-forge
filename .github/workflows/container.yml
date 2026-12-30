@@ -1,8 +1,5 @@
 name: Container smoke
 on:
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,8 +30,6 @@ jobs:
       - name: Check installed image
         run: sh scripts/smoke-container.sh "$ENGINE" "$IMAGE"
       - name: Pull the PostgreSQL 16 fixture
-        if: matrix.engine == 'docker'
-        run: docker pull docker.io/library/postgres:16-alpine
+        run: '"$ENGINE" pull docker.io/library/postgres:16-alpine'
       - name: Check the PostgreSQL-backed service
-        if: matrix.engine == 'docker'
         run: sh scripts/smoke-container-service.sh "$ENGINE" "$IMAGE"

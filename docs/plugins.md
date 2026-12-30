@@ -4,7 +4,7 @@
 
 Use the plugin interface only when a built-in work type does not fit your task. Review the executable, its permissions and lifecycle before installation.
 
-**On this page:** [Manifest reference](#manifest-reference) · [Lifecycle](#lifecycle) · [Protocol 2](#protocol-2) · [Surfaces](#surfaces) · [Security model](#security-model) · [Process environment](#process-environment) · [Configured executables (protocol 1)](#configured-executables-protocol-1)
+**On this page:** [GitHub install](#install-from-github) · [GitHub webhook review preview](#github-webhook-review-preview) · [Manifest reference](#manifest-reference) · [Lifecycle](#lifecycle) · [Protocol 2](#protocol-2) · [Surfaces](#surfaces) · [Security model](#security-model) · [Process environment](#process-environment) · [Configured executables (protocol 1)](#configured-executables-protocol-1)
 
 Forge supports two kinds of executable plugin. Both speak JSON over stdio and run under the service's operating-system user. The [environment allowlist](#process-environment) limits inherited variables; it does not sandbox the executable. Install only code you trust.
 
@@ -14,6 +14,32 @@ Forge supports two kinds of executable plugin. Both speak JSON over stdio and ru
 | Ship jobs, workflows, CLI commands, HTTP routes, MCP tools, or dashboard pages | An [installed plugin](#lifecycle) with a `manifest.json` (protocol 2) |
 
 Core ships the extension points and no bundled plugin. The only plugin in the source tree is a **test-only fixture** (`tests/fixtures/demo-plugin`, not part of the published crate) with one contribution of each kind. DBOS remains the only workflow runner: plugin jobs and workflows are materialized into the ordinary work store and native schedules and run by the existing `forge_execute_v1` / `forge_scheduled_v1` workflows; plugin calls that run inside workflows go through the same checkpointed step, effect key and reconciliation rules as every other external effect.
+
+## Install from GitHub
+
+Remote acquisition is limited to the official Soulsteads Forge Plugins repository,
+a selected package directory and a previously reviewed full immutable commit.
+An independently reviewed manifest digest is required for both remote check
+and install. The package is installed disabled; no package executable runs
+during download, verification or installation. Local package behavior and
+explicit enablement checks remain unchanged.
+
+Use a locally reviewed package directory instead if source identity cannot be
+established. Integrity verification identifies exact reviewed bytes; it is not
+a replacement for reviewing code or an operating-system sandbox. The offline
+check remains available without any service, token or database.
+
+## GitHub webhook review preview
+
+The opt-in signed event receiver recognizes configured repositories and
+workflow targets. It returns bounded, inert requests marked
+`human_review_required` and `executed:false` only. It never starts, queues,
+or admits work from a webhook. Review requests do not contain raw PR bodies or
+credentials. Repeated signed input produces the same receipt. The receiver
+is not a durable workflow queue or execution guarantee; an authorized
+operator must independently review the current target and request the work
+through the existing Forge execution flow. Keep the endpoint private and
+off by default; any future automatic activation needs separate qualification.
 
 ## Manifest reference
 
@@ -65,6 +91,8 @@ soulsteads-forge plugins run ID COMMAND... run a declared CLI command through th
 All lifecycle commands go through the authenticated service API (`plugin_*` operations, token auth and audit) and need the new actor capability **`plugins`** (new homes grant it to `operator`; existing homes add it to the actor's `capabilities` while the service is stopped). Running a plugin's work additionally needs the usual `execute` capability **and** the plugin's work type `plugin.<id>` in the actor's `types`; Forge never grants a plugin's type implicitly.
 
 **Install.** The source directory is copied into a private staging directory under `paths.plugins`, then the *staged bytes* are verified: every declared digest, nothing undeclared, regular files only (symlinks refused), size and count limits, and the runtime script must have the owner execute bit. The tree is then made read-only and atomically renamed to `releases/<id>/<version>`, and only then is the registry row written (`forge_plugins` in the admission store, the same SQLite file that holds work and audit, so one transaction decides visibility). A crash can therefore only leave (a) a staging directory, removed at startup, or (b) a release directory with no registry row, which is invisible, cannot be enabled, is replaced by a retry and is removed at startup. Install registry checks: id uniqueness, dependency cycles through `requires`, namespaced ownership collisions.
+
+**Offline package check.** `soulsteads-forge plugins check --offline DIR` verifies local files, declared digests and work structure using disposable staging. It does not contact the service, start executables, install a plugin or establish an actor's authority. The online check and explicit installation remain separate. Missing declared inline work-type permissions and the plugin's own type permissions are refused before describing the executable. Referenced work and registration checks still require the service's live policy.
 
 **Install-time validation and dry run.** `plugins check` and install validate every job and workflow resource under the installing actor's authority, not only at enable: core-typed work gets the complete registration checks, flows the closed structural validation, and a definition that runs a plugin type (not describable until enabled) is validated structurally and completely at enable. The dry-run result lists `work` (each resource's id, kind, type, whether it is scheduled), `work_types` (e.g. `harness`, `plugin.<id>`), `authority_gaps` (types the actor may not register and execute) and a `hints` line naming the `types` entry to add. Enable refuses with the exact missing type. A denied lifecycle attempt (install, enable, disable, uninstall) is audited as `plugin_denied` with the actor, operation and target. For plugin API and CLI calls, authority is checked before the plugin's enabled state is revealed (403 before 503).
 

@@ -50,7 +50,9 @@ pub fn preferred_port(product: &str, explicit: Option<u16>) -> io::Result<Option
 /// Replace the product CLI with the separately installed Linux desktop
 /// executable and keep the desktop session's existing environment.
 pub fn launch(product: &str, port: Option<u16>, open_setup: Option<&Path>) -> io::Result<()> {
-    let port = preferred_port(product, port)?;
+    let resolved_port = preferred_port(product, port)?;
+    #[cfg(not(target_os = "linux"))]
+    let _ = resolved_port;
     if open_setup.is_some_and(|path| {
         !path.is_absolute()
             || path
@@ -64,7 +66,7 @@ pub fn launch(product: &str, port: Option<u16>, open_setup: Option<&Path>) -> io
     }
 
     #[cfg(target_os = "linux")]
-    return linux::launch(product, port, open_setup);
+    return linux::launch(product, resolved_port, open_setup);
 
     #[cfg(not(target_os = "linux"))]
     Err(io::Error::new(
@@ -73,14 +75,46 @@ pub fn launch(product: &str, port: Option<u16>, open_setup: Option<&Path>) -> io
     ))
 }
 
+#[cfg(all(test, not(target_os = "linux")))]
+mod non_linux_tests {
+    use super::*;
+
+    #[test]
+    fn launch_validates_inputs_before_reporting_unsupported() {
+        let invalid_setup = Some(Path::new("relative.html"));
+        let error = launch("../elsewhere", Some(0), invalid_setup).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(error.to_string(), "This product has no native desktop app.");
+
+        let error = launch("manager", Some(0), invalid_setup).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(error.to_string(), "Choose a nonzero local port.");
+
+        let error = launch("manager", Some(4020), invalid_setup).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(error.to_string().contains("open-setup.html"));
+
+        assert_eq!(
+            launch("manager", Some(4020), None).unwrap_err().kind(),
+            io::ErrorKind::Unsupported
+        );
+        assert_eq!(
+            launch("manager", None, None).unwrap_err().kind(),
+            io::ErrorKind::Unsupported
+        );
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use std::{
         env, fs,
-        io::{self, Read},
-        os::unix::{fs::MetadataExt, process::CommandExt},
+        io::{self, Read, Write},
+        net::{SocketAddr, TcpStream},
+        os::unix::fs::MetadataExt,
         path::{Path, PathBuf},
         process::Command,
+        time::{Duration, Instant},
     };
 
     pub(super) fn preference(product: &str) -> io::Result<Option<u16>> {
@@ -141,40 +175,156 @@ mod linux {
         let uid = effective_uid()?;
         let executable = env::current_exe()?;
         let home = env::var_os("HOME").map(PathBuf::from);
-        let target = find_executable(executable.parent(), home.as_deref(), &name, uid)
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::NotFound,
-                    format!(
-                        "Install the Soulsteads {product} desktop app. Expected {name} beside the product executable or in ~/.soulsteads/bin."
-                    ),
-                )
-            })?;
-
-        if ["DISPLAY", "WAYLAND_DISPLAY"]
+        let target = find_executable(executable.parent(), home.as_deref(), &name, uid);
+        let graphical = ["DISPLAY", "WAYLAND_DISPLAY"]
             .iter()
-            .all(|variable| env::var_os(variable).is_none_or(|value| value.is_empty()))
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::NotConnected,
-                "Run the app command in your Linux graphical session.",
-            ));
-        }
+            .any(|variable| env::var_os(variable).is_some_and(|value| !value.is_empty()));
 
-        let mut command = Command::new(&target);
+        if let Some(target) = target.filter(|_| graphical) {
+            if run_desktop(&target, port, open_setup) {
+                return Ok(());
+            }
+            eprintln!("The desktop app could not start. Trying the local web console.");
+        }
+        fallback(product, port, open_setup.is_some())
+    }
+
+    fn run_desktop(target: &Path, port: Option<u16>, open_setup: Option<&Path>) -> bool {
+        let mut command = Command::new(target);
         if let Some(port) = port {
             command.arg("--port").arg(port.to_string());
         }
         if let Some(path) = open_setup {
             command.arg("--open-setup").arg(path);
         }
-        let error = command.exec();
-        Err(io::Error::new(
-            error.kind(),
-            format!(
-                "Could not start {name}. Check the Linux desktop app and its WebKitGTK installation. {error}"
-            ),
-        ))
+        command.status().is_ok_and(|status| status.success())
+    }
+
+    // Probe the fixed loopback origin without a proxy, redirects, or credentials.
+    // Only report a URL when the listener identifies itself as the chosen product.
+    fn fallback(product: &str, port: Option<u16>, setup: bool) -> io::Result<()> {
+        let (default_port, entry) = match product {
+            "messaging" => (8787, "/"),
+            "workboard" => (7878, "/"),
+            "manager" => (7810, "/"),
+            "gateway" => (8081, "/console"),
+            "forge" => (8110, "/"),
+            "skillstore" => (8765, "/"),
+            "router" => (4012, "/dashboard"),
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Unknown product.",
+                ))
+            }
+        };
+        let port = port.unwrap_or(default_port);
+        probe(product, port, entry)?;
+        let url = format!("http://127.0.0.1:{port}{entry}");
+        println!("Open the local console: {url}");
+        if setup {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput,
+                "The private setup launcher still needs validation. Follow the product's private setup instructions."));
+        }
+        Ok(())
+    }
+
+    fn probe(product: &str, port: u16, entry: &str) -> io::Result<()> {
+        let invalid = || {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "The local listener did not identify itself as the expected product.",
+            )
+        };
+        let address = SocketAddr::from(([127, 0, 0, 1], port));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let remaining = || {
+            deadline
+                .checked_duration_since(Instant::now())
+                .filter(|time| !time.is_zero())
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "The local service did not respond in time.",
+                    )
+                })
+        };
+        let mut path = entry.to_owned();
+        for _ in 0..5 {
+            let mut stream = TcpStream::connect_timeout(&address, remaining()?).map_err(|_| {
+                io::Error::new(io::ErrorKind::NotConnected,
+                    "The local service is not running or is not reachable. Start it before opening the app.")
+            })?;
+            stream.set_write_timeout(Some(remaining()?))?;
+            write!(
+                stream,
+                "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+            )?;
+            let mut response = Vec::new();
+            let mut chunk = [0u8; 1024];
+            let end = loop {
+                stream.set_read_timeout(Some(remaining()?))?;
+                let count = stream.read(&mut chunk)?;
+                if count == 0 || response.len() + count > 16384 {
+                    return Err(invalid());
+                }
+                response.extend_from_slice(&chunk[..count]);
+                if let Some(offset) = response.windows(4).position(|window| window == b"\r\n\r\n") {
+                    break offset + 4;
+                }
+            };
+            let headers = std::str::from_utf8(&response[..end]).map_err(|_| invalid())?;
+            let mut lines = headers.lines();
+            let status = lines
+                .next()
+                .and_then(|line| {
+                    let mut parts = line.split_whitespace();
+                    let version = parts.next()?;
+                    let code = parts.next()?.parse::<u16>().ok()?;
+                    matches!(version, "HTTP/1.0" | "HTTP/1.1").then_some(code)
+                })
+                .ok_or_else(invalid)?;
+            let fields: Vec<_> = lines.filter_map(|line| line.split_once(':')).collect();
+            if (200..300).contains(&status) {
+                let identities: Vec<_> = fields
+                    .iter()
+                    .filter_map(|(name, value)| {
+                        name.eq_ignore_ascii_case("x-soulsteads-product")
+                            .then_some(value.trim())
+                    })
+                    .collect();
+                return if identities == [product] {
+                    Ok(())
+                } else {
+                    Err(invalid())
+                };
+            }
+            if !(300..400).contains(&status) {
+                return Err(invalid());
+            }
+            let locations: Vec<_> = fields
+                .iter()
+                .filter_map(|(name, value)| {
+                    name.eq_ignore_ascii_case("location")
+                        .then_some(value.trim())
+                })
+                .collect();
+            let [location] = locations.as_slice() else {
+                return Err(invalid());
+            };
+            // Only absolute paths on the same numerical loopback origin. Never
+            // send credentials or follow an authority, backslash, or controls.
+            if !location.starts_with('/')
+                || location.starts_with("//")
+                || location
+                    .bytes()
+                    .any(|b| b <= b' ' || b == b'\\' || b == 0x7f)
+            {
+                return Err(invalid());
+            }
+            path = (*location).to_owned();
+        }
+        Err(invalid())
     }
 
     fn effective_uid() -> io::Result<u32> {
@@ -242,6 +392,116 @@ mod linux {
             os::unix::fs::{symlink, DirBuilderExt, PermissionsExt},
             time::{SystemTime, UNIX_EPOCH},
         };
+
+        fn consume_request(stream: &mut TcpStream) {
+            let mut request = Vec::new();
+            let mut byte = [0; 1];
+            while !request.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).unwrap();
+                request.push(byte[0]);
+            }
+        }
+
+        #[test]
+        fn browser_fallback_requires_the_expected_running_product() -> io::Result<()> {
+            use std::net::TcpListener;
+            use std::thread;
+
+            for (identity, expected) in [("router", true), ("gateway", false)] {
+                let listener = TcpListener::bind("127.0.0.1:0")?;
+                let port = listener.local_addr()?.port();
+                let server = thread::spawn(move || {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut request = Vec::new();
+                    let mut byte = [0; 1];
+                    while !request.ends_with(b"\r\n\r\n") {
+                        stream.read_exact(&mut byte).unwrap();
+                        request.push(byte[0]);
+                    }
+                    assert!(request.starts_with(b"GET /dashboard HTTP/1.1\r\n"));
+                    write!(stream, "HTTP/1.1 200 OK\r\nX-Soulsteads-Product: {identity}\r\nContent-Length: 0\r\n\r\n").unwrap();
+                });
+                assert_eq!(fallback("router", Some(port), false).is_ok(), expected);
+                server.join().unwrap();
+            }
+            let listener = TcpListener::bind("127.0.0.1:0")?;
+            let port = listener.local_addr()?.port();
+            drop(listener);
+            assert_eq!(
+                fallback("router", Some(port), false).unwrap_err().kind(),
+                io::ErrorKind::NotConnected
+            );
+            Ok(())
+        }
+
+        #[test]
+        fn failed_companion_and_private_setup_do_not_bypass_validation() -> io::Result<()> {
+            use std::net::TcpListener;
+            use std::thread;
+            assert!(!run_desktop(Path::new("/bin/false"), None, None));
+            assert!(!run_desktop(Path::new("/no/such/desktop"), None, None));
+            let listener = TcpListener::bind("127.0.0.1:0")?;
+            let port = listener.local_addr()?.port();
+            let server = thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                consume_request(&mut stream);
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nX-Soulsteads-Product: router\r\n\r\n")
+                    .unwrap();
+            });
+            let error = fallback("router", Some(port), true).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+            server.join().unwrap();
+            Ok(())
+        }
+
+        #[test]
+        fn redirects_stay_on_loopback_and_require_successful_identity() -> io::Result<()> {
+            use std::net::TcpListener;
+            use std::thread;
+            for (location, expected) in [("/login", true), ("//evil.invalid/", false)] {
+                let listener = TcpListener::bind("127.0.0.1:0")?;
+                let port = listener.local_addr()?.port();
+                let server = thread::spawn(move || {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    consume_request(&mut stream);
+                    write!(stream, "HTTP/1.1 302 Found\r\nLocation: {location}\r\n\r\n").unwrap();
+                    if expected {
+                        let (mut stream, _) = listener.accept().unwrap();
+                        consume_request(&mut stream);
+                        stream
+                            .write_all(b"HTTP/1.1 200 OK\r\nX-Soulsteads-Product: router\r\n\r\n")
+                            .unwrap();
+                    }
+                });
+                assert_eq!(probe("router", port, "/dashboard").is_ok(), expected);
+                server.join().unwrap();
+            }
+            Ok(())
+        }
+
+        #[test]
+        fn slow_listener_cannot_extend_the_deadline() -> io::Result<()> {
+            use std::net::TcpListener;
+            use std::thread;
+            let listener = TcpListener::bind("127.0.0.1:0")?;
+            let port = listener.local_addr()?.port();
+            let server = thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                consume_request(&mut stream);
+                for _ in 0..8 {
+                    if stream.write_all(b"x").is_err() {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(500));
+                }
+            });
+            let started = Instant::now();
+            assert!(probe("router", port, "/dashboard").is_err());
+            assert!(started.elapsed() < Duration::from_millis(3800));
+            server.join().unwrap();
+            Ok(())
+        }
 
         #[test]
         fn explicit_ports_win_and_preferences_are_local_to_one_product() -> io::Result<()> {

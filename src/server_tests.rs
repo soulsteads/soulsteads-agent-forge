@@ -890,41 +890,97 @@ async fn desktop_browser_session_requires_the_exact_cookie_and_window_binding() 
 }
 
 #[tokio::test]
-async fn api_only_hides_dashboard_and_keeps_api_authentication() {
+async fn api_only_hides_dashboard_and_keeps_service_authentication() {
     let (_home, core) = core();
-    let app = crate::server::api_only(crate::server::router(core));
+    enable_mcp(&core);
+    let app = crate::server::router_with_ui(core, None, false);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let client = reqwest::Client::new();
-    for path in [
-        "/",
-        "/assets/dashboard.js",
-        "/plugins/test/assets/page.js",
-        "/setup/open",
+    let base = format!("http://{address}");
+    for (method, path) in [
+        (reqwest::Method::GET, "/"),
+        (reqwest::Method::GET, "/assets/dashboard.js"),
+        (reqwest::Method::GET, "/plugins/test/assets/page.js"),
+        (reqwest::Method::POST, "/setup/open"),
+        (reqwest::Method::GET, "/api/browser/session"),
+        (reqwest::Method::POST, "/api/browser/session"),
+        (reqwest::Method::GET, "/api/browser/account"),
+        (reqwest::Method::POST, "/api/browser/account"),
+        (reqwest::Method::POST, "/api/browser/account/login"),
+        (reqwest::Method::POST, "/api/browser/account/local"),
+        (reqwest::Method::GET, "/api/settings/storage"),
+        (reqwest::Method::POST, "/api/settings/storage/preview"),
+        (reqwest::Method::POST, "/api/settings/storage/apply"),
+        (reqwest::Method::POST, "/api/settings/storage/cancel"),
     ] {
         let response = client
-            .get(format!("http://{address}{path}"))
+            .request(method, format!("{base}{path}"))
             .send()
             .await
             .unwrap();
         assert_eq!(response.status(), reqwest::StatusCode::NOT_FOUND, "{path}");
     }
+    // These service routes remain registered; a wrong method never executes
+    // a hook, dispatches a plugin or performs an external effect.
+    for path in ["/hooks/github", "/api/stream"] {
+        let response = client.get(format!("{base}{path}")).send().await.unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::METHOD_NOT_ALLOWED);
+    }
     let response = client
-        .post(format!("http://{address}/api"))
-        .json(&json!({"method":"unknown"}))
+        .get(format!("{base}/api/plugins/test/fixture"))
         .send()
         .await
         .unwrap();
     assert_eq!(response.status(), reqwest::StatusCode::FORBIDDEN);
-    let response = client
-        .post(format!("http://{address}/api"))
-        .bearer_auth("s".repeat(32))
-        .json(&json!({"method":"unknown"}))
-        .send()
-        .await
-        .unwrap();
-    assert_ne!(response.status(), reqwest::StatusCode::FORBIDDEN);
-    assert_ne!(response.status(), reqwest::StatusCode::NOT_FOUND);
+    let request = || {
+        client
+            .post(format!("{base}/api"))
+            .json(&json!({"method":"snapshot"}))
+    };
+    let response = request().send().await.unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::FORBIDDEN);
+    assert_eq!(
+        response.headers()["content-security-policy"],
+        crate::server::CSP
+    );
+    assert_eq!(
+        request()
+            .bearer_auth("s".repeat(32))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        reqwest::StatusCode::OK
+    );
+    let initialize = || {
+        mcp_request(
+            &client,
+            &base,
+            "initialize",
+            json!({"protocolVersion":"2025-06-18","capabilities":{},
+                "clientInfo":{"name":"forge-test","version":"1"}}),
+        )
+    };
+    assert_eq!(initialize().send().await.unwrap().status(), 401);
+    assert_eq!(
+        initialize()
+            .bearer_auth("invalid")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        401
+    );
+    assert_eq!(
+        initialize()
+            .bearer_auth("s".repeat(32))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
     task.abort();
 }

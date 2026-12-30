@@ -184,7 +184,9 @@ class ReleaseAssets(unittest.TestCase):
         self.assertNotIn("release upload", workflow)
         self.assertIn("verify-published", workflow)
         trigger = workflow.split("\non:\n", 1)[1].split("\npermissions:\n", 1)[0]
-        self.assertRegex(trigger, r"(?m)^  pull_request:$(?!\n(?:[ \t]*\n)* {4}\S)")
+        self.assertNotIn("pull_request:", trigger)
+        self.assertIn("workflow_dispatch:", trigger)
+        self.assertIn("release:", trigger)
         builder = (ROOT / "scripts/build-release-bundle.sh").read_text()
         self.assertIn("--bin soulsteads-forge", builder)
         self.assertIn('soulsteads-forge" --help', builder)

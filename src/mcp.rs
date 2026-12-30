@@ -326,8 +326,8 @@ fn tools() -> Vec<Tool> {
         ),
         (
             "plugin_install",
-            "Install a plugin from an absolute local directory (stage, verify every digest, publish atomically). Installed DISABLED. With dry_run true: validate only and report the work types its jobs run, authority gaps and hints. Requires the plugins capability; denied attempts are audited.",
-            json!({"source":{"type":"string","minLength":1,"maxLength":4096},"dry_run":{"type":"boolean"}}),
+            "Install a plugin from an absolute local directory or the official Soulsteads Forge Plugins repository at a reviewed immutable commit. Remote packages require manifest_sha256; path selects the approved package directory. Installed DISABLED. With dry_run true: validate only and report the work types its jobs run, authority gaps and hints. Requires the plugins capability; denied attempts are audited.",
+            json!({"source":{"type":"string","minLength":1,"maxLength":4096},"dry_run":{"type":"boolean"},"path":{"type":"string","minLength":1,"maxLength":256},"manifest_sha256":{"type":"string","pattern":"^sha256:[a-f0-9]{64}$"}}),
             vec!["source"],
             false,
         ),

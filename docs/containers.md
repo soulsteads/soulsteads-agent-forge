@@ -114,8 +114,9 @@ sh scripts/smoke-container.sh "$engine" "$image"
 
 Add `-e SOULSTEADS_WEB_UI=false` to the service container, or add
 `--no-web-ui` to `serve`, to disable the dashboard while retaining the
-authenticated API and any configured MCP endpoint. Browser owner enrollment
-requires the dashboard; use a documented non-browser credential path for an
+authenticated API, configured MCP endpoint and separately configured signed-event
+preview endpoint. Browser sign-in, enrollment and browser-only settings require
+the dashboard; use a documented non-browser credential path for an
 API-only installation. Restart with the same home and database to change modes.
 
 For a live service smoke on native Linux, first make the local
@@ -129,6 +130,7 @@ sh scripts/smoke-container-service.sh "$engine" "$image"
 The test creates disposable containers, a Forge home volume, and an in-memory
 PostgreSQL database. It publishes PostgreSQL only on an engine-assigned host
 loopback port and runs Forge with host networking as described above. It checks
-both UI modes, authenticated and unauthenticated API responses, and a restart
-using the same home and database. It requires host Python 3 and removes its
+the environment opt-out, explicit flag precedence, default UI after restart,
+authenticated and unauthenticated API/MCP responses, and a restart using the same
+home and database. The full Docker and Podman matrix runs only when dispatched. It requires host Python 3 and removes its
 fixtures on exit.

@@ -1,6 +1,7 @@
 .dockerignore
 .github/workflows/ci.yml
 .github/workflows/container.yml
+.github/workflows/preflight.yml
 .github/workflows/release.yml
 .gitignore
 .gitmodules
@@ -40,6 +41,7 @@ docs/flows.md
 docs/guide.md
 docs/harness.md
 docs/images/forge-dashboard.png
+docs/images/forge-run-demo.gif
 docs/images/forge-run-steps.png
 docs/install.md
 docs/operations.md
@@ -126,14 +128,15 @@ src/dbos/effects.rs
 src/dbos/maintenance.rs
 src/dbos/mod.rs
 src/dbos/queue_policy.rs
-src/desktop_browser.rs
 src/definitions_io.rs
+src/desktop_browser.rs
 src/doctor.rs
 src/flow_core.rs
 src/flow_effects.rs
 src/flow_runtime.rs
 src/flow_schema.rs
 src/flow_tests.rs
+src/github_hooks.rs
 src/harness.rs
 src/harness_acp.rs
 src/harness_pi.rs
@@ -141,15 +144,16 @@ src/harness_soulsteads.rs
 src/harness_tests.rs
 src/inspection.rs
 src/lib.rs
+src/local_setup.rs
 src/lost_runs.rs
 src/m4_tests.rs
-src/local_setup.rs
 src/main.rs
 src/mcp.rs
 src/operations.rs
 src/overview.rs
 src/parity_tests.rs
 src/plugin.rs
+src/plugin_github.rs
 src/plugin_manifest.rs
 src/plugin_registry.rs
 src/plugin_tests.rs
@@ -201,6 +205,7 @@ tests/test_acp_qualification.py
 tests/test_debian_package.py
 tests/test_export_source.py
 tests/test_install_docs.py
+tests/test_install_upgrade.py
 tests/test_network_qualification.py
 tests/test_publication_checks.py
 tests/test_quickstart_db_guard.py
@@ -211,6 +216,7 @@ tests/test_workflow_examples.py
 tests/vela-live-browser.cjs
 tests/vela-live.py
 tests/workflow_credentials.rs
+validate.sh
 vendor/PLATFORM.md
 vendor/soulsteads-build.sha256
 vendor/soulsteads-build/build-common.sh
@@ -242,3 +248,4 @@ vendor/soulsteads-platform/strict_json.rs
 vendor/soulsteads-platform/systemd_literal.rs
 vendor/soulsteads-platform/user_layout.rs
 vendor/soulsteads-platform/user_service.rs
+verification-digests.tsv

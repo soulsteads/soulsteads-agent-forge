@@ -15,6 +15,12 @@ fn plugin_type(kind: &str) -> Result<()> {
 }
 
 fn absolute(source: &std::path::Path) -> Result<String> {
+    if let Some(link) = source
+        .to_str()
+        .filter(|s| s.contains("://") && !source.is_absolute())
+    {
+        return Ok(link.to_owned());
+    }
     Ok(std::path::absolute(source)
         .context("plugin source path is unusable")?
         .to_string_lossy()
@@ -148,22 +154,44 @@ pub(crate) async fn plugins(client: &ApiClient, command: Plugins) -> Result<()> 
                 }
             }
         }
-        Plugins::Check { source } => {
-            let result = client
-                .invoke(
-                    "plugin_install",
-                    json!({"source":absolute(&source)?,"dry_run":true}),
-                )
-                .await?;
+        Plugins::Check {
+            source,
+            path,
+            manifest_sha256,
+            offline: false,
+        } => {
+            let mut params = json!({"source":absolute(&source)?,"dry_run":true});
+            if let Some(path) = path {
+                params["path"] = json!(path);
+            }
+            if let Some(pin) = manifest_sha256 {
+                params["manifest_sha256"] = json!(pin);
+            }
+            let result = client.invoke("plugin_install", params).await?;
             println!("{}", serde_json::to_string_pretty(&result)?);
         }
-        Plugins::Install { source } => {
-            let result = client
-                .invoke(
-                    "plugin_install",
-                    json!({"source":absolute(&source)?,"dry_run":false}),
-                )
-                .await?;
+        Plugins::Check { offline: true, .. } => {
+            bail!("Offline checks must run locally before the service client is created")
+        }
+        Plugins::Install {
+            source,
+            path,
+            manifest_sha256,
+        } => {
+            let mut params = json!({"source":absolute(&source)?,"dry_run":false});
+            if let Some(path) = path {
+                params["path"] = json!(path);
+            }
+            if let Some(pin) = manifest_sha256 {
+                params["manifest_sha256"] = json!(pin);
+            }
+            let result = client.invoke("plugin_install", params).await?;
+            if let Some(commit) = result["origin"]["commit"].as_str() {
+                println!(
+                    "GitHub commit {commit}, manifest {}",
+                    result["manifest_sha256"].as_str().unwrap_or_default()
+                );
+            }
             println!(
                 "{}\nInstalled DISABLED. Grant the actor the type {} in config.json, then: plugins enable {}",
                 summary(&result),

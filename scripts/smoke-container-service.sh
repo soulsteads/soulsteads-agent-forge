@@ -20,7 +20,7 @@ run() {
 run "$image" init >/dev/null
 # The private fixture may run on a busy CI host; permit a bounded database startup.
 run --entrypoint cat "$image" /data/forge/config.json |
-  python3 -c 'import json,sys; x=json.load(sys.stdin); x["database"]={"connect_timeout_seconds":60}; json.dump(x,sys.stdout)' |
+  python3 -c 'import json,sys; x=json.load(sys.stdin); x["database"]={"connect_timeout_seconds":60}; x["server"]={"mcp_http":True}; json.dump(x,sys.stdout)' |
   run -i --entrypoint sh "$image" -ec 'umask 077; cat > /data/forge/config.new; mv /data/forge/config.new /data/forge/config.json'
 SMOKE_FORGE_TOKEN=$(run --entrypoint cat "$image" /data/forge/config.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["actors"]["operator"]["token"])')
 export SMOKE_FORGE_TOKEN
@@ -41,19 +41,30 @@ SMOKE_PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0
 FORGE_DATABASE_URL="postgresql://forge:$POSTGRES_PASSWORD@127.0.0.1:$pg_port/forge"
 export FORGE_DATABASE_URL SMOKE_PORT
 start_forge() {
+  ui_env=$1
+  shift
+  set -- "$image" serve --host 127.0.0.1 --port "$SMOKE_PORT" "$@"
+  if [ "$ui_env" != unset ]; then
+    set -- -e "SOULSTEADS_WEB_UI=$ui_env" "$@"
+  fi
   "$engine" run -d --name "$forge" --network host --mount "type=volume,source=$forge_volume,target=/data" \
-    -e FORGE_DATABASE_URL "$@" "$image" serve --host 127.0.0.1 --port "$SMOKE_PORT" >/dev/null
+    -e FORGE_DATABASE_URL "$@" >/dev/null
+}
+stop_forge() {
+  "$engine" stop -t 30 "$forge" >/dev/null
+  "$engine" rm "$forge" >/dev/null
 }
 check_forge() {
   SMOKE_UI="$1" python3 - <<'PY'
 import json, os, time, urllib.error, urllib.request
 base = 'http://127.0.0.1:' + os.environ['SMOKE_PORT']
 client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-def request(path, token=None, data=None):
+def request(path, token=None, data=None, method=None, extra_headers=None):
     headers = {'Authorization': 'Bearer ' + token} if token else {}
     if data is not None: headers['Content-Type'] = 'application/json'
+    headers.update(extra_headers or {})
     try:
-        with client.open(urllib.request.Request(base + path, headers=headers, data=data), timeout=2) as response:
+        with client.open(urllib.request.Request(base + path, headers=headers, data=data, method=method), timeout=2) as response:
             return response.status
     except urllib.error.HTTPError as error:
         return error.code
@@ -68,16 +79,27 @@ else:
 ui = os.environ['SMOKE_UI'] == 'true'
 assert status == (200 if ui else 404), ('index', status)
 assert request('/assets/forge-ui.js') == (200 if ui else 404)
+assert request('/api/browser/account') == (200 if ui else 404)
+assert request('/api/browser/session', data=b'{}') == (401 if ui else 404)
+assert request('/api/settings/storage') == (401 if ui else 404)
+# Wrong method checks the hook is registered without submitting an event.
+assert request('/hooks/github') == 405
 rpc = json.dumps({'method': 'snapshot'}).encode()
 assert request('/api', data=rpc) == 403
 assert request('/api', token=os.environ['SMOKE_FORGE_TOKEN'], data=rpc) == 200
+initialize = json.dumps({'jsonrpc':'2.0','id':1,'method':'initialize','params':{'protocolVersion':'2025-06-18','capabilities':{},'clientInfo':{'name':'forge-smoke','version':'1'}}}).encode()
+mcp_headers = {'Accept':'application/json, text/event-stream','MCP-Protocol-Version':'2025-06-18'}
+assert request('/mcp', data=initialize, extra_headers=mcp_headers) == 401
+assert request('/mcp', token=os.environ['SMOKE_FORGE_TOKEN'], data=initialize, extra_headers=mcp_headers) == 200
 PY
 }
-start_forge -e SOULSTEADS_WEB_UI=false
+start_forge false
 check_forge false
 [ "$("$engine" exec "$forge" id -u)" = 10001 ]
-"$engine" stop -t 30 "$forge" >/dev/null
-"$engine" rm "$forge" >/dev/null
-start_forge
+stop_forge
+start_forge true --no-web-ui
+check_forge false
+stop_forge
+start_forge unset
 check_forge true
-printf '%s\n' 'Verified Forge dashboard opt-out, API authentication, and restart.'
+printf '%s\n' 'Verified Forge dashboard opt-out, API/MCP authentication, and restart.'

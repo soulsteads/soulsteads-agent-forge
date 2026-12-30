@@ -24,9 +24,9 @@
 
 Forge is open-source, self-hosted workflow automation. Define the steps of a recurring job once, run it on demand or on a schedule, and inspect the record of each run. When a step fails or an outside action has an uncertain outcome, you have a record to investigate instead of starting over blindly.
 
-[![Agent Forge Runs view showing two completed sample steps and their final report](docs/images/forge-run-steps.png)](docs/images/forge-run-steps.png)
+[![Agent Forge starts the release-readiness workflow, opens both completed step outputs in Runs, and shows the final report](docs/images/forge-run-demo.gif)](docs/images/forge-run-demo.gif)
 
-*Completed two-step sample run, captured in Forge v0.3.0. [Try this optional demo](docs/first-workflow.md#run-the-optional-example-with-bash) with a separate, empty PostgreSQL database.*
+*Run the two-step sample from the dashboard, then inspect each step’s output and the final report in Runs. [Try the sample workflow](docs/first-workflow.md#2-run-a-two-step-workflow) with a separate, empty PostgreSQL database, or [view the static screenshot](docs/images/forge-run-steps.png).*
 
 **For example:** The [Rust PR review example](examples/rust-pr-review/README.md) records the patch identity, the review findings, and their citation checks. A person decides what to do with the report: the example does not approve or merge the PR.
 
@@ -102,17 +102,18 @@ or model account is required to start Forge.
 
 *Part of [Soulsteads team agent infrastructure](https://github.com/soulsteads/soulsteads). Forge runs independently; configure each workflow and its agent or other steps yourself.*
 
+### Running without the dashboard
+
+The dashboard is enabled by default when serving Forge. Use `serve --no-web-ui`
+or set `SOULSTEADS_WEB_UI=false` (or `0`) to disable browser pages, assets, sign-in/enrollment, desktop launcher, and
+browser-only settings while retaining the authenticated HTTP and optional MCP APIs and the separately
+configured signed-event preview endpoint.
+`true` or `1` enables the default; invalid values are rejected. The flag takes
+precedence over the environment. Browser owner enrollment requires the dashboard;
+`setup` remains an explicitly interactive browser setup flow.
+
 ## License
 
 Licensed under [Apache-2.0](LICENSE). See [third-party licenses](THIRD_PARTY_NOTICES.md) for the dependency inventory.
 
 <!-- Soulsteads project concept and direction: Scott Glover (scottgl@gmail.com). -->
-
-### Running without the dashboard
-
-The dashboard is enabled by default when serving Forge. Use `serve --no-web-ui`
-or set `SOULSTEADS_WEB_UI=false` (or `0`) to disable browser pages, assets, and
-the desktop launcher while retaining the authenticated HTTP and optional MCP APIs.
-`true` or `1` enables the default; invalid values are rejected. The flag takes
-precedence over the environment. Browser owner enrollment requires the dashboard;
-`setup` remains an explicitly interactive browser setup flow.

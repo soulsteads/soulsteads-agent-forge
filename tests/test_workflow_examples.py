@@ -726,8 +726,16 @@ class PinnedReleaseReadinessReportTests(unittest.TestCase):
         readme = (REPORT_EXAMPLE / 'README.md').read_text()
         section = readme.split('### Convert the fixture import to a live workflow', 1)[1]
         script = section.split('```python\n', 1)[1].split('\n```', 1)[0]
+        for args in ([], ['abc123'], ['x' * 40]):
+            invalid = subprocess.run(
+                [sys.executable, '-c', script, *args], cwd=EXAMPLES.parent,
+                text=True, capture_output=True, check=False,
+            )
+            self.assertNotEqual(invalid.returncode, 0)
+            self.assertEqual(invalid.stdout, '')
+        revision = 'ab' * 20
         result = subprocess.run(
-            [sys.executable, '-c', script], cwd=EXAMPLES.parent,
+            [sys.executable, '-c', script, revision], cwd=EXAMPLES.parent,
             text=True, capture_output=True, check=False,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -751,10 +759,20 @@ class PinnedReleaseReadinessReportTests(unittest.TestCase):
             self.assertIn(target.removeprefix('/params/'), params)
         self.assertEqual(params['mode'], 'live')
         self.assertEqual(params['repository'], 'example-org/widget')
-        self.assertRegex(params['revision'], r'^[0-9a-f]{40}$')
+        self.assertEqual(params['revision'], revision)
         self.assertEqual(params['tag'], 'v1.2.3')
         self.assertTrue(params['required_checks'])
         self.assertTrue(params['required_artifacts'])
+
+        resolved_input = {
+            key: params[reference['$ref'].removeprefix('/params/')]
+            for key, reference in action_input.items()
+        }
+        module = self.load_collector_module()
+        with mock.patch.dict(os.environ, {module.ALLOWLIST_ENV: params['repository']}):
+            self.assertEqual(module._validate_input(resolved_input)['revision'], revision)
+            with self.assertRaisesRegex(module.InputError, 'revision_must_be_full_40_character_sha'):
+                module._validate_input(dict(resolved_input, revision='REVIEWED_COMMIT_ID'))
 
     def test_live_mode_rejects_present_observed_at_even_when_null(self):
         module = self.load_collector_module()

@@ -113,7 +113,7 @@ async fn dispatch(core: &Arc<Core>, actor: &str, request: Request) -> Result<Val
         "service" => &["action", "name", "env_file", "start"],
         "plugin_list" | "plugin_tools" => &[],
         "plugin_show" => &["id", "check"],
-        "plugin_install" => &["source", "dry_run"],
+        "plugin_install" => &["source", "dry_run", "path", "manifest_sha256"],
         "plugin_enable" | "plugin_disable" | "plugin_uninstall" => &["id"],
         "plugin_run" => &["id", "command"],
         "plugin_mcp" => &["tool", "arguments"],
@@ -409,10 +409,18 @@ async fn dispatch(core: &Arc<Core>, actor: &str, request: Request) -> Result<Val
             .await
         }
         "plugin_install" => {
-            core.plugin_install(
+            core.plugin_install_with(
                 actor,
                 text(p, "source")?,
-                p.get("dry_run").and_then(Value::as_bool).unwrap_or(false),
+                p.get("dry_run")
+                    .map(|v| v.as_bool().ok_or(Invalid("dry_run must be boolean")))
+                    .transpose()?
+                    .unwrap_or(false),
+                p.get("path").map(|_| text(p, "path")).transpose()?,
+                p.get("manifest_sha256")
+                    .map(|_| text(p, "manifest_sha256"))
+                    .transpose()?,
+                None,
             )
             .await
         }
@@ -1009,43 +1017,56 @@ pub(crate) fn router(core: Arc<Core>) -> Router {
     router_with_desktop(core, None)
 }
 
+#[cfg(test)]
 pub(crate) fn router_with_desktop(core: Arc<Core>, desktop_port: Option<u16>) -> Router {
+    router_with_ui(core, desktop_port, true)
+}
+
+pub(crate) fn router_with_ui(core: Arc<Core>, desktop_port: Option<u16>, web_ui: bool) -> Router {
+    // Keep service endpoints and their existing authorization independent of the
+    // dashboard. In particular signed GitHub event previews are not browser UI.
     let routes = Router::new()
-        .route(
-            "/",
-            get(|| async { Html(include_str!("../assets/dashboard.html")) }),
-        )
-        .route("/assets/{name}", get(static_asset))
         .route("/api", post(api))
-        .route("/api/settings/storage", get(crate::storage_web::status))
-        .route(
-            "/api/settings/storage/preview",
-            post(crate::storage_web::preview),
-        )
-        .route(
-            "/api/settings/storage/apply",
-            post(crate::storage_web::apply),
-        )
-        .route(
-            "/api/settings/storage/cancel",
-            post(crate::storage_web::cancel),
-        )
-        .route(
-            "/api/browser/session",
-            get(browser_session_resume)
-                .post(browser_session_start)
-                .delete(browser_session_end),
-        )
-        .route(
-            "/api/browser/account",
-            get(browser_account_mode).post(browser_owner_enroll),
-        )
-        .route("/api/browser/account/login", post(browser_owner_login))
-        .merge(local_setup::routes())
+        .route("/hooks/github", post(crate::github_hooks::receive))
         .route("/api/stream", post(stream))
-        .route("/api/plugins/{id}/{*rest}", any(plugin_http))
-        .route("/plugins/{id}/assets/{*path}", get(plugin_asset))
-        .with_state(core.clone());
+        .route("/api/plugins/{id}/{*rest}", any(plugin_http));
+    let routes = if web_ui {
+        routes
+            .route(
+                "/",
+                get(|| async { Html(include_str!("../assets/dashboard.html")) }),
+            )
+            .route("/assets/{name}", get(static_asset))
+            .route("/api/settings/storage", get(crate::storage_web::status))
+            .route(
+                "/api/settings/storage/preview",
+                post(crate::storage_web::preview),
+            )
+            .route(
+                "/api/settings/storage/apply",
+                post(crate::storage_web::apply),
+            )
+            .route(
+                "/api/settings/storage/cancel",
+                post(crate::storage_web::cancel),
+            )
+            .route(
+                "/api/browser/session",
+                get(browser_session_resume)
+                    .post(browser_session_start)
+                    .delete(browser_session_end),
+            )
+            .route(
+                "/api/browser/account",
+                get(browser_account_mode).post(browser_owner_enroll),
+            )
+            .route("/api/browser/account/login", post(browser_owner_login))
+            .merge(local_setup::routes())
+            .route("/plugins/{id}/assets/{*path}", get(plugin_asset))
+    } else {
+        routes
+    };
+    let routes = routes.with_state(core.clone());
     let routes = if let Some(server) = core.settings.get().map(|settings| &settings.server)
         && server.mcp_http
     {
@@ -1058,23 +1079,11 @@ pub(crate) fn router_with_desktop(core: Arc<Core>, desktop_port: Option<u16>) ->
     };
     routes
         .layer(axum::middleware::from_fn_with_state(
-            crate::desktop_browser::Listener(desktop_port),
+            crate::desktop_browser::Listener(if web_ui { desktop_port } else { None }),
             crate::desktop_browser::authenticate,
         ))
         .layer(DefaultBodyLimit::max(1024 * 1024))
         .layer(axum::middleware::map_response(security_headers))
-}
-pub(crate) fn api_only(app: Router) -> Router {
-    app.layer(axum::middleware::from_fn(
-        |request: axum::extract::Request, next: axum::middleware::Next| async move {
-            let path = request.uri().path();
-            if path == "/api" || path.starts_with("/api/") || path == "/mcp" {
-                next.run(request).await
-            } else {
-                StatusCode::NOT_FOUND.into_response()
-            }
-        },
-    ))
 }
 
 pub async fn serve(settings: Settings, policy: crate::core::Policy) -> Result<()> {
@@ -1271,8 +1280,7 @@ async fn serve_mode(
     let desktop_port = (host == std::net::Ipv4Addr::LOCALHOST && tls.is_none())
         .then(|| listener.local_addr().map(|address| address.port()))
         .transpose()?;
-    let app = router_with_desktop(core.clone(), if web_ui { desktop_port } else { None });
-    let app = if web_ui { app } else { api_only(app) };
+    let app = router_with_ui(core.clone(), desktop_port, web_ui);
     let shutdown = async {
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
             .expect("signal registration");
