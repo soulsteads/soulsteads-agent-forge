@@ -1,0 +1,21 @@
+{
+  "format": "forge-definitions/v1",
+  "work": [{
+    "id": "manager-enrollment-qa",
+    "enabled": true,
+    "definition": {
+      "type": "workflow",
+      "input": {
+        "params": {},
+        "steps": [{
+          "id": "compare",
+          "action": {
+            "type": "plugin.manager_qa",
+            "input": {"case": "manager.enrollment.visibility.v1"}
+          }
+        }],
+        "output": {"report": {"$ref": "/steps/compare/output"}}
+      }
+    }
+  }]
+}
