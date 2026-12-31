@@ -116,10 +116,20 @@ fn invalid() -> io::Error {
     io::Error::other("Invalid or missing private manager-auth.json, origin or principal mapping")
 }
 impl Managed {
-    /// The marker persists an explicit cutover even if a secret mount disappears.
+    /// Validate the private profile and persist the cutover for live startup.
+    /// Retained for products that do not need a separate readiness inspection.
+    pub fn load(dir: &Path, local: &str, owner: Option<&str>) -> io::Result<Option<Self>> {
+        let managed = Self::inspect(dir, local, owner)?;
+        if let Some(client) = managed.as_ref() {
+            client.persist_required(dir)?;
+        }
+        Ok(managed)
+    }
+
+    /// Validate without changing the product directory or contacting Manager.
     /// Call after verifying private ownership of the product directory and its
     /// ancestors. For a single-owner workspace pass its exact owner as `owner`.
-    pub fn load(dir: &Path, local: &str, owner: Option<&str>) -> io::Result<Option<Self>> {
+    pub fn inspect(dir: &Path, local: &str, owner: Option<&str>) -> io::Result<Option<Self>> {
         let marker = dir.join("manager-auth.required");
         let file = match fs::File::options()
             .read(true)
@@ -189,6 +199,23 @@ impl Managed {
             );
         }
         let client = client.build().map_err(|_| invalid())?;
+        match marker.symlink_metadata() {
+            Ok(metadata) if metadata.is_file() => (),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            _ => return Err(invalid()),
+        }
+        Ok(Some(Self {
+            cfg,
+            client,
+            flows: Mutex::default(),
+            sessions: Mutex::default(),
+            requests: tokio::sync::Semaphore::new(32),
+        }))
+    }
+
+    /// Persist a live startup’s cutover even if the secret later disappears.
+    pub fn persist_required(&self, dir: &Path) -> io::Result<()> {
+        let marker = dir.join("manager-auth.required");
         match fs::OpenOptions::new()
             .create_new(true)
             .mode(0o600)
@@ -204,13 +231,7 @@ impl Managed {
             }
             Err(_) => return Err(invalid()),
         }
-        Ok(Some(Self {
-            cfg,
-            client,
-            flows: Mutex::default(),
-            sessions: Mutex::default(),
-            requests: tokio::sync::Semaphore::new(32),
-        }))
+        Ok(())
     }
 
     pub fn valid_request(&self, headers: &HeaderMap, uri: &Uri, write: bool) -> bool {
