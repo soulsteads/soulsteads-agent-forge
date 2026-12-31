@@ -180,7 +180,7 @@ jq -n --slurpfile a baseline.json --slurpfile b actual.json \
 soulsteads-forge work run plugin.qa-visual.compare --key first-comparison --params images.json
 ```
 
-Use the returned run ID when the run finishes. List shows unique references from the inspected parameters and final output. Export checks that the digest belongs to the inspected data and verifies the local bytes before creating a new private file.
+Use the returned run ID when the run finishes. List shows reference-shaped records from the inspected parameters and final output. Export verifies the referenced local bytes before creating a new private file. Run inspection is authenticated, but these records are not independent proof of image origin, ownership, or a per-image access grant. Keep this workflow within a single trusted service account and Forge home; independent multi-actor isolation and duplicate-digest namespace handling have not yet been qualified.
 
 ```bash
 soulsteads-forge images list "$run_id"
