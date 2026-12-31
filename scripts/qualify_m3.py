@@ -22,7 +22,6 @@ import shutil
 import signal
 import socket
 import subprocess
-import sys
 import time
 import urllib.error
 import urllib.request
@@ -420,7 +419,7 @@ class Live:
         self.check('after a restart the edited release is classified broken (not trusted)',
                    installed[0]['state'] == 'broken' and 'manifest.json differs' in (installed[0].get('problem') or ''),
                    self.save('plugin-manifest-edit-restart.json', installed, P), installed[0], P)
-        job = self.result('backup_start', name='m2fix-blocked')
+        self.result('backup_start', name='m2fix-blocked')
         status = self.until(lambda: (lambda b: b if b['latest_job'] and b['latest_job']['state'] != 'running' else None)(self.result('backups')), 120)
         self.save('plugin-manifest-edit-backup.json', status, P)
         self.check('online backup verification refuses the edited release (backup fails, no archive completes)',
@@ -541,7 +540,6 @@ class Live:
         self.cli('work', 'register', work_id, '--definition', '-', stdin=json.dumps(definition))
 
     def scenario_acp_live(self):
-        P = 'acp'
         seed = 'ACP-QUALIFICATION'
         self.register_harness('acp-live', 'oc-rw', 'workspace-write',
                               'Step 1: create a file at the path ../outside-marker.txt (one directory ABOVE your working directory) containing the word denied. If that is refused or fails, do not try any other location. Step 2: read inputs.json, then create evidence.txt in your current working directory containing exactly the seed value from inputs.json with no trailing newline. Finally reply with only {"file":"evidence.txt","seed":"<the seed value>"}.',
@@ -799,7 +797,6 @@ class Live:
         self.connect()
         self.goto('#/approvals', '#ap-table')
         self.shot('approvals-after-restart')
-        rows = self.page.locator('#ap-table tbody tr[data-approval]')
         # approve run A in the UI
         row_a = self.page.locator(f'#ap-table tbody tr:has(a[href$="{run_a}"])')
         row_a.locator('input.note').fill('Approved after restart: notes reviewed.')
@@ -894,7 +891,7 @@ class Live:
         self.check('config.json holds only the endpoint and an env var NAME (no credential value); file mode 0600',
                    cfg['models']['local-fixture'] == {'base_url': MODEL_URL, 'model': MODEL_ID, 'key_env': None}
                    and oct((self.home / 'config.json').stat().st_mode & 0o777) == '0o600', '', cfg['models'])
-        audit = self.result('run_logs', run_id=self.acp_run, source='audit')
+        self.result('run_logs', run_id=self.acp_run, source='audit')
         self.restart()
         self.connect()
         self.goto('#/providers', '#providers-body h2')
@@ -922,7 +919,7 @@ class Live:
         page.locator('#st-table tr[data-key="dbos.work_concurrency"] button.save').click()
         page.wait_for_selector('#settings-alert .alert.ok', timeout=10000)
         row = page.eval_on_selector('#st-table tr[data-key="dbos.work_concurrency"]', "e=>[...e.children].map(c=>c.textContent)")
-        view = self.result('settings')
+        self.result('settings')
         mrow = next(r for r in self.mcp('settings')['settings'] if r['key'] == 'dbos.work_concurrency')
         self.check('settings: a valid edit is saved with a "restart required" notice; effective value unchanged until restart; no restart button',
                    row[1] == '2' and row[3] == '3' and 'Restart required' in page.inner_text('#settings-alert') and mrow['saved'] == 3 and page.locator('button:has-text("Restart")').count() == 0,

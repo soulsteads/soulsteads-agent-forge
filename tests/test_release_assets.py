@@ -242,7 +242,6 @@ class Objc2ReleaseNotices(unittest.TestCase):
         fallbacks = root / 'scripts/release-notices'
         shutil.copytree(ROOT / 'scripts/release-notices', fallbacks)
         notice = fallbacks / 'objc2-0.3.2.LICENSE'
-        name = f'{crate}-0.3.2'
         vcs = source / '.cargo_vcs_info.json'
         vcs.write_text(json.dumps({'git': {'sha1': self.revision},
                                    'path_in_vcs': f'framework-crates/{crate}'}))

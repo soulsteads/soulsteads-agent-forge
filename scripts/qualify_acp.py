@@ -12,7 +12,6 @@ discovered from or written to an incumbent home. Real harnesses and models only.
 No case retries a model call automatically; failures are recorded as they happened.
 """
 import argparse
-import hashlib
 import json
 import os
 import signal

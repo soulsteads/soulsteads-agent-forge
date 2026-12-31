@@ -20,7 +20,6 @@ import shutil
 import signal
 import socket
 import subprocess
-import sys
 import time
 import urllib.error
 import urllib.request
@@ -368,7 +367,6 @@ class Live:
         while time.time() < deadline and fired is None:
             show = self.api('schedule_show', name=name)[1]['result']
             for occurrence in show.get('occurrences', []):
-                text = json.dumps(occurrence)
                 if occurrence.get('outcome') == 'succeeded' and 'trigger' not in str(occurrence.get('occurrence_id', '')):
                     fired = occurrence
             time.sleep(3)

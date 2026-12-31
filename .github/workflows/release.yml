@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build:
-    if: github.event_name != 'release'
+    if: github.event_name == 'workflow_dispatch'
     name: Forge native package (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 55
@@ -58,9 +58,7 @@ jobs:
           actual=$(git rev-parse HEAD)
           printf 'Checked out %s (tree %s) on %s %s\n' "$actual" "$(git rev-parse 'HEAD^{tree}')" "$(uname -s)" "$(uname -m)"
           [[ "$actual" == "$GITHUB_SHA" && "$(uname -s)" == "$KERNEL" && "$(uname -m)" == "$MACHINE" ]]
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            [[ "$GITHUB_REF" == refs/heads/main && "$EXPECTED_SHA" == "$actual" ]]
-          fi
+          [[ "$GITHUB_REF" == refs/heads/main && "$EXPECTED_SHA" == "$actual" ]]
       - name: Verify pinned Platform submodule and source snapshots
         run: bash scripts/verify-platform.sh
       - name: Exercise the stable root installer on this native runner
@@ -201,7 +199,7 @@ jobs:
           retention-days: 7
 
   collect:
-    if: github.event_name != 'release'
+    if: github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
