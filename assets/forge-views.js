@@ -637,10 +637,13 @@ window.addEventListener("hashchange", () => {
 function effectsTable(run) {
   const list = run.effects || [];
   if (!list.length) return null;
+  // The intent is uncertain from dispatch until the result settles.
+  const recovery = run.status === "RECOVERY_REQUIRED";
+  const unsettled = recovery ? "RECOVERY_REQUIRED" : "UNSETTLED";
   return h("div", { class: "card", id: "run-effects" }, h("h3", { text: "External effects" }),
-    list.some((effect) => effect.state === "uncertain") ? h("p", { class: "hint", text: "Check the owning provider for an unsettled effect before choosing a recovery action." }) : "",
+    recovery && list.some((effect) => effect.state === "uncertain") ? h("p", { class: "hint", text: "Check the owning provider for an unsettled effect before choosing a recovery action." }) : "",
     U.scrollTable("External effect receipts", table(["Step", "State", "Kind", "Output", "Reconciliation"], list.map((e) => h("tr", { "data-effect": e.effect_id },
-      td(h("code", { text: e.effect_id })), td(chip(e.state === "uncertain" ? "RECOVERY_REQUIRED" : e.state.toUpperCase())), td(e.action?.type || "-"),
+      td(h("code", { text: e.effect_id })), td(chip(e.state === "uncertain" ? unsettled : e.state.toUpperCase())), td(e.action?.type || "-"),
       td(h("code", { text: brief(e.output && e.output.result !== undefined ? e.output.result : e.output, 140) })),
       td(e.reconciliation ? e.reconciliation.actor + ": " + e.reconciliation.decision + " — " + e.reconciliation.note : "-"))))));
 }
