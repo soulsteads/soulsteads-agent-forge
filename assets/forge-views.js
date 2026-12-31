@@ -119,10 +119,18 @@ async function overview({ fromRoute = true, silent = false } = {}) {
       td(chip(f.status)), td(f.work_id), td(runLink(f.run_id)), td(failureDetail(f)))), { id: "ov-failures" })
     : h("p", { class: "empty", id: "ov-failures-empty", text: recent === null ? "Recent failures are unavailable."
       : incompleteRuns ? "Recent failure information is incomplete." : "No other recent failures shown." });
+  const firstVisit = o.counts.work === 0 && !o.upcoming.length;
   const upcoming = o.upcoming.length
     ? table(["Next due", "Schedule", "Work", "Cron · zone"], o.upcoming.map((u) => h("tr", {},
       td(U.iso(u.next_run)), td(h("a", { href: "#/schedules/" + encodeURIComponent(u.schedule_name), text: u.schedule_name })),
       td(u.work_id), td(h("code", { text: u.schedule }), " ", h("small", { text: u.cron_timezone || "UTC" })))), { id: "ov-upcoming" })
+    : firstVisit
+    ? h("div", { class: "card", id: "ov-upcoming-empty" },
+      h("h3", { text: "No workflows yet" }),
+      h("p", { text: "Create or import your first workflow before scheduling it." }),
+      h("div", { class: "row-actions" },
+        h("a", { class: "action-link primary", href: "#/workflows?mode=new", text: "Create workflow" }),
+        h("a", { href: "#/transfer", text: "Import workflow" })))
     : h("div", { class: "empty", id: "ov-upcoming-empty" },
       h("h4", { text: "No active schedules" }),
       h("p", { text: "Choose enabled work and set when it should run." }),
@@ -136,6 +144,7 @@ async function overview({ fromRoute = true, silent = false } = {}) {
   }
   healthRegion.replaceChildren(
     h("div", { class: "row-actions" }, h("h2", { text: "Overview" }), refreshButton(() => guarded($("overview-alert"), () => overview({ fromRoute: false })))),
+    ...(firstVisit ? [upcoming] : []),
     attentionCard(approvals, o.recovery),
     h("div", { class: "card", id: "ov-health" },
       h("h3", { text: "Health" }),
@@ -156,7 +165,7 @@ async function overview({ fromRoute = true, silent = false } = {}) {
         td(p.id), td(p.version), td(p.state), td(p.problem ? h("span", { class: "danger", text: p.problem }) : "ok")))) : h("p", { class: "empty", text: "No plugins installed." }),
       h("p", { class: "hint", text: "Checked " + health.time })));
   activityRegion.replaceChildren(
-    h("div", { class: "card" }, h("h3", { text: "Upcoming work" }), o.upcoming.length ? U.scrollTable("Upcoming work", upcoming) : upcoming),
+    ...(firstVisit ? [] : [h("div", { class: "card" }, h("h3", { text: "Upcoming work" }), o.upcoming.length ? U.scrollTable("Upcoming work", upcoming) : upcoming)]),
     h("div", { class: "card" }, h("h3", { text: "Recent failures" }), ordinaryFailures.length ? U.scrollTable("Recent failures", failures) : failures));
   U.setPoll(() => { if (onOverview()) overview({ fromRoute: false, silent: true }).catch(() => {}); }, 8000);
 }
