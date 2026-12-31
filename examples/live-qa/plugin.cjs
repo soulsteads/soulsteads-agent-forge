@@ -1,0 +1,269 @@
+"use strict";
+const fs = require("node:fs");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const { createHash } = require("node:crypto");
+
+const worker = path.join(__dirname, "worker.cjs");
+const roles = ["router", "messaging", "harness", "candidate", "runtime", "weights"];
+const stages = [
+  "install",
+  "repeat_install",
+  "router_candidate",
+  "local_model",
+  "browser",
+  "router_owner",
+  "model_discovery",
+  "save_route",
+  "restart",
+  "workspace_login",
+  "chat_generation",
+  "answer",
+  "chat_reload",
+];
+const recipe = "router.messaging.live.v1";
+const slug = /^[a-z0-9][a-z0-9_-]{0,57}$/;
+function requireValid(ok) {
+  if (!ok) throw Error("Invalid live QA data");
+}
+function fields(value, names) {
+  requireValid(
+    value &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      Object.keys(value).length === names.length &&
+      names.every((k) => Object.hasOwn(value, k)),
+  );
+}
+function digest(file) {
+  const hash = createHash("sha256");
+  const buf = Buffer.alloc(1024 * 1024);
+  const fd = fs.openSync(file, "r");
+  try {
+    for (;;) {
+      const n = fs.readSync(fd, buf);
+      if (!n) return hash.digest("hex");
+      hash.update(buf.subarray(0, n));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+function checkConfig(config) {
+  fields(config, ["modules", "artifacts", "profiles"]);
+  requireValid(path.isAbsolute(config.modules));
+  fields(config.artifacts, roles);
+  for (const pin of Object.values(config.artifacts)) {
+    fields(pin, ["path", "sha256"]);
+    requireValid(path.isAbsolute(pin.path) && /^[a-f0-9]{64}$/.test(pin.sha256));
+  }
+  const names = Object.keys(config.profiles);
+  requireValid(typeof config.profiles === "object" && !Array.isArray(config.profiles));
+  requireValid(names.length && names.every((name) => slug.test(name)));
+  for (const profile of Object.values(config.profiles)) {
+    fields(profile, ["model", "alias", "context", "prompt", "expected"]);
+    requireValid(
+      typeof profile.model === "string" &&
+        /^[\w][\w./-]{0,119}$/.test(profile.model) &&
+        typeof profile.alias === "string" &&
+        slug.test(profile.alias) &&
+        Number.isInteger(profile.context) &&
+        profile.context >= 2048 &&
+        profile.context <= 16384,
+    );
+    for (const text of [profile.prompt, profile.expected])
+      requireValid(
+        typeof text === "string" && text.trim() === text && text.length && text.length <= 1024,
+      );
+    requireValid(profile.prompt !== profile.expected);
+  }
+  return names;
+}
+
+function readResult(text) {
+  const result = JSON.parse(text);
+  const { checks, outcome, stopped_at, generated_tokens, versions, router_version } = result;
+  requireValid(Array.isArray(checks) && checks.every((v, i) => v === stages[i]));
+  if (outcome === "passed") {
+    requireValid(checks.length === stages.length && stopped_at === undefined);
+  } else {
+    requireValid(
+      ["failed", "inconclusive"].includes(outcome) &&
+        checks.length < stages.length &&
+        stopped_at === stages[checks.length],
+    );
+  }
+  const evidence = { checks, outcome, stopped_at };
+  if (checks.includes("install")) {
+    requireValid(
+      Array.isArray(versions) &&
+        versions.length === 3 &&
+        versions.every((v) => typeof v === "string" && /^soulsteads-[a-z-]+ \d+\.\d+\.\d+$/.test(v)),
+    );
+    evidence.versions = versions;
+  }
+  if (checks.includes("router_candidate")) {
+    requireValid(
+      typeof router_version === "string" && /^soulsteads-router \d+\.\d+\.\d+$/.test(router_version),
+    );
+    evidence.router_version = router_version;
+  }
+  if (checks.includes("browser")) {
+    for (const key of ["chromium", "playwright"]) {
+      requireValid(typeof result[key] === "string" && /^\d+\.\d+\.\d+(?:\.\d+)?$/.test(result[key]));
+      evidence[key] = result[key];
+    }
+  }
+  if (checks.includes("chat_generation")) {
+    requireValid(Number.isSafeInteger(generated_tokens) && generated_tokens > 0);
+    evidence.generated_tokens = generated_tokens;
+  }
+  return evidence;
+}
+function isolatedRun({ modules, artifacts }, profile) {
+  const child = spawnSync(
+    "/usr/bin/bwrap",
+    [
+      "--unshare-all",
+      "--die-with-parent",
+      "--clearenv",
+      "--new-session",
+      "--ro-bind",
+      "/usr",
+      "/usr",
+      "--symlink",
+      "usr/bin",
+      "/bin",
+      "--symlink",
+      "usr/lib",
+      "/lib",
+      "--symlink",
+      "usr/lib64",
+      "/lib64",
+      "--ro-bind",
+      "/etc/ssl/certs/ca-certificates.crt",
+      "/etc/ssl/certs/ca-certificates.crt",
+      "--ro-bind",
+      "/etc/fonts",
+      "/etc/fonts",
+      "--proc",
+      "/proc",
+      "--dev",
+      "/dev",
+      "--tmpfs",
+      "/tmp",
+      "--tmpfs",
+      "/dev/shm",
+      "--dir",
+      "/tmp/home",
+      "--setenv",
+      "HOME",
+      "/tmp/home",
+      "--setenv",
+      "LANG",
+      "C.UTF-8",
+      "--setenv",
+      "PATH",
+      "/usr/bin:/bin",
+      "--chdir",
+      "/tmp",
+      "--ro-bind",
+      process.execPath,
+      "/qa/node",
+      "--ro-bind",
+      modules,
+      "/qa/node_modules",
+      "--ro-bind",
+      worker,
+      "/qa/worker.cjs",
+      ...roles.flatMap((k) => ["--ro-bind", artifacts[k].path, "/qa/" + k]),
+      "/qa/node",
+      "/qa/worker.cjs",
+    ],
+    {
+      env: {},
+      timeout: 240000,
+      killSignal: "SIGKILL",
+      input: JSON.stringify(profile),
+      encoding: "utf8",
+      maxBuffer: 65536,
+    },
+  );
+  if (child.status !== 0) throw Error();
+  return readResult(child.stdout);
+}
+
+function execute(config, name) {
+  const start = Date.now();
+  const profile = config.profiles[name];
+  const report = {
+    case: recipe,
+    profile: name,
+    model: profile.model,
+    alias: profile.alias,
+    context: profile.context,
+    profile_sha256: createHash("sha256").update(JSON.stringify(profile)).digest("hex"),
+    recipe_sha256: digest(worker),
+    artifacts: {},
+    environment: { node: process.version, platform: process.platform, arch: process.arch },
+    outcome: "inconclusive",
+    checks: [],
+    stopped_at: "preflight",
+  };
+  try {
+    const verify = () => {
+      requireValid(digest(worker) === report.recipe_sha256);
+      for (const k of roles) {
+        const { path, sha256 } = config.artifacts[k];
+        requireValid(fs.statSync(path).isFile() && digest(path) === sha256);
+        report.artifacts[k] = sha256;
+      }
+    };
+    verify();
+    report.stopped_at = "isolation";
+    const result = isolatedRun(config, profile);
+    report.stopped_at = "integrity";
+    verify();
+    Object.assign(report, result);
+  } catch {
+    // Never relay process output, file names or credentials to Forge.
+  }
+  report.duration_ms = Date.now() - start;
+  report.review_required = report.outcome !== "passed";
+  return report;
+}
+
+function handle(request, file) {
+  requireValid(request.api_version === 1);
+  if (request.operation === "close") return {};
+  const config = JSON.parse(fs.readFileSync(file, "utf8"));
+  const names = checkConfig(config);
+  if (request.operation === "describe")
+    return {
+      description:
+        "Install releases, configure Router and test a real local model through Messaging and Harness",
+      schema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["case", "profile"],
+        properties: {
+          case: { type: "string", enum: [recipe] },
+          profile: { type: "string", enum: names },
+        },
+      },
+    };
+  requireValid(request.operation === "execute");
+  fields(request.input, ["case", "profile"]);
+  requireValid(request.input.case === recipe && names.includes(request.input.profile));
+  return { output: execute(config, request.input.profile) };
+}
+module.exports = { handle, readResult, checkConfig, stages };
+if (require.main === module) {
+  try {
+    const request = JSON.parse(fs.readFileSync(0, "utf8"));
+    console.log(JSON.stringify({ api_version: 1, ...handle(request, process.argv[2]) }));
+  } catch {
+    console.error("Invalid QA request or operator profile.");
+    process.exitCode = 1;
+  }
+}

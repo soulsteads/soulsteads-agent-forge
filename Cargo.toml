@@ -21,6 +21,7 @@ include = [
     "examples/rust-pr-review/import.json",
     "examples/rust-pr-review/review_packet.py",
     "examples/workboard-report/workflow.json",
+    "examples/live-qa/**",
     "Cargo.toml", "Cargo.lock", "README.md", "CHANGELOG.md", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md",
 ]
 

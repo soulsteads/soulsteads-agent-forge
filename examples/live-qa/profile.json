@@ -1,0 +1,45 @@
+{
+  "modules": "/opt/qa/node_modules",
+  "artifacts": {
+    "candidate": {
+      "path": "/opt/qa/soulsteads-router",
+      "sha256": "a129f2ee89db72b5f98dba406c768e16e5b4a61313805897d76e74ea73d44e3d"
+    },
+    "router": {
+      "path": "/opt/qa/soulsteads-model-router-linux-x86_64.tar.gz",
+      "sha256": "4ae3759de6bf6fbe5d66047978ea5d9508adbf86e270042d8dc62b013d2aef4c"
+    },
+    "messaging": {
+      "path": "/opt/qa/soulsteads-agent-messaging-v0.9.1-linux-x86_64.tar.gz",
+      "sha256": "ffeb4a079c8596792c6eb388aa7a4c04f5ca472a7ca60962c9f5a7fdf88b93bc"
+    },
+    "harness": {
+      "path": "/opt/qa/soulsteads-harness-0.4.0-linux-amd64.tar.gz",
+      "sha256": "7364515353f278f14425a47d27c2b92c95e71b95b27eec505955ee2f9e655b75"
+    },
+    "runtime": {
+      "path": "/opt/qa/llama-b13844-bin-ubuntu-x64.tar.gz",
+      "sha256": "156fcaa670d7232719d14be624fffa1e0d02423435722278b88413ae7e0d55b8"
+    },
+    "weights": {
+      "path": "/opt/qa/qwen2.5-0.5b-instruct-q4_k_m.gguf",
+      "sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
+    }
+  },
+  "profiles": {
+    "local-qa": {
+      "model": "Qwen2.5-0.5B-Instruct",
+      "alias": "qa-chat",
+      "context": 4096,
+      "prompt": "What is 14 plus 7? Reply only with the number.",
+      "expected": "21"
+    },
+    "short-context": {
+      "model": "Qwen2.5-0.5B-Instruct",
+      "alias": "qa-compact",
+      "context": 2048,
+      "prompt": "What is 15 plus 8? Reply only with the number.",
+      "expected": "23"
+    }
+  }
+}
