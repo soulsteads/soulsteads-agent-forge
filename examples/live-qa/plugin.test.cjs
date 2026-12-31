@@ -107,3 +107,10 @@ test("preserve a real mismatch separately from unavailable infrastructure and di
     assert.throws(() => read({ ...partial, stopped_at: "restart" }));
   }
 });
+
+test("the worker requests the native Chromium sandbox without a fallback", () => {
+  const source = fs.readFileSync(join(__dirname, "worker.cjs"), "utf8");
+  assert.equal((source.match(/chromium\.launch\(/g) || []).length, 1);
+  assert.match(source, /chromium\.launch\(\{\s*executablePath: "\/usr\/lib\/chromium\/chromium",\s*chromiumSandbox: true,\s*\}\)/);
+  assert.doesNotMatch(source, /--no-sandbox|chromiumSandbox:\s*false/);
+});

@@ -305,7 +305,10 @@ async function main() {
     await tokens();
     pass();
     step("browser");
-    browser = await chromium.launch({ executablePath: "/usr/lib/chromium/chromium" });
+    browser = await chromium.launch({
+      executablePath: "/usr/lib/chromium/chromium",
+      chromiumSandbox: true,
+    });
     evidence.chromium = browser.version();
     evidence.playwright = require("playwright/package.json").version;
     pass();
