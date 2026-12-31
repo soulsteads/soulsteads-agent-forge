@@ -3,19 +3,23 @@
   "artifacts": {
     "candidate": {
       "path": "/opt/qa/soulsteads-router",
-      "sha256": "a129f2ee89db72b5f98dba406c768e16e5b4a61313805897d76e74ea73d44e3d"
+      "sha256": "a129f2ee89db72b5f98dba406c768e16e5b4a61313805897d76e74ea73d44e3d",
+      "version": "0.5.0"
     },
     "router": {
       "path": "/opt/qa/soulsteads-model-router-linux-x86_64.tar.gz",
-      "sha256": "4ae3759de6bf6fbe5d66047978ea5d9508adbf86e270042d8dc62b013d2aef4c"
+      "sha256": "4ae3759de6bf6fbe5d66047978ea5d9508adbf86e270042d8dc62b013d2aef4c",
+      "version": "0.4.0"
     },
     "messaging": {
       "path": "/opt/qa/soulsteads-agent-messaging-v0.9.1-linux-x86_64.tar.gz",
-      "sha256": "ffeb4a079c8596792c6eb388aa7a4c04f5ca472a7ca60962c9f5a7fdf88b93bc"
+      "sha256": "ffeb4a079c8596792c6eb388aa7a4c04f5ca472a7ca60962c9f5a7fdf88b93bc",
+      "version": "0.9.1"
     },
     "harness": {
       "path": "/opt/qa/soulsteads-harness-0.4.0-linux-amd64.tar.gz",
-      "sha256": "7364515353f278f14425a47d27c2b92c95e71b95b27eec505955ee2f9e655b75"
+      "sha256": "7364515353f278f14425a47d27c2b92c95e71b95b27eec505955ee2f9e655b75",
+      "version": "0.4.0"
     },
     "runtime": {
       "path": "/opt/qa/llama-b13844-bin-ubuntu-x64.tar.gz",

@@ -6,6 +6,21 @@ const { createHash } = require("node:crypto");
 
 const worker = path.join(__dirname, "worker.cjs");
 const roles = ["router", "messaging", "harness", "candidate", "runtime", "weights"];
+// These are receipt identities, not an attestation of the executed binary.
+const releaseNames = {
+  router: ["soulsteads-router"],
+  messaging: ["soulsteads-messaging", "soulsteads-agent-messaging"],
+  harness: ["soulsteads-harness"],
+  candidate: ["soulsteads-router"],
+};
+const installedRoles = ["router", "messaging", "harness"];
+const versionNumber = /^\d+\.\d+\.\d+$/;
+const validVersion = (v) => typeof v === "string" && v.trim() === v && versionNumber.test(v);
+function versionMatches(observed, role, artifacts) {
+  const expected = artifacts?.[role]?.version;
+  return validVersion(expected) &&
+    releaseNames[role].some((name) => observed === name + " " + expected);
+}
 const stages = [
   "install",
   "repeat_install",
@@ -53,9 +68,11 @@ function checkConfig(config) {
   fields(config, ["modules", "artifacts", "profiles"]);
   requireValid(path.isAbsolute(config.modules));
   fields(config.artifacts, roles);
-  for (const pin of Object.values(config.artifacts)) {
-    fields(pin, ["path", "sha256"]);
+  for (const [role, pin] of Object.entries(config.artifacts)) {
+    const product = Object.hasOwn(releaseNames, role);
+    fields(pin, product ? ["path", "sha256", "version"] : ["path", "sha256"]);
     requireValid(path.isAbsolute(pin.path) && /^[a-f0-9]{64}$/.test(pin.sha256));
+    if (product) requireValid(validVersion(pin.version));
   }
   const names = Object.keys(config.profiles);
   requireValid(typeof config.profiles === "object" && !Array.isArray(config.profiles));
@@ -80,7 +97,7 @@ function checkConfig(config) {
   return names;
 }
 
-function readResult(text) {
+function readResult(text, artifacts) {
   const result = JSON.parse(text);
   const { checks, outcome, stopped_at, generated_tokens, versions, router_version } = result;
   requireValid(Array.isArray(checks) && checks.every((v, i) => v === stages[i]));
@@ -98,13 +115,13 @@ function readResult(text) {
     requireValid(
       Array.isArray(versions) &&
         versions.length === 3 &&
-        versions.every((v) => typeof v === "string" && /^soulsteads-[a-z-]+ \d+\.\d+\.\d+$/.test(v)),
+        versions.every((v, i) => versionMatches(v, installedRoles[i], artifacts)),
     );
     evidence.versions = versions;
   }
   if (checks.includes("router_candidate")) {
     requireValid(
-      typeof router_version === "string" && /^soulsteads-router \d+\.\d+\.\d+$/.test(router_version),
+      versionMatches(router_version, "candidate", artifacts),
     );
     evidence.router_version = router_version;
   }
@@ -190,7 +207,7 @@ function isolatedRun({ modules, artifacts }, profile) {
     },
   );
   if (child.status !== 0) throw Error();
-  return readResult(child.stdout);
+  return readResult(child.stdout, artifacts);
 }
 
 function execute(config, name) {

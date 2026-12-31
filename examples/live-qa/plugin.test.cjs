@@ -50,6 +50,11 @@ test("pins and real model settings are validated before launch", () => {
   const c = structuredClone(config);
   c.artifacts.weights.sha256 = "abcd";
   assert.throws(() => checkConfig(c));
+  for (const version of [undefined, 123, "latest", "0.4.0\nprivate", "0.4.0\n"]) {
+    const candidate = structuredClone(config);
+    candidate.artifacts.router.version = version;
+    assert.throws(() => checkConfig(candidate));
+  }
 });
 test("a mismatched artifact stops before isolation and produces a safe review result", (t) => {
   const dir = fs.mkdtempSync(join(os.tmpdir(), "live-test-"));
@@ -70,12 +75,12 @@ const complete = {
   outcome: "passed",
   checks: stages,
   generated_tokens: 3,
-  versions: ["soulsteads-router 0.4.0", "soulsteads-agent-messaging 0.7.0", "soulsteads-harness 0.2.0"],
-  router_version: "soulsteads-router 0.5.1",
+  versions: ["soulsteads-router 0.4.0", "soulsteads-agent-messaging 0.9.1", "soulsteads-harness 0.4.0"],
+  router_version: "soulsteads-router 0.5.0",
   chromium: "145.0.1.1",
   playwright: "1.60.0",
 };
-const read = (overrides) => readResult(JSON.stringify({ ...complete, ...overrides }));
+const read = (overrides) => readResult(JSON.stringify({ ...complete, ...overrides }), config.artifacts);
 test("passing requires an ordered complete run, model activity and browser identity", () => {
   assert.equal(read({}).outcome, "passed");
   for (const override of [
@@ -85,6 +90,9 @@ test("passing requires an ordered complete run, model activity and browser ident
     { generated_tokens: 0 },
     { generated_tokens: "3" },
     { versions: [] },
+    { versions: ["soulsteads-harness 0.4.0", complete.versions[1], complete.versions[2]] },
+    { versions: [complete.versions[0], "soulsteads-agent-messaging 0.9.0", complete.versions[2]] },
+    { router_version: "soulsteads-router 0.5.1" },
     { chromium: "secret" },
     { stopped_at: "answer" },
   ])
