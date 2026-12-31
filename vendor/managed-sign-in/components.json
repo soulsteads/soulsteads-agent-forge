@@ -1,13 +1,13 @@
 {
   "components": {
     "rust-managed-sign-in": {
-      "bytes": 18932,
+      "bytes": 20637,
       "file": "managed.rs",
-      "sha256": "4f87799ee9a64628b802b25ed8068848c22f6d24a5e7f66557d5ba5c9febc19f",
+      "sha256": "19c8186afb84c3043f88c6bb37c033d2c77d59c7036241d560394e0bdc153e40",
       "source": "crates/platform-managed-sign-in/src/managed.rs"
     }
   },
   "repository": "https://github.com/soulsteads/soulsteads-platform",
   "schema_version": 1,
-  "source_commit": "bfa81d869b9e226b59fd61c6e4485a8f08c63395"
+  "source_commit": "df2b41161b0fc050b3ec9637fc804ae88a7e47d5"
 }

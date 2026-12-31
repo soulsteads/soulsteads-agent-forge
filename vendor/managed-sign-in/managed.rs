@@ -43,6 +43,7 @@ struct Config {
 #[serde(deny_unknown_fields)]
 struct Principal {
     subject: Uuid,
+    role: Option<String>,
     account: String,
 }
 struct Flow {
@@ -52,14 +53,14 @@ struct Flow {
 }
 pub struct Grant {
     pub account: String,
-    subject: Uuid,
+    subject: (Uuid, Option<String>),
     token: String,
     expires: Instant,
 }
 #[derive(Clone)]
 struct Session {
     handle: String,
-    subject: Uuid,
+    subject: (Uuid, Option<String>),
     token: String,
     expires: Instant,
 }
@@ -169,7 +170,8 @@ impl Managed {
             || cfg.principals.len() > 1000
             || !cfg.principals.iter().all(|p| {
                 !p.subject.is_nil()
-                    && subjects.insert(p.subject)
+                    && p.role.as_ref().is_none_or(|r| name(r))
+                    && subjects.insert((p.subject, &p.role))
                     && accounts.insert(&p.account)
                     && owner.map_or_else(|| name(&p.account), |o| o == p.account)
             })
@@ -294,7 +296,45 @@ impl Managed {
         }
         serde_json::from_slice(&bytes).map_err(|_| UNAVAILABLE)
     }
-    async fn resolve(&self, token: &str) -> Result<Uuid> {
+    /// Check an identity already authenticated by the workload listener.
+    /// This backchannel uses the application credential, never a browser token.
+    #[allow(dead_code)]
+    pub async fn workload_routes(
+        &self,
+        agent: &str,
+        fingerprint: &str,
+    ) -> Result<(String, Vec<String>)> {
+        #[derive(Deserialize)]
+        struct Reply {
+            id: Uuid,
+            iss: String,
+            aud: String,
+            team: String,
+            agent: String,
+            fingerprint: String,
+            routes: Vec<String>,
+        }
+        let reply: Reply = self
+            .post(
+                "workload",
+                &[("agent", agent), ("fingerprint", fingerprint)],
+            )
+            .await?;
+        if reply.id.is_nil()
+            || reply.iss != self.cfg.issuer
+            || reply.aud != self.cfg.client_id
+            || reply.team != self.cfg.team
+            || reply.agent != agent
+            || reply.fingerprint != fingerprint
+            || reply.routes.is_empty()
+            || reply.routes.len() > 128
+            || !reply.routes.iter().all(|r| name(r))
+        {
+            return Err(DENIED);
+        }
+        Ok((reply.id.to_string(), reply.routes))
+    }
+    async fn resolve(&self, token: &str) -> Result<(Uuid, Option<String>)> {
         #[derive(Deserialize)]
         struct Check {
             active: bool,
@@ -302,9 +342,14 @@ impl Managed {
             aud: Option<String>,
             team: Option<String>,
             sub: Option<Uuid>,
+            product_role: Option<String>,
             exp: Option<u64>,
         }
-        let c: Check = self.post("introspect", &[("token", token)]).await?;
+        let mut fields = vec![("token", token)];
+        if self.cfg.principals.iter().any(|p| p.role.is_some()) {
+            fields.push(("role_protocol", "1"));
+        }
+        let c: Check = self.post("introspect", &fields).await?;
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| UNAVAILABLE)?
@@ -317,7 +362,7 @@ impl Managed {
         {
             return Err(DENIED);
         }
-        c.sub.ok_or(DENIED)
+        Ok((c.sub.ok_or(DENIED)?, c.product_role))
     }
     pub async fn finish(&self, headers: &HeaderMap, uri: &Uri) -> Result<Grant> {
         #[derive(Deserialize)]
@@ -368,7 +413,12 @@ impl Managed {
         }
         let token = exchange.access_token;
         let subject = self.resolve(&token).await?;
-        let Some(p) = self.cfg.principals.iter().find(|p| p.subject == subject) else {
+        let Some(p) = self
+            .cfg
+            .principals
+            .iter()
+            .find(|p| p.subject == subject.0 && p.role == subject.1)
+        else {
             self.revoke(&token).await;
             return Err(StatusCode::FORBIDDEN);
         };
