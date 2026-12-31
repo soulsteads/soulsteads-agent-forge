@@ -19,7 +19,8 @@ use std::{
 
 #[derive(clap::Subcommand)]
 pub enum Images {
-    /// Normalize a PNG or JPEG for one installed plugin ID and print its JSON reference.
+    /// Stage a local PNG or JPEG for a plugin ID and print its JSON reference.
+    /// Staging does not install, enable or authorize a plugin.
     Import { plugin: String, file: PathBuf },
     /// List image references present in the inspected run's parameters and output.
     List { run: String },

@@ -164,7 +164,11 @@ Use the stable effect key when the provider supports idempotency. Plugin executi
 
 ## Use images in installed plugins
 
-On the service host, use the same OS account and Forge home as the running service. Import only redacted screenshots intended for that plugin. Anyone authorized to execute the plugin with a reference can supply it to that plugin. Installed code runs as the service user. Use separate homes and service accounts for separate trust domains.
+On the service host, use the same OS account and Forge home as the service. Import only redacted screenshots intended for that plugin.
+
+`images import` is a local staging step: it stores an image under a valid plugin ID, even if the service is stopped or the plugin is not installed. Staging does not install or enable a plugin, verify installation, or grant execution permission.
+
+Only existing authorized plugin dispatch can use the reference. Anyone authorized to execute that plugin with the reference can supply it. Installed code runs as the service user. Use separate homes and service accounts for separate trust domains.
 
 For example, with the optional QA visual workflow installed and enabled, import two images and run a comparison. The commands require jq.
 
