@@ -772,6 +772,7 @@ async fn authorize_mcp(
 /// `/api/plugins/<id>/<route>`: the same bearer authentication as `/api`, then only
 /// routes and methods the plugin's manifest declares, with its declared body limit.
 async fn plugin_http(
+    managed: Option<axum::Extension<crate::manager_access::Proof>>,
     State(core): State<Arc<Core>>,
     Path((id, rest)): Path<(String, String)>,
     method: Method,
@@ -779,6 +780,11 @@ async fn plugin_http(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    if let Some(axum::Extension(proof)) = managed
+        && !proof.authorized().await
+    {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     let result = async {
         let (actor, _) = dashboard_actor(&core, &headers)?;
         core.plugin_api(
@@ -910,9 +916,15 @@ struct StreamRequest {
 }
 async fn api(
     State(core): State<Arc<Core>>,
+    managed: Option<axum::Extension<crate::manager_access::Proof>>,
     headers: HeaderMap,
     Json(body): Json<Request>,
 ) -> Response {
+    if let Some(axum::Extension(proof)) = managed
+        && !proof.authorized().await
+    {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     let result = async {
         let (actor, _) = dashboard_actor(&core, &headers)?;
         dispatch(&core, &actor, body).await
@@ -1152,6 +1164,16 @@ async fn serve_mode(
     let resolved = settings.clone();
     settings.install();
     settings.paths.ensure_dirs()?;
+    let origin = std::env::var("SOULSTEADS_FORGE_HTTPS_ORIGIN").unwrap_or_default();
+    let managed = crate::managed::Managed::load(&home, &origin, None)?;
+    anyhow::ensure!(
+        origin.is_empty() || managed.is_some(),
+        "Missing private Manager profile"
+    );
+    anyhow::ensure!(
+        managed.is_none() || (web_ui && !fresh_local && actor.is_none()),
+        "Manager sign-in requires a configured web dashboard without local enrollment"
+    );
     // Serialize recording a new workflow layout with an initial portable
     // queue restore. The startup policy may have been loaded before the edit.
     {
@@ -1281,6 +1303,10 @@ async fn serve_mode(
         .then(|| listener.local_addr().map(|address| address.port()))
         .transpose()?;
     let app = router_with_ui(core.clone(), desktop_port, web_ui);
+    let app = match managed {
+        Some(client) => crate::manager_access::attach(app, client, core.clone()),
+        None => app,
+    };
     let shutdown = async {
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
             .expect("signal registration");

@@ -184,6 +184,12 @@ async function checkOwnerMode() {
     const response=await fetch('/api/browser/account',{signal:AbortSignal.timeout(10000)});
     if (!response.ok) return;
     const body=await response.json();
+    if (body.mode==='manager') {
+      $('connection-credentials').hidden=true;
+      try { await connectedBrowser(body.binding,await call('snapshot',{},body.binding)); }
+      catch { $('status').textContent='Manager sign-in could not be confirmed. Reload to try again.'; }
+      return;
+    }
     if (!token && !ownerBusy && !$('connect-submit').disabled) applyOwnerMode(body.mode);
   } catch (_) { /* Actor-token login remains available for the existing path. */ }
 }
