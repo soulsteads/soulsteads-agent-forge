@@ -30,7 +30,7 @@ async function main() {
     }
   }
   try {
-    browser = await chromium.launch({executablePath:"/usr/lib/chromium/chromium"});
+    browser = await chromium.launch({executablePath:"/usr/lib/chromium/chromium", chromiumSandbox:true});
     const page = await browser.newPage();
     page.setDefaultTimeout(12000);
     const button = (name, scope=page) => scope.getByRole("button",{name,exact:true});
