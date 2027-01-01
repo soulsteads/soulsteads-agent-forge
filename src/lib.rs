@@ -31,9 +31,9 @@ mod managed {
     use manager_http as reqwest;
     include!("../vendor/managed-sign-in/managed.rs");
 }
-mod manager_access;
 pub mod client;
 pub mod dbos;
+mod manager_access;
 #[rustfmt::skip]
 #[path = "../vendor/soulsteads-platform/local_decision.rs"]
 mod local_decision;
