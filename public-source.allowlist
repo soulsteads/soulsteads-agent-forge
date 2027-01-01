@@ -44,6 +44,7 @@ docs/images/forge-dashboard.png
 docs/images/forge-run-demo.gif
 docs/images/forge-run-steps.png
 docs/install.md
+docs/manager-sign-in.md
 docs/operations.md
 docs/plugins.md
 docs/recovery.md
@@ -149,6 +150,7 @@ src/local_setup.rs
 src/lost_runs.rs
 src/m4_tests.rs
 src/main.rs
+src/manager_access.rs
 src/mcp.rs
 src/operations.rs
 src/overview.rs
@@ -181,6 +183,7 @@ src/workflow_credentials.rs
 src/workflows.rs
 tests/admission_effects.rs
 tests/app_dispatch.rs
+tests/dashboard-effect-state.test.cjs
 tests/dashboard-onboarding-schedule.test.cjs
 tests/dashboard-overview.test.cjs
 tests/dashboard-plugins.test.cjs
@@ -220,6 +223,9 @@ tests/vela-live.py
 tests/workflow_credentials.rs
 validate.sh
 vendor/PLATFORM.md
+vendor/managed-sign-in.sha256
+vendor/managed-sign-in/components.json
+vendor/managed-sign-in/managed.rs
 vendor/soulsteads-build.sha256
 vendor/soulsteads-build/build-common.sh
 vendor/soulsteads-build/build-helper.py
