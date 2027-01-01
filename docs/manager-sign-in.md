@@ -1,6 +1,6 @@
 # Use Agent Manager for the Forge dashboard
 
-This option requires coordinated source builds of this product and Agent Manager. For an unmanaged installation, leave the profile and marker absent and follow the normal sign-in instructions.
+This option requires coordinated source builds of this product and Agent Manager. For an unmanaged installation, leave the profile and marker absent, leave `SOULSTEADS_FORGE_HTTPS_ORIGIN` unset, and follow the normal sign-in instructions.
 
 ## Enable managed sign-in
 
@@ -13,4 +13,4 @@ This option requires coordinated source builds of this product and Agent Manager
 
 The product keeps a `manager-auth.required` marker in the same directory. Preserve it when rotating the secret. If the profile is missing or Manager cannot validate a session, restore the profile or connection. A managed outage must not switch the installation back to local login.
 
-To return to unmanaged operation, stop the service, revoke its application grants and remove the registration in Manager. Validate local recovery access and invalidate prior sessions. Remove both private profile and marker under host administration, restore local login settings and verify locally before enabling access.
+To return to unmanaged operation, stop the service, revoke its application grants and remove the registration in Manager. Validate local recovery access and invalidate prior sessions. Remove both private profile and marker under host administration, unset `SOULSTEADS_FORGE_HTTPS_ORIGIN`, restore local login settings and verify locally before enabling access.
