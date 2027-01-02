@@ -10,6 +10,7 @@ use std::{
 };
 
 pub(crate) const TTL: Duration = Duration::from_secs(3600);
+const MANAGED_TTL: Duration = Duration::from_secs(900);
 const MAX_SESSIONS: usize = 256;
 const MAX_PER_ACTOR: usize = 16;
 
@@ -44,14 +45,24 @@ impl BrowserSessions {
     }
 
     pub(crate) fn issue_desktop(&self, actor: &str) -> Result<Option<String>> {
-        self.issue_session(actor, Instant::now(), true)
+        self.issue_session(actor, Instant::now(), TTL, true)
+    }
+
+    pub(crate) fn issue_managed(&self, actor: &str) -> Result<Option<String>> {
+        self.issue_session(actor, Instant::now(), MANAGED_TTL, false)
     }
 
     fn issue_at(&self, actor: &str, now: Instant) -> Result<Option<String>> {
-        self.issue_session(actor, now, false)
+        self.issue_session(actor, now, TTL, false)
     }
 
-    fn issue_session(&self, actor: &str, now: Instant, desktop: bool) -> Result<Option<String>> {
+    fn issue_session(
+        &self,
+        actor: &str,
+        now: Instant,
+        ttl: Duration,
+        desktop: bool,
+    ) -> Result<Option<String>> {
         let mut sessions = self
             .0
             .lock()
@@ -80,7 +91,7 @@ impl BrowserSessions {
             key,
             Session {
                 actor: actor.to_owned(),
-                expires: now + TTL,
+                expires: now + ttl,
                 desktop,
             },
         );
@@ -119,6 +130,24 @@ impl BrowserSessions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_managed_session_releases_its_slot_at_the_manager_deadline() {
+        let sessions = BrowserSessions::default();
+        let now = Instant::now();
+        let issue = |ttl| {
+            let token = sessions
+                .issue_session("operator", now, ttl, false)
+                .unwrap()
+                .unwrap();
+            SessionKey::parse(&token).unwrap()
+        };
+        let managed = issue(MANAGED_TTL);
+        let standalone = issue(TTL);
+        assert!(sessions.actor_at(managed, now + MANAGED_TTL).is_none());
+        assert!(sessions.actor_at(standalone, now + MANAGED_TTL).is_some());
+    }
+
     #[test]
     fn sessions_are_actor_bound_expiring_revocable_and_bounded() {
         let sessions = BrowserSessions::default();

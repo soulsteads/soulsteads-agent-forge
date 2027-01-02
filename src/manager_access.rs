@@ -1,6 +1,7 @@
 //! The Manager web grant identifies a configured Forge actor. Workflows still
 //! require that actor's existing capabilities and object ownership.
 use crate::{
+    browser_sessions::SessionKey,
     core::Core,
     managed::{Managed, private_response},
 };
@@ -31,6 +32,16 @@ impl Proof {
     pub(crate) async fn authorized(&self) -> bool {
         self.0.admit(&self.1).await.is_ok()
     }
+}
+
+fn retire(core: &Core, token: &str) -> crate::managed::Result<()> {
+    let key = SessionKey::parse(token).ok_or(StatusCode::UNAUTHORIZED)?;
+    core.browser_sessions
+        .revoke(key)
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    core.storage_reviews
+        .revoke(&key)
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
 }
 
 async fn gate(
@@ -67,15 +78,27 @@ async fn gate(
             if !core.policy.actors.contains_key(name) {
                 return Err(StatusCode::FORBIDDEN);
             }
+            if let Ok(previous) = client.logout_handle(headers) {
+                retire(&core, &previous)?;
+            }
             core.browser_sessions
-                .issue(name)
+                .issue_managed(name)
                 .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
                 .ok_or(StatusCode::TOO_MANY_REQUESTS)
         })
         .await
     {
         Ok(token) => token,
-        Err(reply) => return private_response(reply),
+        Err(reply) => {
+            if reply.status() == StatusCode::UNAUTHORIZED
+                && !matches!(path, crate::managed::START | crate::managed::CALLBACK)
+                && let Ok(previous) = client.logout_handle(headers)
+            {
+                let _ = retire(&core, &previous);
+                client.logout(headers).await;
+            }
+            return private_response(reply);
+        }
     };
     let binding = format!("manager.{:x}", Sha256::digest(token.as_bytes()));
     if status {
