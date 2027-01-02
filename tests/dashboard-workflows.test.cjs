@@ -130,6 +130,16 @@ function builderFixture() {
   };
 }
 
+test("the untouched starter workflow supplies the topic its echo step needs", async () => {
+  const f = builderFixture();
+  const check = f.validate();
+  const { input } = f.calls[0].definition;
+  assert.equal(input.steps[0].action.input.text, "${/params/topic}");
+  assert.equal(input.params?.topic, "release notes");
+  f.calls[0].resolve({ steps: [{}] });
+  await check;
+});
+
 test("editing the workflow clears validation, even while a request is in flight", async () => {
   const f = builderFixture();
   const check = f.validate();
@@ -592,6 +602,7 @@ test("workflow detail exposes full step inputs and only schedules for the exact 
   };
   const f = page("", async (method) => reads[method]);
   await f.detail("daily");
+  assert.ok(!f.body.children.includes(null), "replaceChildren would render literal null text");
   const nodes = walk(f.body);
   const steps = walk(f.byId("wf-structure")).filter((el) => el.className === "wf-step");
   assert.equal(steps.length, 2);

@@ -674,7 +674,7 @@ function builder() {
     alertBox(writeDiag, "");
     return true;
   }
-  const initial = { steps: [{ id: "step1", action: "echo", input: { text: "${/params/topic}" } }] };
+  const initial = { params: { topic: "release notes" }, steps: [{ id: "step1", action: "echo", input: { text: "${/params/topic}" } }] };
   if (pluginDraft && stepTypes.includes(pluginDraft.type)) {
     addStep({ id: "step1", action: pluginDraft.type, input: pluginDraft.input });
     pluginDraft = null;
@@ -874,9 +874,9 @@ async function workflowDetail(id, afterToggle = false) {
       identity,
       h("div", { class: "row-actions" }, runButton, toggle),
       diag)),
-    workflow ? null : h("section", { class: "card", "aria-labelledby": "wf-definition-title" },
+    ...(workflow ? [] : [h("section", { class: "card", "aria-labelledby": "wf-definition-title" },
       h("h3", { id: "wf-definition-title", text: "Definition" }),
-      h("details", {}, h("summary", { text: "Complete definition JSON" }), pre(d))),
+      h("details", {}, h("summary", { text: "Complete definition JSON" }), pre(d)))]),
     h("section", { class: "card", "aria-labelledby": "wf-schedules-title" },
       h("div", { class: "wf-section-head" }, h("h3", { id: "wf-schedules-title", text: "Schedules" }),
         w.enabled ? h("a", { class: "action-link", href: "#/schedules?work=" + encodeURIComponent(id), text: "+ Add schedule" }) : null), scheduleBox),
