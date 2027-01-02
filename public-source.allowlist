@@ -187,6 +187,7 @@ src/workflow_credentials.rs
 src/workflows.rs
 tests/admission_effects.rs
 tests/app_dispatch.rs
+tests/dashboard-effect-state.test.cjs
 tests/dashboard-onboarding-schedule.test.cjs
 tests/dashboard-overview.test.cjs
 tests/dashboard-plugins.test.cjs
