@@ -61,6 +61,11 @@ examples/live-qa/plugin.cjs
 examples/live-qa/plugin.test.cjs
 examples/live-qa/profile.json
 examples/live-qa/worker.cjs
+examples/manager-qa/README.md
+examples/manager-qa/enrollment.cjs
+examples/manager-qa/import.json
+examples/manager-qa/qa.cjs
+examples/manager-qa/qa.test.cjs
 examples/qa-worker-runtime.cjs
 examples/release-readiness-report/README.md
 examples/release-readiness-report/collector.py

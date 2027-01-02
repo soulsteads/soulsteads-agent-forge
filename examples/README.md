@@ -6,6 +6,7 @@ Choose an example to match the behavior you want to test. Importing a definition
 
 Each `import.json` is an Agent Forge `forge-definitions/v1` bundle. Use a running Forge instance and an actor that can read, register and execute the listed work types. Start with [the quick start](../README.md#quick-start) if you do not have a Forge home yet.
 
+- [Manager enrollment QA (qualification pending)](manager-qa/README.md) describes a local synthetic comparison of two pinned Manager builds; activation and scheduling remain unqualified.
 - **[Release readiness](release-readiness/import.json):** a two-step, no-model example. The second step consumes the first step's output and publishes a named result. It checks the workflow wiring, not whether a real release is ready.
 - **[Rust PR reviewer](rust-pr-review/README.md)** ([import JSON](rust-pr-review/import.json)): reviews the Git patch for a pinned PR, returns prioritized findings with file/line citations, and includes a local citation verifier. Requires a configured model; no GitHub write access or executable plugin.
 - **[Live model QA](live-qa/README.md)** runs release installs and checks Router and Messaging in Chromium with a local model. Requires a configured Linux worker.
