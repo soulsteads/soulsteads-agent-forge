@@ -177,7 +177,7 @@ jobs:
           [[ "$(dpkg-deb -f "$deb" Architecture)" == "$DEB_ARCH" ]]
           package_version=$(dpkg-deb -f "$deb" Version)
           upstream=${FORGE_RELEASE_VERSION%%+*}
-          [[ "$package_version" == "${upstream/-/~}${FORGE_RELEASE_VERSION#"$upstream"}-1" ]]
+          [[ "$package_version" == "${upstream/-/\~}${FORGE_RELEASE_VERSION#"$upstream"}-1" ]]
           sudo apt-get install -y --no-install-recommends "$deb"
           cmp /usr/bin/soulsteads-forge "$FORGE_RELEASE_BINARY"
           [[ "$(/usr/bin/soulsteads-forge --version)" == "soulsteads-forge $FORGE_RELEASE_VERSION" ]]
