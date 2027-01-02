@@ -6,6 +6,7 @@ rust-version = "1.97"
 license = "Apache-2.0"
 description = "Standalone native Rust DBOS execution with dashboard and authenticated MCP"
 include = [
+    "vendor/managed-sign-in/*.rs",
     "src/*.rs", "src/dbos/*.rs", "src/dbos/*.sql",
     "vendor/soulsteads-platform/*.rs", "vendor/soulsteads-platform/config-storage.*",
     "assets/*.html", "assets/*.js", "assets/*.css", "assets/favicon.svg", "skills/*/SKILL.md", "docs/**",
@@ -36,6 +37,9 @@ name = "soulsteads-forge"
 path = "src/main.rs"
 
 [dependencies]
+url = "2"
+base64 = "0.22"
+manager_http = { package = "reqwest", version = "0.12", default-features = false, features = ["rustls-tls"] }
 anyhow = "1"
 base64 = "=0.22.1"
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }

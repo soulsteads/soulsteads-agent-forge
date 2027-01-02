@@ -6,3 +6,7 @@ dist/
 *.egg-info/
 
 /target/
+
+# Host-private Manager identity profile
+manager-auth.json
+manager-auth.required

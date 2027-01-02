@@ -26,8 +26,14 @@ mod product_settings;
 #[rustfmt::skip]
 #[path = "../vendor/soulsteads-platform/product_json_fields.rs"]
 mod product_json_fields;
+#[rustfmt::skip]
+mod managed {
+    use manager_http as reqwest;
+    include!("../vendor/managed-sign-in/managed.rs");
+}
 pub mod client;
 pub mod dbos;
+mod manager_access;
 #[rustfmt::skip]
 #[path = "../vendor/soulsteads-platform/local_decision.rs"]
 mod local_decision;

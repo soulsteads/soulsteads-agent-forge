@@ -87,6 +87,8 @@ or model account is required to start Forge.
 
 ## Documentation
 
+[Use Agent Manager for managed sign-in](docs/manager-sign-in.md)
+
 | I want to… | Start here |
 | --- | --- |
 | Understand Forge's execution, state, and extension boundaries | [Architecture](docs/ARCHITECTURE.md) |
