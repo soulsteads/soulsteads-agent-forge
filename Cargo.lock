@@ -2993,7 +2993,7 @@ dependencies = [
 
 [[package]]
 name = "soulsteads-agent-forge"
-version = "0.5.1"
+version = "0.6.0-pre"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
