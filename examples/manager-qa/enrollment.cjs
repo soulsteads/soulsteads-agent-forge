@@ -31,6 +31,11 @@ async function main() {
   }
   try {
     browser = await chromium.launch({executablePath:"/usr/lib/chromium/chromium", chromiumSandbox:true});
+    const sandbox = await browser.newPage();
+    await sandbox.goto("chrome://sandbox");
+    const status = await sandbox.locator("body").innerText();
+    await sandbox.close();
+    if (!/PID namespaces\s+Yes/.test(status) || !/Seccomp-BPF sandbox\s+Yes/.test(status)) throw Error();
     const page = await browser.newPage();
     page.setDefaultTimeout(12000);
     const button = (name, scope=page) => scope.getByRole("button",{name,exact:true});
@@ -83,7 +88,7 @@ async function main() {
     await signIn();
     const persisted = await visible();
     await stop();
-    console.log(JSON.stringify({immediate,persisted,duplicate_rejected:true,preapproval_contacts:contacts}));
+    console.log(JSON.stringify({immediate,persisted,duplicate_rejected:true,preapproval_contacts:contacts,chromium_sandbox:true}));
   } finally {
     await browser?.close();
     await stop();

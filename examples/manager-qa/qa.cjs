@@ -4,6 +4,7 @@ const { createHash } = require("node:crypto");
 const { readFileSync, realpathSync } = require("node:fs");
 const { spawnSync } = require("node:child_process");
 const path = require("node:path");
+const { digest, verifyWorker } = require("../qa-worker-runtime.cjs");
 
 const recipe = "manager.enrollment.visibility.v1";
 const script = path.join(__dirname, "enrollment.cjs");
@@ -11,7 +12,34 @@ const schema = {
   type: "object", additionalProperties: false, required: ["case"],
   properties: { case: { type: "string", enum: [recipe] } },
 };
-const digest = file => createHash("sha256").update(readFileSync(file)).digest("hex");
+const complexity = ["routine", "standard", "difficult"];
+const identifier = /^[A-Za-z0-9._-]{1,80}$/;
+
+function sameProfile(profile, choice) {
+  return profile.id === choice.id && profile.revision === choice.revision;
+}
+
+function readAdvice(result, request) {
+  if (result.version !== 1 || result.mode !== "shadow" || result.stage !== "diagnose"
+      || typeof result.reason !== "string" || !/^[a-z_]{1,48}$/.test(result.reason)) throw Error();
+  const pick = result.recommendation;
+  if (pick === null) return null;
+  if (typeof pick?.id !== "string" || !identifier.test(pick.id)
+      || typeof pick.revision !== "string" || !identifier.test(pick.revision)) throw Error();
+  const profiles = request.profiles.filter(p => p.id === pick.id);
+  const profile = profiles[0];
+  const requiredComplexity = complexity.indexOf(request.complexity);
+  if (profiles.length !== 1 || !sameProfile(profile, pick)
+      || profile.local_only !== true || profile.available !== true
+      || !Array.isArray(request.required) || !Array.isArray(profile.capabilities)
+      || !request.required.every(capability => profile.capabilities.includes(capability))
+      || requiredComplexity < 0 || complexity.indexOf(profile.complexity) < requiredComplexity
+      || !Number.isSafeInteger(request.budget_micros) || !Number.isSafeInteger(profile.cost_micros)
+      || profile.cost_micros < 0 || profile.cost_micros > request.budget_micros
+      || (request.pin != null && !sameProfile(profile, request.pin))
+      || (request.manual != null && request.manual !== profile.id)) throw Error();
+  return {id: pick.id, revision: pick.revision};
+}
 
 function classify(reference, candidate) {
   const rows = [...reference, ...candidate];
@@ -29,7 +57,7 @@ function checkResult(text) {
   const row = JSON.parse(text);
   if (["immediate", "persisted", "duplicate_rejected"].some(key => typeof row?.[key] !== "boolean")
       || !Number.isSafeInteger(row.preapproval_contacts) || row.preapproval_contacts < 0
-      || Object.keys(row).length !== 4) throw Error();
+      || row.chromium_sandbox !== true || Object.keys(row).length !== 5) throw Error();
   return row;
 }
 
@@ -63,31 +91,32 @@ function attempt(modules, binary) {
 // snapshot. Browser traces, issue text and workflow inputs never reach it.
 function shadow(config) {
   try {
-    if (!path.isAbsolute(config.executable) || !path.isAbsolute(config.snapshot)) throw Error();
+    if (!path.isAbsolute(config.executable) || !path.isAbsolute(config.snapshot)
+        || typeof config.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(config.sha256)) throw Error();
+    const executable = realpathSync(config.executable);
+    if (digest(executable) !== config.sha256) throw Error();
     const input = readFileSync(config.snapshot);
     if (input.length > 65536) throw Error();
     const request = JSON.parse(input);
-    if (request.stage !== "diagnose" || request.allow_cloud === true) throw Error();
+    if (request.stage !== "diagnose" || (request.allow_cloud !== undefined && request.allow_cloud !== false)
+        || !Array.isArray(request.profiles) || request.profiles.length > 12) throw Error();
     const args = ["backend-shadow"];
     if (config.vela_port !== undefined) {
       if (!Number.isInteger(config.vela_port) || config.vela_port < 1024 || config.vela_port > 65535)
         throw Error();
       args.push("--vela-port", String(config.vela_port));
     }
-    const child = spawnSync(config.executable, args, {
+    const child = spawnSync(executable, args, {
       input, encoding: "utf8", timeout: 6500, killSignal: "SIGKILL", maxBuffer: 65536, env: {},
     });
-    if (child.error || child.status !== 0) throw Error();
+    if (child.error || child.status !== 0 || digest(executable) !== config.sha256) throw Error();
     const result = JSON.parse(child.stdout);
-    if (result.version !== 1 || result.mode !== "shadow" || result.stage !== "diagnose"
-        || !/^[a-z_]{1,48}$/.test(result.reason)) throw Error();
-    const pick = result.recommendation;
-    if (pick !== null && !request.profiles.some(p =>
-      p.id === pick.id && p.revision === pick.revision && p.local_only === true)) throw Error();
+    const pick = readAdvice(result, request);
     return {
       mode: "shadow", stage: "diagnose", reason: result.reason,
       snapshot_sha256: createHash("sha256").update(input).digest("hex"),
-      recommendation: pick && {id: pick.id, revision: pick.revision},
+      executable_sha256: config.sha256,
+      recommendation: pick,
     };
   } catch {
     return {mode: "shadow", stage: "diagnose", reason: "unavailable", recommendation: null};
@@ -96,6 +125,7 @@ function shadow(config) {
 
 function compare(config) {
   const modules = realpathSync(config.modules);
+  verifyWorker(modules, config.worker_sha256);
   const builds = {};
   const binaries = {};
   for (const role of ["reference", "candidate"]) {
@@ -113,9 +143,10 @@ function compare(config) {
       if (digest(binary) !== builds[role].sha256 || digest(script) !== recipe_sha256) throw Error();
     }
   }
+  verifyWorker(modules, config.worker_sha256);
   const checks = role => builds[role].attempts.map(a => a.checks);
   const outcome = classify(checks("reference"), checks("candidate"));
-  const report = {case: recipe, recipe_sha256, builds, outcome,
+  const report = {case: recipe, recipe_sha256, worker_sha256: config.worker_sha256, builds, outcome,
     environment: {node: process.version, platform: process.platform, arch: process.arch}};
   if (["fix_verified", "regression", "still_failing"].includes(outcome)) {
     if (config.harness) report.advice = shadow(config.harness);
@@ -142,7 +173,7 @@ function handle(request, file) {
   return {output: compare(config)};
 }
 
-module.exports = { shadow, classify, checkResult, handle };
+module.exports = { shadow, readAdvice, classify, checkResult, handle };
 if (require.main === module) {
   try {
     const request = JSON.parse(readFileSync(0, "utf8"));

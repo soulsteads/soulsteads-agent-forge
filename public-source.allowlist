@@ -53,6 +53,12 @@ docs/sqlite-execution-plan.md
 docs/support.md
 docs/workboard.md
 examples/README.md
+examples/manager-qa/README.md
+examples/manager-qa/enrollment.cjs
+examples/manager-qa/import.json
+examples/manager-qa/qa.cjs
+examples/manager-qa/qa.test.cjs
+examples/qa-worker-runtime.cjs
 examples/release-readiness-report/README.md
 examples/release-readiness-report/collector.py
 examples/release-readiness-report/fixtures/samples.json
