@@ -1,0 +1,21 @@
+{
+  "format": "forge-definitions/v1",
+  "work": [{
+    "id": "live-model-qa",
+    "enabled": true,
+    "definition": {
+      "type": "workflow",
+      "input": {
+        "params": {},
+        "steps": [{
+          "id": "exercise",
+          "action": {
+            "type": "plugin.live_qa",
+            "input": {"case": "router.messaging.live.v1", "profile": "local-qa"}
+          }
+        }],
+        "output": {"report": {"$ref": "/steps/exercise/output"}}
+      }
+    }
+  }]
+}
