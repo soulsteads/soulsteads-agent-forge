@@ -313,6 +313,47 @@ mod tests {
         assert!(inputs(home, "qa-visual", &mut req).is_err());
     }
     #[test]
+    fn large_input_and_bounded_reply_keep_only_references_in_output() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        // Incompressible synthetic pixels exercise both sides of the wire.
+        let mut state = 17_u32;
+        let mut make = |side| {
+            let pixels = image::RgbaImage::from_fn(side, side, |_, _| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                image::Rgba(state.to_le_bytes())
+            });
+            let mut png = Cursor::new(Vec::new());
+            pixels.write_to(&mut png, ImageFormat::Png).unwrap();
+            png.into_inner()
+        };
+        let staged = store(home, "preview", &make(960)).unwrap();
+        assert!(staged.bytes > 3 * 1024 * 1024);
+        let mut req = json!({"input":{"forge_images":{"a":staged,"b":staged,"c":staged,"d":staged}},"context":{}});
+        assert!(inputs(home, "different", &mut req).is_err());
+        inputs(home, "preview", &mut req).unwrap();
+        assert_eq!(req["context"]["image_data"].as_object().unwrap().len(), 4);
+        assert!(req["input"].to_string().len() < 2048);
+
+        let artifact = STANDARD.encode(make(430));
+        let mut reply = json!({"api_version":2,"output":{},"image_artifacts":{"shot":artifact}});
+        assert!((950_000..=1_048_576).contains(&reply.to_string().len()));
+        evidence(home, "preview", &mut reply).unwrap();
+        let output = &reply["output"];
+        assert!(output.to_string().len() < 512);
+        let mut refs = BTreeMap::new();
+        collect(output, &mut refs);
+        assert_eq!(refs.len(), 1);
+        assert!(
+            !load(home, "preview", refs.values().next().unwrap())
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn rejects_bad_payloads_labels_and_limits() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path();
