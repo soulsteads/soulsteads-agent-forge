@@ -43,6 +43,7 @@ struct Config {
 #[serde(deny_unknown_fields)]
 struct Principal {
     subject: Uuid,
+    role: Option<String>,
     account: String,
 }
 struct Flow {
@@ -52,14 +53,14 @@ struct Flow {
 }
 pub struct Grant {
     pub account: String,
-    subject: Uuid,
+    subject: (Uuid, Option<String>),
     token: String,
     expires: Instant,
 }
 #[derive(Clone)]
 struct Session {
     handle: String,
-    subject: Uuid,
+    subject: (Uuid, Option<String>),
     token: String,
     expires: Instant,
 }
@@ -115,10 +116,20 @@ fn invalid() -> io::Error {
     io::Error::other("Invalid or missing private manager-auth.json, origin or principal mapping")
 }
 impl Managed {
-    /// The marker persists an explicit cutover even if a secret mount disappears.
+    /// Validate the private profile and persist the cutover for live startup.
+    /// Retained for products that do not need a separate readiness inspection.
+    pub fn load(dir: &Path, local: &str, owner: Option<&str>) -> io::Result<Option<Self>> {
+        let managed = Self::inspect(dir, local, owner)?;
+        if let Some(client) = managed.as_ref() {
+            client.persist_required(dir)?;
+        }
+        Ok(managed)
+    }
+
+    /// Validate without changing the product directory or contacting Manager.
     /// Call after verifying private ownership of the product directory and its
     /// ancestors. For a single-owner workspace pass its exact owner as `owner`.
-    pub fn load(dir: &Path, local: &str, owner: Option<&str>) -> io::Result<Option<Self>> {
+    pub fn inspect(dir: &Path, local: &str, owner: Option<&str>) -> io::Result<Option<Self>> {
         let marker = dir.join("manager-auth.required");
         let file = match fs::File::options()
             .read(true)
@@ -169,7 +180,8 @@ impl Managed {
             || cfg.principals.len() > 1000
             || !cfg.principals.iter().all(|p| {
                 !p.subject.is_nil()
-                    && subjects.insert(p.subject)
+                    && p.role.as_ref().is_none_or(|r| name(r))
+                    && subjects.insert((p.subject, &p.role))
                     && accounts.insert(&p.account)
                     && owner.map_or_else(|| name(&p.account), |o| o == p.account)
             })
@@ -187,6 +199,23 @@ impl Managed {
             );
         }
         let client = client.build().map_err(|_| invalid())?;
+        match marker.symlink_metadata() {
+            Ok(metadata) if metadata.is_file() => (),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            _ => return Err(invalid()),
+        }
+        Ok(Some(Self {
+            cfg,
+            client,
+            flows: Mutex::default(),
+            sessions: Mutex::default(),
+            requests: tokio::sync::Semaphore::new(32),
+        }))
+    }
+
+    /// Persist a live startup’s cutover even if the secret later disappears.
+    pub fn persist_required(&self, dir: &Path) -> io::Result<()> {
+        let marker = dir.join("manager-auth.required");
         match fs::OpenOptions::new()
             .create_new(true)
             .mode(0o600)
@@ -202,13 +231,7 @@ impl Managed {
             }
             Err(_) => return Err(invalid()),
         }
-        Ok(Some(Self {
-            cfg,
-            client,
-            flows: Mutex::default(),
-            sessions: Mutex::default(),
-            requests: tokio::sync::Semaphore::new(32),
-        }))
+        Ok(())
     }
 
     pub fn valid_request(&self, headers: &HeaderMap, uri: &Uri, write: bool) -> bool {
@@ -294,7 +317,45 @@ impl Managed {
         }
         serde_json::from_slice(&bytes).map_err(|_| UNAVAILABLE)
     }
-    async fn resolve(&self, token: &str) -> Result<Uuid> {
+    /// Check an identity already authenticated by the workload listener.
+    /// This backchannel uses the application credential, never a browser token.
+    #[allow(dead_code)]
+    pub async fn workload_routes(
+        &self,
+        agent: &str,
+        fingerprint: &str,
+    ) -> Result<(String, Vec<String>)> {
+        #[derive(Deserialize)]
+        struct Reply {
+            id: Uuid,
+            iss: String,
+            aud: String,
+            team: String,
+            agent: String,
+            fingerprint: String,
+            routes: Vec<String>,
+        }
+        let reply: Reply = self
+            .post(
+                "workload",
+                &[("agent", agent), ("fingerprint", fingerprint)],
+            )
+            .await?;
+        if reply.id.is_nil()
+            || reply.iss != self.cfg.issuer
+            || reply.aud != self.cfg.client_id
+            || reply.team != self.cfg.team
+            || reply.agent != agent
+            || reply.fingerprint != fingerprint
+            || reply.routes.is_empty()
+            || reply.routes.len() > 128
+            || !reply.routes.iter().all(|r| name(r))
+        {
+            return Err(DENIED);
+        }
+        Ok((reply.id.to_string(), reply.routes))
+    }
+    async fn resolve(&self, token: &str) -> Result<(Uuid, Option<String>)> {
         #[derive(Deserialize)]
         struct Check {
             active: bool,
@@ -302,9 +363,14 @@ impl Managed {
             aud: Option<String>,
             team: Option<String>,
             sub: Option<Uuid>,
+            product_role: Option<String>,
             exp: Option<u64>,
         }
-        let c: Check = self.post("introspect", &[("token", token)]).await?;
+        let mut fields = vec![("token", token)];
+        if self.cfg.principals.iter().any(|p| p.role.is_some()) {
+            fields.push(("role_protocol", "1"));
+        }
+        let c: Check = self.post("introspect", &fields).await?;
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| UNAVAILABLE)?
@@ -317,7 +383,7 @@ impl Managed {
         {
             return Err(DENIED);
         }
-        c.sub.ok_or(DENIED)
+        Ok((c.sub.ok_or(DENIED)?, c.product_role))
     }
     pub async fn finish(&self, headers: &HeaderMap, uri: &Uri) -> Result<Grant> {
         #[derive(Deserialize)]
@@ -368,7 +434,12 @@ impl Managed {
         }
         let token = exchange.access_token;
         let subject = self.resolve(&token).await?;
-        let Some(p) = self.cfg.principals.iter().find(|p| p.subject == subject) else {
+        let Some(p) = self
+            .cfg
+            .principals
+            .iter()
+            .find(|p| p.subject == subject.0 && p.role == subject.1)
+        else {
             self.revoke(&token).await;
             return Err(StatusCode::FORBIDDEN);
         };
