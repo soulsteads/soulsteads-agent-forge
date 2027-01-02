@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { createHash } = require("node:crypto");
+const { digest, verifyWorker } = require("../qa-worker-runtime.cjs");
 
 const worker = path.join(__dirname, "worker.cjs");
 const roles = ["router", "messaging", "harness", "candidate", "runtime", "weights"];
@@ -50,23 +51,10 @@ function fields(value, names) {
       names.every((k) => Object.hasOwn(value, k)),
   );
 }
-function digest(file) {
-  const hash = createHash("sha256");
-  const buf = Buffer.alloc(1024 * 1024);
-  const fd = fs.openSync(file, "r");
-  try {
-    for (;;) {
-      const n = fs.readSync(fd, buf);
-      if (!n) return hash.digest("hex");
-      hash.update(buf.subarray(0, n));
-    }
-  } finally {
-    fs.closeSync(fd);
-  }
-}
 function checkConfig(config) {
-  fields(config, ["modules", "artifacts", "profiles"]);
-  requireValid(path.isAbsolute(config.modules));
+  fields(config, ["modules", "worker_sha256", "artifacts", "profiles"]);
+  requireValid(path.isAbsolute(config.modules) && typeof config.worker_sha256 === "string"
+    && /^[a-f0-9]{64}$/.test(config.worker_sha256));
   fields(config.artifacts, roles);
   for (const [role, pin] of Object.entries(config.artifacts)) {
     const product = Object.hasOwn(releaseNames, role);
@@ -130,6 +118,8 @@ function readResult(text, artifacts) {
       requireValid(typeof result[key] === "string" && /^\d+\.\d+\.\d+(?:\.\d+)?$/.test(result[key]));
       evidence[key] = result[key];
     }
+    requireValid(result.chromium_sandbox === true);
+    evidence.chromium_sandbox = true;
   }
   if (checks.includes("chat_generation")) {
     requireValid(Number.isSafeInteger(generated_tokens) && generated_tokens > 0);
@@ -237,10 +227,14 @@ function execute(config, name) {
       }
     };
     verify();
+    const modules = fs.realpathSync(config.modules);
+    verifyWorker(modules, config.worker_sha256);
+    report.worker_sha256 = config.worker_sha256;
     report.stopped_at = "isolation";
-    const result = isolatedRun(config, profile);
+    const result = isolatedRun({ ...config, modules }, profile);
     report.stopped_at = "integrity";
     verify();
+    verifyWorker(modules, config.worker_sha256);
     Object.assign(report, result);
   } catch {
     // Never relay process output, file names or credentials to Forge.

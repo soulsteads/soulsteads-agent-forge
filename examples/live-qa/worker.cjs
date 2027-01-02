@@ -309,6 +309,13 @@ async function main() {
       executablePath: "/usr/lib/chromium/chromium",
       chromiumSandbox: true,
     });
+    const sandbox = await browser.newPage();
+    await sandbox.goto("chrome://sandbox");
+    const status = await sandbox.locator("body").innerText();
+    await sandbox.close();
+    if (!/PID namespaces\s+Yes/.test(status) || !/Seccomp-BPF sandbox\s+Yes/.test(status))
+      throw Error("Chromium sandbox unavailable");
+    evidence.chromium_sandbox = true;
     evidence.chromium = browser.version();
     evidence.playwright = require("playwright/package.json").version;
     pass();

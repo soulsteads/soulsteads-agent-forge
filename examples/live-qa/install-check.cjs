@@ -18,8 +18,6 @@ function check(script) {
     XDG_CONFIG_HOME: join(home, ".config"),
     XDG_DATA_HOME: join(home, ".local/share"),
   };
-  for (const key of ["HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "SSL_CERT_FILE"])
-    if (process.env[key]) env[key] = process.env[key];
   const exe = join(home, ".soulsteads/bin/soulsteads-router");
   try {
     const options = { env, cwd: home, timeout: 120000, stdio: ["ignore", "pipe", "pipe"] };

@@ -6,7 +6,7 @@ Run **live-model-qa** to check whether an installed stack can answer a real chat
 
 Use a Debian x86-64 worker with Node 22+, Playwright in a dedicated `node_modules`, Chromium at `/usr/lib/chromium/chromium`, fonts, the system CA bundle, tar, gzip and Bubblewrap at `/usr/bin/bwrap`. Unprivileged user namespaces are required. The worker explicitly requests Chromium's native sandbox, in addition to the Bubblewrap isolation. The worker must support both; an unsupported browser sandbox leaves the run inconclusive, never retries with sandboxing disabled. Independently verify the native browser sandbox before using this preview. Reserve enough memory for the model, browser, servers and temporary files. This example uses two CPU threads. Use a dedicated account with resource limits and reviewed, immutable artifacts. The plugin has Forge's OS privileges.
 
-Copy [profile.json](profile.json) outside the checkout. Set absolute paths to your Playwright modules directory and these six files. Verify releases against upstream checksums and compare full file digests using `sha256sum`. Keep the profile private and read-only to the service. The four product artifact entries also declare their expected numeric release version; the receipt must match the product role and that version before it can be accepted. Keep the version and hash aligned when replacing a product pin.
+Copy [profile.json](profile.json) outside the checkout. Set absolute paths to your dedicated Playwright modules directory and these six files. Verify releases against upstream checksums and compare full file digests using `sha256sum`. On the reviewed worker, use the Node executable that runs the plugin to run `node examples/qa-worker-runtime.cjs /opt/qa/node_modules` and replace the placeholder `worker_sha256` with its output. The digest covers Node, Bubblewrap, Chromium and the dedicated modules tree. Qualify the host libraries and OS image separately. Keep the profile private and read-only to the service. The four product artifact entries also declare the expected numeric release versions. Keep the version and hash aligned when replacing a product pin.
 
 | Profile field | Tested input |
 | --- | --- |
@@ -46,7 +46,7 @@ Review failures and inconclusive runs before creating issues or changing deploym
 
 ## Check the official installer separately
 
-The optional operator-run online check needs GitHub access. Do not run it with private proxy or CA configuration, credentials, or access to unrelated data; qualify it separately. Run it from a private, user-owned directory on a disposable Linux worker with a reviewed copy of Router's `install.sh` from revision `c09a05ca41`. The script and installed binaries must match [installer.json](installer.json). The check uses a temporary home, runs the actual v0.4.0 installation twice, upgrades to v0.5.0 and removes the home on exit. It prints a JSON result and exits nonzero on failure.
+The optional operator-run online check needs direct GitHub access and the worker's system trust store. Run it from a private, user-owned directory on a disposable Linux worker with a reviewed copy of Router's `install.sh` from revision `c09a05ca41`. The script and installed binaries must match [installer.json](installer.json). The check gives the installer a fresh environment and a temporary home, runs the actual v0.4.0 installation twice, upgrades to v0.5.0 and removes the home on exit. It prints a JSON result and exits nonzero on failure.
 
 ```sh
 node /opt/forge/examples/live-qa/install-check.cjs /opt/qa/router/install.sh

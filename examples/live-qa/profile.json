@@ -1,5 +1,6 @@
 {
   "modules": "/opt/qa/node_modules",
+  "worker_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
   "artifacts": {
     "candidate": {
       "path": "/opt/qa/soulsteads-router",

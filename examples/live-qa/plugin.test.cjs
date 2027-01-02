@@ -79,6 +79,7 @@ const complete = {
   router_version: "soulsteads-router 0.5.0",
   chromium: "145.0.1.1",
   playwright: "1.60.0",
+  chromium_sandbox: true,
 };
 const read = (overrides) => readResult(JSON.stringify({ ...complete, ...overrides }), config.artifacts);
 test("passing requires an ordered complete run, model activity and browser identity", () => {
@@ -94,6 +95,7 @@ test("passing requires an ordered complete run, model activity and browser ident
     { versions: [complete.versions[0], "soulsteads-agent-messaging 0.9.0", complete.versions[2]] },
     { router_version: "soulsteads-router 0.5.1" },
     { chromium: "secret" },
+    { chromium_sandbox: false },
     { stopped_at: "answer" },
   ])
     assert.throws(() => read(override));
