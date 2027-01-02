@@ -8,6 +8,7 @@ Each `import.json` is an Agent Forge `forge-definitions/v1` bundle. Use a runnin
 
 - **[Release readiness](release-readiness/import.json):** a two-step, no-model example. The second step consumes the first step's output and publishes a named result. It checks the workflow wiring, not whether a real release is ready.
 - **[Rust PR reviewer](rust-pr-review/README.md)** ([import JSON](rust-pr-review/import.json)): reviews the Git patch for a pinned PR, returns prioritized findings with file/line citations, and includes a local citation verifier. Requires a configured model; no GitHub write access or executable plugin.
+- **[Live model QA](live-qa/README.md)** runs release installs and checks Router and Messaging in Chromium with a local model. Requires a configured Linux worker.
 
 In the dashboard, open **Transfer → Work and schedule definitions**, choose the `import.json` file, leave replacement off, and select **Validate (dry run)**. Check the preview, then select **Import**. These bundles create no schedules and do not start a run.
 

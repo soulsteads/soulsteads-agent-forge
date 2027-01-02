@@ -13,6 +13,7 @@ include = [
     "vendor/soulsteads-build/build-common.sh", "vendor/soulsteads-build/build-helper.py",
     "vendor/soulsteads-build/components.json", "vendor/soulsteads-build.sha256",
     "examples/release-readiness/import.json",
+    "examples/qa-worker-runtime.cjs",
     "examples/release-readiness-report/README.md",
     "examples/release-readiness-report/collector.py",
     "examples/release-readiness-report/fixtures/samples.json",
@@ -21,6 +22,7 @@ include = [
     "examples/rust-pr-review/import.json",
     "examples/rust-pr-review/review_packet.py",
     "examples/workboard-report/workflow.json",
+    "examples/live-qa/**",
     "Cargo.toml", "Cargo.lock", "README.md", "CHANGELOG.md", "LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md",
 ]
 

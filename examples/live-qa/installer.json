@@ -1,0 +1,9 @@
+{
+  "tag": "v0.4.0",
+  "sha256": "36fe13436279b063c115e48dc503d2fa9b0a0ac9862bd3f1f89b8f704ba4a14f",
+  "binary_sha256": "5a656878833768dc592a131937ddb067d408d7b3199f09beb62aeae83bf3de99",
+  "upgrade": {
+    "tag": "v0.5.0",
+    "binary_sha256": "a129f2ee89db72b5f98dba406c768e16e5b4a61313805897d76e74ea73d44e3d"
+  }
+}

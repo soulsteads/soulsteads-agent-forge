@@ -16,3 +16,4 @@ if [[ $# != 0 ]]; then echo "Usage: $0 [--quick]" >&2; exit 2; fi
 python3 -B -m unittest discover -s tests
 node --test tests/dashboard-*.test.cjs
 cargo test --locked
+node --test examples/live-qa/plugin.test.cjs
