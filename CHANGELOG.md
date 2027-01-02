@@ -1,8 +1,11 @@
 # Changelog
 
-## 0.5.1
+## 0.6.0-pre
 
-Changes since [`v0.5.0`](https://github.com/soulsteads/soulsteads-agent-forge/releases/tag/v0.5.0).
+Make the first workflow runnable, support plugin installation and QA workflows, and apply Manager roles to Forge actors. Require a namespace when an image export is ambiguous.
+
+### Earlier packaging changes
+
 
 ### Highlights
 
