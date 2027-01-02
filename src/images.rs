@@ -29,6 +29,9 @@ pub enum Images {
         run: String,
         sha256: String,
         file: PathBuf,
+        /// Select the plugin namespace when multiple references share a digest.
+        #[arg(long)]
+        plugin: Option<String>,
     },
 }
 
@@ -223,6 +226,23 @@ fn collect(value: &Value, refs: &mut BTreeMap<String, Reference>) {
     }
 }
 
+fn select_image<'a>(
+    refs: &'a BTreeMap<String, Reference>,
+    sha256: &str,
+    plugin: Option<&str>,
+) -> Result<&'a Reference> {
+    let mut matches = refs
+        .values()
+        .filter(|r| r.sha256 == sha256 && plugin.is_none_or(|id| id == r.plugin));
+    let image = matches
+        .next()
+        .ok_or(Invalid("no matching image on this run"))?;
+    if matches.next().is_some() {
+        return Err(Invalid("image digest matches multiple plugins; specify --plugin").into());
+    }
+    Ok(image)
+}
+
 impl Images {
     pub async fn execute(
         self,
@@ -262,11 +282,14 @@ impl Images {
         for name in ["params", "output"] {
             collect(&inspected[name], &mut refs);
         }
-        if let Self::Export { sha256, file, .. } = self {
-            let image = refs
-                .values()
-                .find(|r| r.sha256 == sha256)
-                .ok_or(Invalid("no matching image on this run"))?;
+        if let Self::Export {
+            sha256,
+            file,
+            plugin,
+            ..
+        } = self
+        {
+            let image = select_image(&refs, &sha256, plugin.as_deref())?;
             let bytes = load(home, &image.plugin, image)
                 .map_err(|_| Invalid("local image missing or changed"))?;
             let path = std::path::absolute(file)?;
@@ -369,5 +392,23 @@ mod tests {
         input["input"]["forge_images"] = json!({"a":item});
         input["input"]["forge_images"]["a"]["width"] = json!(1);
         assert!(inputs(home, "x", &mut input).is_err());
+    }
+
+    #[test]
+    fn export_requires_a_namespace_for_a_shared_digest() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = store(temp.path(), "first", &png()).unwrap();
+        let second = store(temp.path(), "second", &png()).unwrap();
+        assert_eq!(first.sha256, second.sha256);
+        let mut refs = BTreeMap::new();
+        collect(&json!([first]), &mut refs);
+        assert_eq!(select_image(&refs, &first.sha256, None).unwrap(), &first);
+        collect(&json!([second]), &mut refs);
+        assert!(select_image(&refs, &first.sha256, None).is_err());
+        assert_eq!(
+            select_image(&refs, &first.sha256, Some("second")).unwrap(),
+            &second
+        );
+        assert!(select_image(&refs, &first.sha256, Some("other")).is_err());
     }
 }

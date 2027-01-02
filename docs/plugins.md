@@ -187,6 +187,8 @@ soulsteads-forge images list "$run_id"
 soulsteads-forge images export "$run_id" "$sha256" evidence.png
 ```
 
+If multiple plugins have references with the same digest on the run, add `--plugin PLUGIN` to select the namespace shown by `images list`.
+
 An import accepts a still PNG or JPEG up to 4 MiB, 8,192 pixels per side and 12 million pixels in total. Forge converts the first frame to RGBA PNG without source metadata. The resulting PNG must also fit in 4 MiB. Orient and redact images before import. Retain originals separately when the original file bytes matter. The image store lives under `images/PLUGIN` in the local Forge home. Keep the store with its corresponding run history. References in exported definitions do not include the files.
 
 ### Protocol 2 image fields
