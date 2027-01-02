@@ -152,6 +152,7 @@ src/harness_acp.rs
 src/harness_pi.rs
 src/harness_soulsteads.rs
 src/harness_tests.rs
+src/images.rs
 src/inspection.rs
 src/lib.rs
 src/local_setup.rs
@@ -210,6 +211,7 @@ tests/fixtures/demo-plugin/ui/page.js
 tests/fixtures/effect-plugin.cjs
 tests/fixtures/regenerate_demo_plugin.py
 tests/harness_gate.rs
+tests/image_cli.py
 tests/plugin_process.rs
 tests/reference/team-schedule-receipt-contract.md
 tests/safety.rs

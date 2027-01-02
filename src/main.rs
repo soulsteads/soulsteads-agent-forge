@@ -33,6 +33,11 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     Init,
+    /// Import local plugin images and retrieve run evidence.
+    Images {
+        #[command(subcommand)]
+        command: agent_forge::images::Images,
+    },
     /// Open the independently installed Forge desktop app.
     App {
         #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
@@ -227,6 +232,10 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         settings::client_url(&home, &overrides, env)
     };
     let command = match cli.command {
+        Command::Images { command } => {
+            let home = settings::resolve_home(cli.home.clone(), env)?;
+            return command.execute(&home, client_url, &cli.token_env).await;
+        }
         Command::App { port, open_setup } => {
             let home = settings::resolve_home(cli.home.clone(), env).ok();
             let pending = if let Some(path) = open_setup.as_deref() {

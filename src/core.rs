@@ -818,15 +818,15 @@ impl Core {
                     json!({"text":text,"model":response["model"],"artifacts":[]})
                 } else {
                     let p = self.plugin(kind).context("plugin unavailable")?;
-                    let value = crate::plugin::invoke(
-                        &p.config,
-                        p.execute_request(data, &e.dbos_id, outbound.idempotency_key()),
+                    crate::images::execute(
+                        &self.home,
+                        kind,
+                        &p,
+                        data,
+                        &e.dbos_id,
+                        outbound.idempotency_key(),
                     )
-                    .await?;
-                    value
-                        .get("output")
-                        .cloned()
-                        .context("plugin output missing")?
+                    .await?
                 };
                 let receipt = self.receipt(e, output.clone())?;
                 outbound.complete(receipt, |r| {

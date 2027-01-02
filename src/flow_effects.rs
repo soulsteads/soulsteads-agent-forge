@@ -508,15 +508,7 @@ impl Core {
             }
         } else {
             let plugin = self.plugin(kind).context("plugin unavailable")?;
-            let response = crate::plugin::invoke(
-                &plugin.config,
-                plugin.execute_request(input, &e.dbos_id, key),
-            )
-            .await?;
-            response
-                .get("output")
-                .cloned()
-                .context("plugin output missing")
+            crate::images::execute(&self.home, kind, &plugin, input, &e.dbos_id, key).await
         }
     }
     pub(crate) fn reconcile_flow(

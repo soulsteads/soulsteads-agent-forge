@@ -161,3 +161,39 @@ Open **Plugins** in the dashboard to read configured types, descriptions and sch
 Discovery uses `snapshot` (MCP `forge_snapshot`); validation uses `validate` (MCP `forge_validate`) with `{"definition":{"type":"plugin.example","input":{...}}}`. Neither invokes the plugin or stores work. Descriptions/schemas are public to actors with the existing `read` capability; configured commands and environment are not included. Validation requires `register` and the allowed type, exactly like registration; it does not grant `execute`. A denied or unknown type cannot dispatch work. Metadata must be suitable for readers; the executable supplies it. Configuration changes still require the operator's existing stopped-service configuration path and restart. Package installation and lifecycle management are the separate [installed plugins](#manifest-reference) above; settings editing, visibility controls and Python plugin-contribution compatibility remain unavailable.
 
 Use the stable effect key when the provider supports idempotency. Plugin execution uses the same uncertainty and reconciliation rules as model calls. Timeouts are bounded to 1–300 seconds; stdout and stderr are capped, and process groups are terminated and reaped. Plugins run trusted code with the service's operating-user authority; this is not a sandbox or a compatibility layer for Python entry-point plugins.
+
+## Use images in installed plugins
+
+On the service host, use the same OS account and Forge home as the service. Import only redacted screenshots intended for that plugin.
+
+`images import` is a local staging step: it stores an image under a valid plugin ID, even if the service is stopped or the plugin is not installed. Staging does not install or enable a plugin, verify installation, or grant execution permission.
+
+Only existing authorized plugin dispatch can use the reference. Anyone authorized to execute that plugin with the reference can supply it. Installed code runs as the service user. Use separate homes and service accounts for separate trust domains.
+
+For example, with the optional QA visual workflow installed and enabled, import two images and run a comparison. The commands require jq.
+
+```bash
+soulsteads-forge images import qa-visual baseline.png > baseline.json
+soulsteads-forge images import qa-visual observed.png > actual.json
+jq -n --slurpfile a baseline.json --slurpfile b actual.json \
+  '{forge_images:{baseline:$a[0],actual:$b[0]}}' > images.json
+soulsteads-forge work run plugin.qa-visual.compare --key first-comparison --params images.json
+```
+
+Use the returned run ID when the run finishes. List shows reference-shaped records from the inspected parameters and final output. Export verifies the referenced local bytes before creating a new private file. Run inspection is authenticated, but these records are not independent proof of image origin, ownership, or a per-image access grant. Keep this workflow within a single trusted service account and Forge home; independent multi-actor isolation and duplicate-digest namespace handling have not yet been qualified.
+
+```bash
+soulsteads-forge images list "$run_id"
+soulsteads-forge images export "$run_id" "$sha256" evidence.png
+```
+
+If multiple plugins have references with the same digest on the run, add `--plugin PLUGIN` to select the namespace shown by `images list`.
+
+An import accepts a still PNG or JPEG up to 4 MiB, 8,192 pixels per side and 12 million pixels in total. Forge converts the first frame to RGBA PNG without source metadata. The resulting PNG must also fit in 4 MiB. Orient and redact images before import. Retain originals separately when the original file bytes matter. The image store lives under `images/PLUGIN` in the local Forge home. Keep the store with its corresponding run history. References in exported definitions do not include the files.
+
+### Protocol 2 image fields
+
+- Declare `input.forge_images` as a map of one to four named references in the plugin's schema. Pass each import result intact. Forge validates plugin ID, digest, dimensions, media type and size before dispatch. Names use ASCII letters, digits, underscores or hyphens and are at most 64 characters.
+- On execute, read the matching normalized PNGs as base64 in `context.image_data`. The input and the stored workflow parameters retain the references. Keep the base64 data out of logs and ordinary output.
+- Return a JSON object in `output`. To add generated evidence, supply a sibling `image_artifacts` mapping up to four names to base64 PNG or JPEG strings. The complete plugin reply must fit the normal 1 MiB stdout limit. Forge converts these to references under `output.evidence_images`. Leave that field unset when supplying artifacts.
+- Include the input references and generated evidence in the final workflow output when they need to be exported. Large parameter previews can be truncated. The CLI uses the authenticated inspect result and local files. There is no remote file upload or download endpoint.

@@ -93,6 +93,7 @@ pub mod flow_schema;
 #[cfg(test)]
 mod flow_tests;
 
+pub mod images;
 mod inspection;
 pub mod queue_views;
 pub mod run_views;
